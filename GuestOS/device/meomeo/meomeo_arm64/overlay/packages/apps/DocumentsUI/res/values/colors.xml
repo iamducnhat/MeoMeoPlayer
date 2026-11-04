@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_background_color">#F8F7FC</color>
+    <color name="background_floating">#F0EEF5</color>
+    <color name="nav_bar_translucent">#E6F8F7FC</color>
+    <color name="primary">#4B5D8B</color>
+    <color name="secondary">#D9E2FF</color>
+    <color name="hairline">#D1D0D6</color>
+    <color name="downloads_icon_background">#4B5D8B</color>
+    <color name="app_icon_background">#4B5D8B</color>
+    <color name="shortcut_foreground">#334671</color>
+    <color name="shortcut_background">#F0EEF5</color>
+    <color name="empty_state_text_color">#1A1B20</color>
+    <color name="error_image_color">#5E5E63</color>
+    <color name="doc_list_item_subtitle_enabled">#46464B</color>
+    <color name="list_divider_color">#1F1A1B20</color>
+    <color name="color_surface_header">@color/app_background_color</color>
+    <color name="tab_selected_text_color">@color/primary</color>
+    <color name="work_profile_button_stroke_color">@color/primary</color>
+    <color name="tab_unselected_text_color">#46464B</color>
+    <color name="fragment_pick_inactive_button_color">#E1E2ED</color>
+    <color name="fragment_pick_inactive_text_color">#46464B</color>
+    <color name="fragment_pick_active_button_color">@color/primary</color>
+    <color name="fragment_pick_active_text_color">@android:color/white</color>
+    <color name="search_chip_text_selected_color">@android:color/white</color>
+    <color name="meomeo_icon_foreground">@android:color/white</color>
+</resources>

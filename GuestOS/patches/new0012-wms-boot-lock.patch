@@ -1,0 +1,174 @@
+--- a/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
++++ b/frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
+@@ -704,6 +704,8 @@
+     boolean mDisplayReady;
+     boolean mSafeMode;
+     boolean mDisplayEnabled = false;
++    @GuardedBy("mGlobalLock")
++    private boolean mBootFinishedInProgress;
+     boolean mSystemBooted = false;
+     boolean mForceDisplayEnabled = false;
+     boolean mShowingBootMessages = false;
+@@ -4162,68 +4164,111 @@
+     }
+ 
+     private void performEnableScreen() {
+-        synchronized (mGlobalLock) {
+-            ProtoLog.i(WM_DEBUG_BOOT, "performEnableScreen: mDisplayEnabled=%b"
+-                            + " mForceDisplayEnabled=%b" + " mShowingBootMessages=%b"
+-                            + " mSystemBooted=%b", mDisplayEnabled, mForceDisplayEnabled,
+-                    mShowingBootMessages, mSystemBooted);
+-            if (mDisplayEnabled) {
+-                return;
+-            }
+-            if (!mSystemBooted && !mShowingBootMessages) {
+-                return;
+-            }
+-
+-            if (!mShowingBootMessages && !mPolicy.canDismissBootAnimation()) {
+-                return;
+-            }
++        boolean retryAfterBootFinishedWait;
++        do {
++            retryAfterBootFinishedWait = false;
++            synchronized (mGlobalLock) {
++                ProtoLog.i(WM_DEBUG_BOOT, "performEnableScreen: mDisplayEnabled=%b"
++                                + " mForceDisplayEnabled=%b" + " mShowingBootMessages=%b"
++                                + " mSystemBooted=%b", mDisplayEnabled, mForceDisplayEnabled,
++                        mShowingBootMessages, mSystemBooted);
++                if (mDisplayEnabled) {
++                    return;
++                }
++                if (!mSystemBooted && !mShowingBootMessages) {
++                    return;
++                }
+ 
+-            // Don't enable the screen until all existing windows have been drawn.
+-            if (!mForceDisplayEnabled) {
+-                if (mBootWaitForWindowsStartTime < 0) {
+-                    // First time we will start waiting for all windows to be drawn.
+-                    mBootWaitForWindowsStartTime = SystemClock.elapsedRealtime();
++                if (!mShowingBootMessages && !mPolicy.canDismissBootAnimation()) {
++                    return;
+                 }
+-                for (int i = mRoot.getChildCount() - 1; i >= 0; i--) {
+-                    if (mRoot.getChildAt(i).shouldWaitForSystemDecorWindowsOnBoot()) {
+-                        return;
++
++                // Don't enable the screen until all existing windows have been drawn.
++                if (!mForceDisplayEnabled) {
++                    if (mBootWaitForWindowsStartTime < 0) {
++                        // First time we will start waiting for all windows to be drawn.
++                        mBootWaitForWindowsStartTime = SystemClock.elapsedRealtime();
+                     }
++                    for (int i = mRoot.getChildCount() - 1; i >= 0; i--) {
++                        if (mRoot.getChildAt(i).shouldWaitForSystemDecorWindowsOnBoot()) {
++                            return;
++                        }
++                    }
++                    long waitTime = SystemClock.elapsedRealtime() - mBootWaitForWindowsStartTime;
++                    mBootWaitForWindowsStartTime = -1;
++                    if (waitTime > 10) {
++                        ProtoLog.i(WM_DEBUG_BOOT,
++                                "performEnableScreen: Waited %dms for all windows to be drawn",
++                                waitTime);
++                    }
+                 }
+-                long waitTime = SystemClock.elapsedRealtime() - mBootWaitForWindowsStartTime;
+-                mBootWaitForWindowsStartTime = -1;
+-                if (waitTime > 10) {
+-                    ProtoLog.i(WM_DEBUG_BOOT,
+-                            "performEnableScreen: Waited %dms for all windows to be drawn",
+-                            waitTime);
++
++                if (!mBootAnimationStopped) {
++                    Trace.asyncTraceBegin(TRACE_TAG_WINDOW_MANAGER, "Stop bootanim", 0);
++                    // stop boot animation
++                    // formerly we would just kill the process, but we now ask it to exit so it
++                    // can choose where to stop the animation.
++                    SystemProperties.set("service.bootanim.exit", "1");
++                    mBootAnimationStopped = true;
+                 }
+-            }
+ 
+-            if (!mBootAnimationStopped) {
+-                Trace.asyncTraceBegin(TRACE_TAG_WINDOW_MANAGER, "Stop bootanim", 0);
+-                // stop boot animation
+-                // formerly we would just kill the process, but we now ask it to exit so it
+-                // can choose where to stop the animation.
+-                SystemProperties.set("service.bootanim.exit", "1");
+-                mBootAnimationStopped = true;
++                if (!mForceDisplayEnabled && !checkBootAnimationCompleteLocked()) {
++                    ProtoLog.i(WM_DEBUG_BOOT, "performEnableScreen: Waiting for anim complete");
++                    return;
++                }
++
++                // SurfaceFlinger may synchronously wait for initialization work. Do not hold the
++                // WindowManager global lock across that wait; other callers wait for this attempt.
++                if (mBootFinishedInProgress) {
++                    try {
++                        while (mBootFinishedInProgress) {
++                            mGlobalLock.wait();
++                        }
++                    } catch (InterruptedException e) {
++                        // Return after restoring the interrupt. Retrying with the flag set would
++                        // immediately interrupt the next wait and create a busy loop.
++                        Thread.currentThread().interrupt();
++                        return;
++                    }
++                    if (mDisplayEnabled) {
++                        return;
++                    }
++                    retryAfterBootFinishedWait = true;
++                } else {
++                    mBootFinishedInProgress = true;
++                }
+             }
++        } while (retryAfterBootFinishedWait);
+ 
+-            if (!mForceDisplayEnabled && !checkBootAnimationCompleteLocked()) {
+-                ProtoLog.i(WM_DEBUG_BOOT, "performEnableScreen: Waiting for anim complete");
+-                return;
++        final boolean bootFinished;
++        try {
++            bootFinished = SurfaceControl.bootFinished();
++        } catch (RuntimeException | Error e) {
++            synchronized (mGlobalLock) {
++                mBootFinishedInProgress = false;
++                mGlobalLock.notifyAll();
+             }
++            throw e;
++        }
+ 
+-            if (!SurfaceControl.bootFinished()) {
+-                ProtoLog.w(WM_ERROR, "performEnableScreen: bootFinished() failed.");
+-                return;
+-            }
+-
+-            EventLogTags.writeWmBootAnimationDone(SystemClock.uptimeMillis());
+-            Trace.asyncTraceEnd(TRACE_TAG_WINDOW_MANAGER, "Stop bootanim", 0);
+-            mDisplayEnabled = true;
+-            ProtoLog.i(WM_DEBUG_SCREEN_ON, "******************** ENABLING SCREEN!");
++        synchronized (mGlobalLock) {
++            try {
++                if (!bootFinished) {
++                    ProtoLog.w(WM_ERROR, "performEnableScreen: bootFinished() failed.");
++                    return;
++                }
+ 
+-            // Enable input dispatch.
+-            mInputManagerCallback.setEventDispatchingLw(mEventDispatchingEnabled);
++                EventLogTags.writeWmBootAnimationDone(SystemClock.uptimeMillis());
++                Trace.asyncTraceEnd(TRACE_TAG_WINDOW_MANAGER, "Stop bootanim", 0);
++                mDisplayEnabled = true;
++                ProtoLog.i(WM_DEBUG_SCREEN_ON, "******************** ENABLING SCREEN!");
++
++                // Enable input dispatch.
++                mInputManagerCallback.setEventDispatchingLw(mEventDispatchingEnabled);
++            } finally {
++                mBootFinishedInProgress = false;
++                mGlobalLock.notifyAll();
++            }
+         }
+ 
+         try {

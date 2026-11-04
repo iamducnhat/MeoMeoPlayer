@@ -1,0 +1,88 @@
+{
+  "generated_config": {
+    "generated_path": "M64.799999237,0 C77.121153831,0 83.281731128,0 87.987790823,2.397856951 A22,22 0 0 1 97.602143049,12.012209177 C100,16.718267679 100,22.878844976 100,35.200000763 L100,64.799999237 C100,77.121153831 100,83.281731128 97.602143049,87.987790823 A22,22 0 0 1 87.987790823,97.602143049 C83.281732321,100 77.121155024,100 64.799999237,100 L35.200000763,100 C22.878846169,100 16.718268872,100 12.012209177,97.602143049 A22,22 0 0 1 2.397856951,87.987790823 C0,83.281732321 0,77.121155024 0,64.799999237 L0,35.200000763 C0,22.878846169 0,16.718268872 2.397856951,12.012209177 A22,22 0 0 1 12.012209177,2.397856951 C16.718267679,0 22.878844976,0 35.200000763,0 Z",
+    "key": "config_icon_mask",
+    "path": "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/core/res/res/values/config.xml"
+  },
+  "geometry_policy": "continuous 0.60 smoothing from frozen pure Java geometry; preserveSmoothing=false",
+  "geometry_source": {
+    "path": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+    "sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5"
+  },
+  "home_legacy_mask": {
+    "anchor": "container.setRadiusPx(size * 0.22f);",
+    "path": "GuestTools/MeoMeoHome/src/dev/meomeoplayer/home/MainActivity.java",
+    "radius_fraction": 0.22,
+    "sha256": "0d0b3fda7f7041a37ee1179b87fec9c5045cb2a950075734271faeee99ee23c0"
+  },
+  "parameters": [
+    {
+      "a": 12.321154594,
+      "angle_alpha_degrees": 27.000001907,
+      "arc_measure_degrees": 35.999996185,
+      "arc_section_length": 9.614352226,
+      "b": 6.160577297,
+      "budget": 50.0,
+      "c": 4.706058502,
+      "corner_radius": 22.0,
+      "d": 2.397856951,
+      "effective_smoothing": 0.600000024,
+      "p": 35.200000763
+    },
+    {
+      "a": 12.321154594,
+      "angle_alpha_degrees": 27.000001907,
+      "arc_measure_degrees": 35.999996185,
+      "arc_section_length": 9.614352226,
+      "b": 6.160577297,
+      "budget": 50.0,
+      "c": 4.706058502,
+      "corner_radius": 22.0,
+      "d": 2.397856951,
+      "effective_smoothing": 0.600000024,
+      "p": 35.200000763
+    },
+    {
+      "a": 12.321154594,
+      "angle_alpha_degrees": 27.000001907,
+      "arc_measure_degrees": 35.999996185,
+      "arc_section_length": 9.614352226,
+      "b": 6.160577297,
+      "budget": 50.0,
+      "c": 4.706058502,
+      "corner_radius": 22.0,
+      "d": 2.397856951,
+      "effective_smoothing": 0.600000024,
+      "p": 35.200000763
+    },
+    {
+      "a": 12.321154594,
+      "angle_alpha_degrees": 27.000001907,
+      "arc_measure_degrees": 35.999996185,
+      "arc_section_length": 9.614352226,
+      "b": 6.160577297,
+      "budget": 50.0,
+      "c": 4.706058502,
+      "corner_radius": 22.0,
+      "d": 2.397856951,
+      "effective_smoothing": 0.600000024,
+      "p": 35.200000763
+    }
+  ],
+  "path_adapter_source": {
+    "path": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+    "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+    "translation": "SVG cubic and arc commands mirror MeoMeoCornerPath segment order"
+  },
+  "purpose": "framework adaptive icon mask shared with Home's legacy 22% icon wrapper",
+  "radius": 22.0,
+  "radius_fraction": 0.22,
+  "runtime_verified": false,
+  "schema": "meomeoplayer.framework-adaptive-icon-mask.v1",
+  "smoothing": 0.600000024,
+  "status": "source_only",
+  "viewport": {
+    "height": 100.0,
+    "width": 100.0
+  }
+}

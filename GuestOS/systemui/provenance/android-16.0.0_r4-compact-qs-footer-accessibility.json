@@ -1,0 +1,172 @@
+{
+  "schema": "meomeoplayer.android16-systemui-compact-qs-footer-accessibility.v1",
+  "status": "SOURCE_PATCHED_RUNTIME_UNVERIFIED",
+  "aosp_tag": "android-16.0.0_r4",
+  "aosp_source_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "source_project": "frameworks/base",
+  "application_order": [
+    "compact-qs",
+    "continuous-corners",
+    "compact-qs-footer-accessibility"
+  ],
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-footer-accessibility.patch",
+    "sha256": "91c5e8e750c3e61ec80954f1461771fd91e900e76b6653e2fffc614aa7b816be"
+  },
+  "helper": {
+    "path": "GuestOS/systemui/apply-compact-qs-footer-patch.py",
+    "sha256": "3806933fa5406553404e70f75a21e39e24439b08d6c4e606c6e9e94cb5b8983f"
+  },
+  "validator": {
+    "path": "GuestOS/systemui/validate-compact-qs-footer.py",
+    "sha256": "78d7b2e4127b11a8b7ccbd6e82cded5c7f759cf7fe926844bb70ee69b1ea3f83"
+  },
+  "source_files": [
+    {
+      "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+      "captured_v15_sha256": "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7",
+      "captured_v15_blob_sha1": "e90fc93cb50ac84082bea1a5a283f01e96f0e09f",
+      "before_sha256": "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7",
+      "after_sha256": "9791c80d2e745a630e3a3429d0beb332987d977a8608e400df92353a9dcbe2e5",
+      "after_blob_sha1": "49d4f065107fa14bb83af49714fe01523cdcca56",
+      "change": "Both native footer text rows receive fillMaxWidth before their existing qs_footer_padding; weighted Text retains maxLines=1 and ellipsis."
+    }
+  ],
+  "layout_contract": {
+    "footer_action_button_dp": 48,
+    "footer_actions_height_dp": 60,
+    "compact_footer_padding_dp": 8,
+    "regular_footer_padding_dp": 20,
+    "footer_text_row_width": "finite_parent_width",
+    "weighted_text_ellipsis": true,
+    "native_animated_content_preserved": true,
+    "font_scale_clamped": false,
+    "density_overridden": false,
+    "renderer_changed": false,
+    "navigation_touched": false,
+    "brightness_control_height_dp": 48,
+    "tile_interaction_floor_dp": 48
+  },
+  "overlay": {
+    "compact": {
+      "path": "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages/SystemUI/res/values-land/dimens.xml",
+      "sha256": "a60d2d7317d818aea41388887ea6c98a64d1039c293863502db60c5dfb18ccb5",
+      "values": {
+        "qs_footer_padding": "8dp",
+        "qs_footer_action_button_size": "48dp (AOSP source)",
+        "footer_actions_height": "60dp (AOSP source)",
+        "overlay_qs_layout_brightness_thumb_height": "48dp (existing product marker)"
+      }
+    },
+    "h300dp_land_restore": {
+      "path": "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages/SystemUI/res/values-h300dp-land/dimens.xml",
+      "sha256": "0c07ce549ec95cb4657d5c76d5c61a77d197c6e7b4e66cb872a8c7f232cb1008",
+      "values": {
+        "qs_footer_padding": "20dp"
+      }
+    },
+    "h400dp_land_restore": {
+      "path": "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages/SystemUI/res/values-h400dp-land/dimens.xml",
+      "sha256": "5e79483736eeaec528708a8fcb79648109604e7b031fbe18873eec73a414b53d",
+      "values": {
+        "qs_footer_padding": "20dp"
+      }
+    },
+    "brightness_marker_note": "overlay_qs_layout_brightness_thumb_height is retained as an existing product marker; this patch does not claim that its name is consumed by the AOSP BrightnessSlider. The native 48dp measured control and source contract remain the floor evidence."
+  },
+  "v15_actual_evidence": {
+    "source_material_root": "source-materials/v15-actual-capture",
+    "source_manifest_path": "source-materials/v15-actual-capture/v15-upstream-source-manifest.json",
+    "source_manifest_sha256": "11112476a2c9956e7e36658709cbc9c59bb638400ca6634a10a5dddf681bb376",
+    "source_capture_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+    "png_path": "native-v15-aosp-runtime-20261031/full-900-disk8-retry2/aosp-dpi-640-quick-settings.png",
+    "png_sha256": "e1d77037dc5c9a6c56bffd5b4d1f07d881b317f65d24b2c3e772305fcdb6c3ee",
+    "xml_path": "native-v15-aosp-runtime-20261031/full-900-disk8-retry2/aosp-quick-settings-AB1E9AF8-1027-4424-B02E-67B54DC280B0.xml",
+    "xml_sha256": "3f3119ae7151109e482c74a858a650098b371f8794315e98b8cd63860fc0cd6d",
+    "configuration": {
+      "physical_px": [
+        1600,
+        900
+      ],
+      "logical_dp": [
+        400,
+        225
+      ],
+      "density_dpi": 640,
+      "font_scale": 1.0,
+      "orientation": "landscape"
+    },
+    "measured_bounds_px": {
+      "brightness_slider": [
+        64,
+        232,
+        1536,
+        424
+      ],
+      "qs_pager_viewport": [
+        64,
+        464,
+        1536,
+        660
+      ],
+      "first_large_tile_raw": [
+        64,
+        464,
+        784,
+        692
+      ],
+      "footer_root": [
+        0,
+        660,
+        1600,
+        900
+      ],
+      "active_service_text": [
+        248,
+        755,
+        984,
+        821
+      ],
+      "settings_action": [
+        1168,
+        692,
+        1360,
+        884
+      ],
+      "power_action": [
+        1360,
+        692,
+        1552,
+        884
+      ]
+    },
+    "visual_predicate": {
+      "fixture_path": "Tests/GuestOS/fixtures/systemui-qs-v15-640-geometry.json",
+      "fixture_sha256": "5237bb4b620cde63804e826c63732ce89d07fb9502fc42c91ecde3bbec843f45",
+      "predicate": "The V15 XML contains three notification ImageViews inside the active-service button; two intersect the active-service TextView bounds, with a minimum 2860px intersection area.",
+      "images_inside_active_service_button": 3,
+      "images_intersecting_active_service_text": 2,
+      "minimum_intersection_area_px": 2860,
+      "status": "pre_fix_capture_diagnostic_only"
+    },
+    "observations": [
+      "The active-service footer visibly paints multiple transient state icons into the label at the 640dpi capture.",
+      "The focused XML visual predicate confirms two notification ImageViews intersect the active-service TextView bounds; numeric tile geometry alone would miss this footer intrusion.",
+      "The brightness slider bounds resolve to 48dp and settings/power action bounds resolve to 48dp; their native interaction floors are retained.",
+      "The first large tile raw height is 57dp while the fixed pager viewport exposes 49dp before the footer; the flat bottom is viewport clipping, not a reduced touch target.",
+      "The source patch addresses finite width for the weighted footer text rows. A fresh build and settled/large-font capture are required before attributing all transient animation overlap to the fix."
+    ]
+  },
+  "runtime_verified": false,
+  "runtime_verification_plan": [
+    "Apply the existing compact-QS and continuous-corners patches, then this footer patch to frameworks/base at the pinned revision.",
+    "Build the native guest and capture 640dpi 400x225dp Quick Settings at fontScale 1.0 and 2.0 after animation settling.",
+    "Verify one active-service label is readable, footer actions remain independently reachable at 48dp, and accessibility traversal/scroll still reaches all tiles.",
+    "Retain any negative result and do not update runtime_verified from source-only evidence."
+  ],
+  "limitations": [
+    "No AOSP compile, VM, ADB, install, or booted-image run was performed for this patch.",
+    "The V15 capture is pre-fix evidence; it does not prove the post-fix visual state.",
+    "No claim is made that the existing overlay_qs_layout_brightness_thumb_height marker is consumed by the AOSP BrightnessSlider."
+  ]
+}

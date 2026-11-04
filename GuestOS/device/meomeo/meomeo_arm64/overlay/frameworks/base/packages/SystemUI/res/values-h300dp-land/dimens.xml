@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Keep the compact QS header geometry through the short landscape range.
+
+     Android resource selection applies this h300dp-land file to the
+     600x337dp logical profile, where the regular 48dp system-icon gap and
+     8dp brightness margin leave no complete first tile at fontScale=2.  The
+     compact header values are repeated here so the more-specific qualifier
+     cannot restore those non-interactive gaps.  The notification budget is
+     still restored at h>=300dp; its policy is independent from the QS header
+     threshold.  The short values-land profile replaces its inherited
+     header offset and section spacing with 4dp gaps; retain those through
+     h300-h400 so the intermediate profile has the same initial target budget.  The
+     values-h400dp-land file restores regular header spacing and padding once
+     there is enough logical height for it.
+-->
+<resources>
+    <dimen name="large_screen_shade_header_height">32sp</dimen>
+    <dimen name="qs_header_height">32sp</dimen>
+    <dimen name="new_qs_header_non_clickable_element_height">32sp</dimen>
+    <dimen name="qs_header_system_icons_area_height">0dp</dimen>
+    <dimen name="qs_brightness_margin_top">0dp</dimen>
+    <dimen name="qs_panel_padding_top">4dp</dimen>
+    <dimen name="meomeo_qs_compact_top_spacing">4dp</dimen>
+    <dimen name="meomeo_qs_compact_section_spacing">4dp</dimen>
+    <dimen name="overlay_qs_layout_brightness_thumb_height">48dp</dimen>
+    <dimen name="qs_footer_padding">20dp</dimen>
+
+    <!-- Restore the Android 16 r4 notification geometry at h>=300dp. -->
+    <dimen name="notification_panel_margin_bottom">32dp</dimen>
+    <dimen name="notification_section_header_height">48dp</dimen>
+    <dimen name="notification_shelf_height">48dp</dimen>
+</resources>

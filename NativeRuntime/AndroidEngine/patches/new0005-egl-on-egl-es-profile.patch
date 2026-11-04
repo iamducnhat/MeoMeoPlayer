@@ -1,0 +1,20 @@
+diff --git a/hardware/google/gfxstream/host/gl/gles_version_detector.cpp b/hardware/google/gfxstream/host/gl/gles_version_detector.cpp
+--- a/hardware/google/gfxstream/host/gl/gles_version_detector.cpp
++++ b/hardware/google/gfxstream/host/gl/gles_version_detector.cpp
+@@ -129,7 +129,15 @@ bool shouldEnableCoreProfile() {
+     int dispatchMaj, dispatchMin;
+ 
+     get_gfxstream_gles_version(&dispatchMaj, &dispatchMin);
+-    return get_gfxstream_renderer() == SELECTED_RENDERER_HOST &&
++    // EglOnEgl layers the GLES translator on the selected EGL/ANGLE
++    // implementation.  That path exposes an ES profile, so advertising a
++    // desktop core profile would make the translator emit GLSL 330 core for
++    // an ES 3 context.  ParseGfxstreamFeatures derives the active EglOnEgl
++    // feature from this environment value (and the renderer flag); the
++    // environment is the process-wide signal available at this API boundary.
++    const bool eglOnEgl =
++            gfxstream::base::getEnvironmentVariable("ANDROID_EGL_ON_EGL") == "1";
++    return !eglOnEgl && get_gfxstream_renderer() == SELECTED_RENDERER_HOST &&
+            dispatchMaj > 2;
+ }
+

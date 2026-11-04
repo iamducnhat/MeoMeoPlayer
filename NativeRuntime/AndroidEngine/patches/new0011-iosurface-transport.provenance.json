@@ -1,0 +1,189 @@
+{
+  "schema": "meomeoplayer.android-engine.iosurface-transport.v1",
+  "status": "built-candidate-source-gpu-blit-iosurface-v1",
+  "generated_at": "2026-10-20",
+  "purpose": "Opt-in macOS Host-GPU display transport from gfxstream ColorBufferGl to ANGLE IOSurface-backed EGL pbuffers, avoiding glReadPixels/PBO/CPU pixel copies on the display path.",
+  "activation": {
+    "environment": "MEOMEOPLAYER_IOSURFACE_SERVICE",
+    "policy": "Only a non-empty runtime-generated service name enables this engine path; an unset/empty value leaves the existing screenshot and callback paths unchanged.",
+    "runtime_pairing": "Host must use the same per-launch Mach bootstrap service token and must ACK after its Metal command buffer has completed all use of the leased IOSurface.",
+    "failure": "Opt-in initialization fails closed and reports unavailable; no software-rendering fallback is introduced by this patch."
+  },
+  "pipeline": {
+    "source": "ColorBufferGl FBO in the active Host GLES/ANGLE context",
+    "copy": "One GPU glBlitFramebuffer into an ANGLE EGL IOSurface client-buffer pbuffer; no glReadPixels, CPU staging buffer, IOSurfaceLock, or CPU pixel map is used.",
+    "synchronization": "Producer creates EGLSyncKHR after the blit and flushes; worker polls eglClientWaitSyncKHR with timeout 0 every 2 ms, publishing only after signaled.",
+    "transport": "IOSurface Mach send right plus value metadata over the exact MeoMeoSurfaceTransport C API; no IOSurfaceID crosses the process boundary.",
+    "consumer_lifetime": "Exactly matching slot, stable generation, sequence and authenticated peer PID are required for ACK before a leased slot returns to Free."
+  },
+  "bounded_resources": {
+    "slots": 3,
+    "max_dimension": 8192,
+    "max_resident_iosurface_bytes": 134217728,
+    "resize": "A free/producing slot is recreated at the ColorBuffer dimensions; leased old-size surfaces remain alive until ACK and migrate one slot at a time. No unbounded retired pool.",
+    "backpressure": "At most one pending request and three in-flight/leased/quarantined surfaces; requests with no free slot are answered NO_FRAME.",
+    "fence_failure": "Timeouts or EGL_FALSE reply NO_FRAME once but quarantine the slot and retain its fence until a later signaled poll; no unsafe recycle.",
+    "teardown": "After the worker stops, teardown waits on every remaining EGL fence with EGL_FOREVER_KHR before destroying sync objects, pbuffers, and IOSurfaces."
+  },
+  "telemetry": {
+    "log": "First successful publish and each 240th publish reports published, gpu_copies, gpu_copy_bytes, fence_timeouts, fence_failures, all_slots_leased, resident_iosurface_bytes, and cpu_readback_bytes=0.",
+    "interpretation": "The counters describe the opt-in transport producer only; they do not prove end-to-end display FPS or absence of copies inside Metal/framework internals."
+  },
+  "patch": {
+    "path": "NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport.patch",
+    "sha256": "656d799546cacd51f9a88c36fd5509d9e01c6052dfa40f7d5acc6db5a32035fe",
+    "affected_files": [
+      "hardware/google/gfxstream/host/CMakeLists.txt",
+      "hardware/google/gfxstream/host/frame_buffer.cpp",
+      "hardware/google/gfxstream/host/frame_buffer.h",
+      "hardware/google/gfxstream/host/gl/color_buffer_gl.cpp",
+      "hardware/google/gfxstream/host/gl/color_buffer_gl.h",
+      "hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp",
+      "hardware/google/gfxstream/host/meomeo_iosurface_capture.h",
+      "hardware/google/gfxstream/host/meomeo_surface_transport.c",
+      "hardware/google/gfxstream/host/meomeo_surface_transport.h",
+      "hardware/google/gfxstream/host/MeoMeoSurfaceTransport.h"
+    ],
+    "incremental_from": "new0010-async-native-capture candidate preimages frozen in /tmp/meomeo-v6-preimage; existing new0010 patch is not modified.",
+    "compatibility_header": "host/MeoMeoSurfaceTransport.h preserves the exact transport C source/header hashes while satisfying its historical mixed-case include on the case-sensitive source filesystem."
+  },
+  "source": {
+    "repository": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream",
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "preimage_sha256": {
+      "host/CMakeLists.txt": "a751984438f2bc554e3f8b32201af4a8c67bab7e92ecf3fc304a0871a0b79121",
+      "host/frame_buffer.cpp": "e81806451afdf01d9e28bc2cc125a68e990aa4f033f274d00a34eccd0c5bfa98",
+      "host/frame_buffer.h": "3df52c0fcf4234b6378a13fcc8d43e0714203593167189c973e0202e7dd7f3d0",
+      "host/gl/color_buffer_gl.cpp": "b9a70cd1768f970221531ef7edc0e353b5620f39d5c8e30db5102b63cd8208b3",
+      "host/gl/color_buffer_gl.h": "0995d96dd60fe5e0760918c3412006b0cc323d6ec05cec26df367ea4eb43094c"
+    },
+    "candidate_sha256": {
+      "host/CMakeLists.txt": "cf50c0f292dc0f16cdb55001b0ce124d2715d46f5c2066ee02723aa24454da29",
+      "host/frame_buffer.cpp": "cece6ae62427b35a3540d77159cfee5b0b6a1cc11ca7d2f49cccfbea42aa363d",
+      "host/frame_buffer.h": "a61e182f98cee9dc561a3f4732e9157e9a633215d96be1962c8d7c69e8adcc53",
+      "host/gl/color_buffer_gl.cpp": "0ea693853cf864a56c3aa21c6a29c5aeca1ba976e78eda28923e92ff04493f15",
+      "host/gl/color_buffer_gl.h": "a64c51882fe8a9732b6a33b0e62ef440fb6175e5e96ca055ad48e6ec710d3212",
+      "host/meomeo_iosurface_capture.cpp": "fc332405f2afe877634642a2291d5401a01ecf65f314e7b0f1721a375e19f630",
+      "host/meomeo_iosurface_capture.h": "855c7b19a8f073e1215b68c52a692253870c07198f1745dd758041129ac59021",
+      "host/meomeo_surface_transport.c": "d51558cfefaa080cde6cc1e2455bd3aac0406fa91a941ef17b821f024abe8b63",
+      "host/meomeo_surface_transport.h": "72307c23b7f4f2ed4490b5c04091f89deeb65799a25ecf57a9252d4e32ebf6ab",
+      "host/MeoMeoSurfaceTransport.h": "c267b7bf055c9e47cb4cc3495e223f0f12df02a418c3005e81941383d414f16b"
+    },
+    "transport_header_sha256": "72307c23b7f4f2ed4490b5c04091f89deeb65799a25ecf57a9252d4e32ebf6ab",
+    "transport_c_sha256": "d51558cfefaa080cde6cc1e2455bd3aac0406fa91a941ef17b821f024abe8b63"
+  },
+  "verification": {
+    "reconstruction": "pass: clean temporary tree populated with all five frozen modified-file preimages; git apply --check and apply succeeded; reconstructed modified/new file hashes equal live candidate.",
+    "patch_whitespace": "pass: git apply --whitespace=error --check against the clean reconstruction.",
+    "isolated_cpp_compile": "pass: frame_buffer.cpp, gl/color_buffer_gl.cpp, and meomeo_iosurface_capture.cpp compiled as arm64 with existing incremental flags, GLES enabled, Wall/Wextra/Werror.",
+    "isolated_transport_c_compile": "pass: exact meomeo_surface_transport.c passed macOS arm64 clang -std=gnu11 -Wall -Wextra -Werror syntax check.",
+    "full_incremental_ninja": "pass: forced incremental arm64 rebuild with DEVELOPER_DIR=/Applications/Xcode.app, MacOSX26.5 SDK, ninja -v -j2; static archive and dynamic backend link both exited 0. The first default SDK attempt was separately blocked before source compilation by the Xcode beta SDK selection.",
+    "latest_parent_build": "pass: post-change gfxstream_backend_static and lib64/libgfxstream_backend.dylib incremental targets were rebuilt with DEVELOPER_DIR=/Applications/Xcode.app; both exited 0. Link output contains existing FFmpeg deployment-version warnings only, with no link errors.",
+    "runtime_iosurface_probe": "prior source-side ANGLE probe created an IOSurface pbuffer and glBlitFramebuffer returned GL_NO_ERROR; this patch has not yet passed an engine-integrated frame/pixel/Metal soak gate.",
+    "installed_engine": "not installed or launched by this subtask.",
+    "final_dependency_check": "pass: final -v -j2 combined target check exited 0 with ninja reporting no work after the forced rebuild.",
+    "linked_symbols": "pass: arm64 dylib exports ColorBufferGl::blitToSurface and MeoMeoIOSurfaceCapture entry points; otool -L shows CoreFoundation, IOSurface, AppKit, and QuartzCore.",
+    "ninja_query": "pass: ninja -t commands for the final backend target exited 0 and enumerates rules for frame_buffer.cpp, color_buffer_gl.cpp, meomeo_iosurface_capture.cpp, and meomeo_surface_transport.c."
+  },
+  "limits": [
+    "This is GPU-copy transport, not mathematical zero-copy: one GPU blit remains necessary because the current ColorBuffer storage is not directly exported as a host Metal IOSurface.",
+    "No claim of 240 FPS, native Apple Virtualization performance, or stable game FPS is valid until the engine-linked runtime is built and measured.",
+    "No peer-death lease reclamation is added; an orphaned successful lease remains bounded and is fail-closed rather than reusing a surface unsafely.",
+    "The engine-linked static/dynamic build now passes; runtime IOSurface request/lease/ACK, pixel/orientation, teardown, and long GPU soak gates remain parent-controlled."
+  ],
+  "build": {
+    "receipt": {
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport-build-receipt.json",
+      "sha256": "efe8a7b690a5bd1d7ab17e596c755dd41babc405ef70a3dad33cfa2df31f9670",
+      "size": 28736,
+      "mtime_ns": 1792480266465438602
+    },
+    "source_freeze": {
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport-source-freeze.json",
+      "sha256": "8c486856d875ac7c1d7951906f51bc2bf442730d2ceb551a2e49f0d46e4b8dfa",
+      "size": 3154,
+      "mtime_ns": 1792480170508073688
+    },
+    "static_build_log": {
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport-static-build.log",
+      "sha256": "1e131a824114fa27bf0614e62adbe571aa57209663a15fe52ea1b4e71cbec0e1",
+      "size": 42106,
+      "mtime_ns": 1792480112037284767
+    },
+    "backend_link_log": {
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport-link-build.log",
+      "sha256": "3dd036cdebde79440956ba969ba9ac880efb5c52ed378da3a9d992f0af385385",
+      "size": 75913,
+      "mtime_ns": 1792480113389179399
+    },
+    "final_noop_log": {
+      "path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0011-iosurface-transport-build.log",
+      "sha256": "b48c36f83005f6dea362799d1a3c95b75b4f492b59cb3c575fe2adef6bd80173",
+      "size": 567,
+      "mtime_ns": 1792480040107959585
+    },
+    "toolchain": {
+      "developer_dir": "/Applications/Xcode.app",
+      "xcode": "Xcode 26.6 (17F113)",
+      "macos_sdk": "26.5",
+      "architecture": "arm64",
+      "ninja_jobs": 2,
+      "clean": false,
+      "install": false,
+      "runtime_launch": false,
+      "software_rendering_fallback": false
+    },
+    "artifacts": {
+      "static_archive": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/archives/libgfxstream_backend_static.a",
+        "sha256": "c5ddb6aff9d167d48817999867d8cb5247abfe032443d883f8f9d9bbb4fb3d1b",
+        "size": 32008912,
+        "mtime_ns": 1792480112036239000
+      },
+      "gl_archive": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/archives/libgfxstream-gl-server.a",
+        "sha256": "62c54a56b62e10b7512148fbe4461d88f357fde59cc702668a221b309571e694",
+        "size": 11372968,
+        "mtime_ns": 1792479741514321000
+      },
+      "backend_dylib": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/lib64/libgfxstream_backend.dylib",
+        "sha256": "7ee514a4687741c0cb4db52f8fedf358b6d50fac1dbdb20a4dc6c884d5f1c3ce",
+        "size": 16419120,
+        "mtime_ns": 1792480113204497293
+      },
+      "candidate_objects": {
+        "host/frame_buffer.cpp": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend_static.dir/frame_buffer.cpp.o",
+          "sha256": "6520ee5cd55951971d39889c40dd1a01d657e68b158b432b6b64057b404951fe",
+          "size": 7133120,
+          "mtime_ns": 1792479738544237144
+        },
+        "host/gl/color_buffer_gl.cpp": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/gl/CMakeFiles/gfxstream-gl-server.dir/color_buffer_gl.cpp.o",
+          "sha256": "caf7a0d5007d718ae42b470e5e6be467cd3104cf8215f4b86f7f31a4ffc28c6e",
+          "size": 922752,
+          "mtime_ns": 1792479730970774688
+        },
+        "host/meomeo_iosurface_capture.cpp": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend_static.dir/meomeo_iosurface_capture.cpp.o",
+          "sha256": "a47a473826d43b9fa80ebc2c9843e1dfae71c5240905209cee645899935e7706",
+          "size": 637744,
+          "mtime_ns": 1792480111707793885
+        },
+        "host/meomeo_surface_transport.c": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend_static.dir/meomeo_surface_transport.c.o",
+          "sha256": "f08cc506575d5a721d2c36a8f62cb40a794cc2631ba4f2b191dc758f58ffa2c4",
+          "size": 40752,
+          "mtime_ns": 1792480110754548471
+        }
+      }
+    },
+    "ninja_commands": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/new0011-iosurface-transport-ninja-commands.txt",
+      "sha256": "65a8bc7d4cfd591bb0a9ead677a230884d666714fd8366ee8c00c38b0443da38",
+      "size": 17213219,
+      "mtime_ns": 1792480230244153227
+    }
+  }
+}

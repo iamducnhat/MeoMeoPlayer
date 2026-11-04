@@ -1,0 +1,190 @@
+{
+  "schema": "meomeoplayer.final-b629-gpu0039-metrics-env-update.v1",
+  "created_at_utc": "2026-10-22T14:00:53Z",
+  "status": "stopped_child_metrics_environment_updated",
+  "scope": {
+    "filesystem_only": true,
+    "vm_relaunched": false,
+    "adb_called": false,
+    "gui_opened": false,
+    "system_package_modified": false,
+    "canonical_manager_modified": false,
+    "canonical_device_store_modified": false,
+    "host_gpu_preserved": true,
+    "software_rendering_fallback_added": false,
+    "metric_files_created": false
+  },
+  "identity": {
+    "display_name": "MeoMeo Final b629 GPU0039",
+    "instance_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+    "bundle_id": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+    "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/MeoMeo Android Device.app",
+    "fixture_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022"
+  },
+  "change": {
+    "file": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/MeoMeo Android Device.app/Contents/Info.plist",
+    "before_info_plist_sha256": "813cb4408a8a6c0eec56026dec0b87cf1f70c5f478f730e56345315ec46a2d80",
+    "after_info_plist": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/MeoMeo Android Device.app/Contents/Info.plist",
+      "sha256": "672bd40469fe4766492dd345e1c355f3ec4f5144f24a9338f250c0e01a16b1ce",
+      "size": 3008
+    },
+    "before_info": {
+      "CFBundleDevelopmentRegion": "en",
+      "CFBundleDisplayName": "MeoMeo Final b629 GPU0039",
+      "CFBundleExecutable": "MeoMeoPlayer",
+      "CFBundleIconFile": "Device",
+      "CFBundleIconName": "Device",
+      "CFBundleIdentifier": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+      "CFBundleInfoDictionaryVersion": "6.0",
+      "CFBundleName": "MeoMeo Final b629 GPU0039",
+      "CFBundlePackageType": "APPL",
+      "CFBundleShortVersionString": "0.1.0",
+      "CFBundleSupportedPlatforms": [
+        "MacOSX"
+      ],
+      "CFBundleVersion": "1",
+      "LSApplicationCategoryType": "public.app-category.utilities",
+      "LSEnvironment": {
+        "MEOMEOPLAYER_IOSURFACE": "1",
+        "ORBIT_DATA_DIR": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022"
+      },
+      "LSMinimumSystemVersion": "27.0",
+      "MeoMeoPlayerInstanceID": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+      "MeoMeoPlayerInstanceNonce": "86894624-D48D-4D7D-9C04-03A7712C5877",
+      "MeoMeoPlayerManagerPath": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/AppBuild-finalhost016-20261022/MeoMeoPlayer.app",
+      "MeoMeoPlayerRole": "instance",
+      "NSCameraUsageDescription": "MeoMeoPlayer uses the camera only when a guest camera device is enabled.",
+      "NSHighResolutionCapable": true,
+      "NSHumanReadableCopyright": "Copyright © 2026 MeoMeoPlayer contributors.",
+      "NSLocationWhenInUseUsageDescription": "MeoMeoPlayer uses location only when a guest location provider is enabled.",
+      "NSMicrophoneUsageDescription": "MeoMeoPlayer uses the microphone only when guest audio input is enabled."
+    },
+    "after_info": {
+      "CFBundleDevelopmentRegion": "en",
+      "CFBundleDisplayName": "MeoMeo Final b629 GPU0039",
+      "CFBundleExecutable": "MeoMeoPlayer",
+      "CFBundleIconFile": "Device",
+      "CFBundleIconName": "Device",
+      "CFBundleIdentifier": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+      "CFBundleInfoDictionaryVersion": "6.0",
+      "CFBundleName": "MeoMeo Final b629 GPU0039",
+      "CFBundlePackageType": "APPL",
+      "CFBundleShortVersionString": "0.1.0",
+      "CFBundleSupportedPlatforms": [
+        "MacOSX"
+      ],
+      "CFBundleVersion": "1",
+      "LSApplicationCategoryType": "public.app-category.utilities",
+      "LSEnvironment": {
+        "MEOMEOPLAYER_CAPTURE_METRICS_PATH": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Metrics/capture-metrics.json",
+        "MEOMEOPLAYER_IOSURFACE": "1",
+        "MEOMEOPLAYER_METAL_METRICS_PATH": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Metrics/metal-metrics.json",
+        "MEOMEOPLAYER_SURFACE_METRICS_PATH": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Metrics/surface-metrics.json",
+        "ORBIT_DATA_DIR": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022"
+      },
+      "LSMinimumSystemVersion": "27.0",
+      "MeoMeoPlayerInstanceID": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+      "MeoMeoPlayerInstanceNonce": "86894624-D48D-4D7D-9C04-03A7712C5877",
+      "MeoMeoPlayerManagerPath": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/AppBuild-finalhost016-20261022/MeoMeoPlayer.app",
+      "MeoMeoPlayerRole": "instance",
+      "NSCameraUsageDescription": "MeoMeoPlayer uses the camera only when a guest camera device is enabled.",
+      "NSHighResolutionCapable": true,
+      "NSHumanReadableCopyright": "Copyright © 2026 MeoMeoPlayer contributors.",
+      "NSLocationWhenInUseUsageDescription": "MeoMeoPlayer uses location only when a guest location provider is enabled.",
+      "NSMicrophoneUsageDescription": "MeoMeoPlayer uses the microphone only when guest audio input is enabled."
+    },
+    "added_environment": {
+      "MEOMEOPLAYER_METAL_METRICS_PATH": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Metrics/metal-metrics.json",
+      "MEOMEOPLAYER_SURFACE_METRICS_PATH": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Metrics/surface-metrics.json",
+      "MEOMEOPLAYER_CAPTURE_METRICS_PATH": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Metrics/capture-metrics.json"
+    },
+    "existing_environment_preserved": {
+      "ORBIT_DATA_DIR": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022",
+      "MEOMEOPLAYER_IOSURFACE": "1"
+    },
+    "executable_before_sha256": "f994ddc167fb1a79b50bd4e4c448c4644ea5ecb7b3d7f8e9480405674fc94bb6",
+    "executable_after": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/MeoMeo Android Device.app/Contents/MacOS/MeoMeoPlayer",
+      "sha256": "342ca2fe4a38a4fe855ffc32acd7c8ffef72fc8dfee9077b0b2b9eaf8c2d7a97",
+      "size": 16327440
+    },
+    "executable_unchanged": false,
+    "resign_command": "/usr/bin/codesign --force --sign - --timestamp=none <child-app>"
+  },
+  "verification": {
+    "codesign_sign_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/metrics-env-codesign-sign.log",
+      "sha256": "75dc70528b137569248a03578dee2ddf5ac339e6422f223f30824577f255a120",
+      "size": 224
+    },
+    "codesign_verification": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/metrics-env-codesign-verification.txt",
+      "sha256": "5cdeb395b33745983062098b863946836568932107d1f1c947018b3a3cf6d050",
+      "size": 441
+    },
+    "codesign_result": "valid_on_disk_and_satisfies_designated_requirement",
+    "stopped_state_check": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/metrics-env-stopped-check.txt",
+      "sha256": "fe488e60979b267a18804ccbfc2a4dae160b1b000b95371b7d11385c975ca35f",
+      "size": 246
+    },
+    "status_json": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/status.json",
+      "sha256": "7735325617c0644c6775861a882f50190a4680a9a64397ad785bb5aaed2e7838",
+      "size": 340
+    },
+    "status_phase": "stopped",
+    "runtime_ports_lock_size": 0,
+    "metric_paths_currently_exist": {
+      "MEOMEOPLAYER_METAL_METRICS_PATH": false,
+      "MEOMEOPLAYER_SURFACE_METRICS_PATH": false,
+      "MEOMEOPLAYER_CAPTURE_METRICS_PATH": false
+    },
+    "base_fixture_receipt_before_update": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/final-b629-gpu0039-fixture-receipt.json",
+      "sha256": "1b745484fa40bb3f9ee3c464845d1834f7b9d7277a8535cd5692fa5ed5ec3756",
+      "size": 8076
+    },
+    "sealed_package_manifest": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system.json",
+      "sha256": "f1c11b2ade77ea5f9193b684609265281b029cc71e9060c3cd6a916a769d83ff",
+      "size": 63403
+    }
+  },
+  "runtime_evidence": {
+    "strict_eight_final_b629": {
+      "status": "PASS",
+      "testcase_count": 8,
+      "failures": 0,
+      "skips": 0,
+      "errors": 0,
+      "time_seconds": 0.708,
+      "binding_stable": true,
+      "software_rendering_requested": false,
+      "evidence": {
+        "binding_verdict": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-final-b629-strict-eight/binding-verdict.json",
+          "sha256": "e5c848700b5494580ea2dc8df84425d0892eba178511802bb1b2f5b8c6bc9086",
+          "size": 944
+        },
+        "result_xml": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-final-b629-strict-eight/result.xml",
+          "sha256": "db85652b730ecd39a51acea6ced88dfc9e78bca3ecbcc0fe19bf55300ecfcb00",
+          "size": 2893
+        },
+        "stdout": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/parent-final-b629-strict-eight/stdout.txt",
+          "sha256": "ba7930f61aec3a30e01825a29d61c064b1cf1f29d5443d1b939939c33bed6260",
+          "size": 7283
+        }
+      },
+      "scope_note": "This is parent-collected runtime evidence from the exact final b629 fixture before this stopped child Info.plist-only update; the update did not alter the system package or executable."
+    }
+  },
+  "limitations": [
+    "The three metric files do not exist yet because this update did not relaunch the child. The paths are ready for the next parent launch.",
+    "This receipt records the stopped child metadata update and codesign only; it does not add a new post-update runtime measurement.",
+    "The earlier composition and fixture receipts intentionally remain unchanged and should be read together with this update receipt."
+  ]
+}

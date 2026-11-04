@@ -1,0 +1,332 @@
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java
+@@ -549,6 +549,13 @@
+     protected final Rect mLastComputedTaskSize = new Rect();
+     protected final Rect mLastComputedGridSize = new Rect();
+     protected final Rect mLastComputedGridTaskSize = new Rect();
++
++    /**
++     * Signed screen-space offset for the bounded landscape tablet grid balance policy.
++     * The offset is kept separate from the AOSP grid rectangles so their width/height and
++     * page calculations remain stable; the corresponding reference edges add this value.
++     */
++    private float mLandscapeGridBalanceOffsetX;
+     // How much a task that is directly offscreen will be pushed out due to RecentsView scale/pivot.
+     @Nullable
+     protected Float mLastComputedTaskStartPushOutDistance = null;
+@@ -1599,7 +1606,7 @@
+     protected boolean isTaskViewWithinBounds(TaskView taskView, int screenStart, int screenEnd,
+             int taskViewTranslation) {
+         int taskStart = getPagedOrientationHandler().getChildStart(taskView)
+-                + (int) taskView.getOffsetAdjustment(showAsGrid());
++                + (int) taskView.getVisualOffsetAdjustment(showAsGrid());
+         int taskSize = (int) (getPagedOrientationHandler().getMeasuredSize(taskView)
+                 * taskView.getSizeAdjustment(showAsFullscreen()));
+         int taskEnd = taskStart + taskSize;
+@@ -1616,7 +1623,7 @@
+ 
+     private boolean isTaskViewFullyWithinBounds(TaskView tv, int start, int end) {
+         int taskStart = getPagedOrientationHandler().getChildStart(tv)
+-                + (int) tv.getOffsetAdjustment(showAsGrid());
++                + (int) tv.getVisualOffsetAdjustment(showAsGrid());
+         int taskSize = (int) (getPagedOrientationHandler().getMeasuredSize(tv)
+                 * tv.getSizeAdjustment(showAsFullscreen()));
+         int taskEnd = taskStart + taskSize;
+@@ -2578,7 +2585,7 @@
+             float taskSize = pagedOrientationHandler.getMeasuredSize(taskView)
+                     * taskView.getSizeAdjustment(showAsFullscreen);
+             float taskStart = (pagedOrientationHandler.getChildStart(taskView)
+-                    + taskView.getOffsetAdjustment(showAsGrid));
++                    + taskView.getVisualOffsetAdjustment(showAsGrid));
+             float taskEnd = taskStart + taskSize;
+ 
+             boolean intersectsEndOfScreen = taskStart < screenEnd && screenEnd < taskEnd;
+@@ -3342,6 +3349,10 @@
+      *                                         `null` to skip rebalance.
+      */
+     protected void updateGridProperties(TaskView lastVisibleTaskViewDuringDismiss) {
++        // This is recomputed from the current row bounds on every pass. Keeping it zero while
++        // the AOSP carousel or a focused/desktop task is active makes the policy idempotent and
++        // leaves the normal tablet and phone paths untouched.
++        mLandscapeGridBalanceOffsetX = 0f;
+         if (!hasTaskViews()) {
+             return;
+         }
+@@ -3589,7 +3600,17 @@
+             }
+         }
+ 
++        // Center only a complete, non-focused landscape tablet grid that fits within the AOSP
++        // grid bounds. The absolute task bounds make the same signed delta correct in RTL; row
++        // translations above already carry the RTL direction. Snapped-task and clear-all
++        // reference edges consume this exact delta below, preserving their relative invariant.
++        mLandscapeGridBalanceOffsetX = calculateLandscapeGridBalanceOffset(
++                gridTranslations, snappedTaskGridTranslationX, snappedTaskNonGridScrollAdjustment);
++
+         for (TaskView taskView : getTaskViews()) {
++            // Keep the balance correction out of gridTranslationX: PagedView uses that value for
++            // page anchors. The dedicated property is visual-only and therefore survives settle.
++            taskView.setLandscapeGridBalanceTranslationX(mLandscapeGridBalanceOffsetX);
+             taskView.setGridTranslationX(
+                     gridTranslations.getOrDefault(taskView, 0f) - snappedTaskGridTranslationX
+                             + snappedTaskNonGridScrollAdjustment);
+@@ -3611,10 +3632,92 @@
+ 
+         mClearAllButton.setGridTranslationPrimary(
+                 clearAllTotalTranslationX - snappedTaskGridTranslationX);
++        mClearAllButton.setLandscapeGridBalanceTranslationPrimary(
++                mLandscapeGridBalanceOffsetX);
+         mClearAllButton.setGridScrollOffset(
+                 mIsRtl ? mLastComputedTaskSize.left - mLastComputedGridSize.left
+                         : mLastComputedTaskSize.right - mLastComputedGridSize.right);
+         setGridProgress(mGridProgress);
++    }
++
++    /**
++     * Returns the bounded horizontal center correction for the current grid pass.
++     *
++     * The correction is intentionally computed after AOSP assigns rows and normalizes the
++     * snapped task. It is applied as a visual-only TaskView translation and to the
++     * clear-all/reference edges together; the page-anchor adjustment remains AOSP's value.
++     * Groups wider than
++     * the available grid are left to AOSP's existing horizontal scroll behavior.
++     */
++    private float calculateLandscapeGridBalanceOffset(
++            Map<TaskView, Float> gridTranslations,
++            float snappedTaskGridTranslationX,
++            float snappedTaskNonGridScrollAdjustment) {
++        if (!isLandscapeGridBalanceEnabled()) {
++            return 0f;
++        }
++
++        float groupLeft = Float.POSITIVE_INFINITY;
++        float groupRight = Float.NEGATIVE_INFINITY;
++        for (TaskView taskView : getTaskViews()) {
++            float taskLeft = mLastComputedGridTaskSize.left
++                    + gridTranslations.getOrDefault(taskView, 0f)
++                    - snappedTaskGridTranslationX
++                    + snappedTaskNonGridScrollAdjustment;
++            float taskRight = taskLeft + taskView.getLayoutParams().width;
++            groupLeft = Math.min(groupLeft, taskLeft);
++            groupRight = Math.max(groupRight, taskRight);
++        }
++
++        if (!Float.isFinite(groupLeft) || !Float.isFinite(groupRight)
++                || groupRight <= groupLeft) {
++            return 0f;
++        }
++
++        float availableWidth = mLastComputedGridSize.width();
++        float groupWidth = groupRight - groupLeft;
++        if (!(availableWidth > 0f) || groupWidth > availableWidth) {
++            return 0f;
++        }
++
++        float gridCenter = (mLastComputedGridSize.left + mLastComputedGridSize.right) / 2f;
++        float desiredOffset = gridCenter - ((groupLeft + groupRight) / 2f);
++        float minOffset = mLastComputedGridSize.left - groupLeft;
++        float maxOffset = mLastComputedGridSize.right - groupRight;
++        return Math.max(minOffset, Math.min(maxOffset, desiredOffset));
++    }
++
++    private boolean isLandscapeGridBalanceEnabled() {
++        DeviceProfile deviceProfile = mContainer.getDeviceProfile();
++        if (!showAsGrid() || !enableGridOnlyOverview()
++                || !deviceProfile.getDeviceProperties().isTablet()
++                || !deviceProfile.getDeviceProperties().isLandscape()) {
++            return false;
++        }
++        // A desktop or focused task has a different size and its established side anchor must
++        // remain untouched. The bounded policy applies only to an all-small-task grid.
++        for (TaskView taskView : getTaskViews()) {
++            if (taskView.isLargeTile()) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    private float getBalancedGridLeftFloat() {
++        return mLastComputedGridSize.left + mLandscapeGridBalanceOffsetX;
++    }
++
++    private float getBalancedGridRightFloat() {
++        return mLastComputedGridSize.right + mLandscapeGridBalanceOffsetX;
++    }
++
++    private int getBalancedGridLeft() {
++        return Math.round(getBalancedGridLeftFloat());
++    }
++
++    private int getBalancedGridRight() {
++        return Math.round(getBalancedGridRightFloat());
+     }
+ 
+     protected boolean isSameGridRow(TaskView taskView1, TaskView taskView2) {
+@@ -4244,7 +4347,7 @@
+                                         RecentsView.this);
+                                 int taskStart = getPagedOrientationHandler().getChildStart(
+                                         highestVisibleTaskView)
+-                                        + (int) highestVisibleTaskView.getOffsetAdjustment(
++                                        + (int) highestVisibleTaskView.getVisualOffsetAdjustment(
+                                                 /*gridEnabled=*/true);
+ 
+                                 // Rebalance only if there is a maximum gap between the task and the
+@@ -6373,10 +6476,10 @@
+         int childOffset = super.getChildOffset(index);
+         View child = getChildAt(index);
+         if (child instanceof TaskView) {
+-            childOffset += ((TaskView) child).getOffsetAdjustment(showAsGrid());
++            childOffset += ((TaskView) child).getVisualOffsetAdjustment(showAsGrid());
+         } else if (child instanceof ClearAllButton) {
+-            childOffset += ((ClearAllButton) child).getOffsetAdjustment(mOverviewFullscreenEnabled,
+-                    showAsGrid());
++            childOffset += ((ClearAllButton) child).getVisualOffsetAdjustment(
++                    mOverviewFullscreenEnabled, showAsGrid());
+         }
+         return childOffset;
+     }
+@@ -6516,13 +6619,14 @@
+         int normalTaskEnd = mIsRtl
+                 ? mLastComputedGridTaskSize.left
+                 : mLastComputedGridTaskSize.right;
++        normalTaskEnd += Math.round(mLandscapeGridBalanceOffsetX);
+         return taskEnd - normalTaskEnd;
+     }
+ 
+     private int getLastTaskEnd() {
+         return mIsRtl
+-                ? mLastComputedGridSize.left + mPageSpacing + mClearAllShortTotalWidthTranslation
+-                : mLastComputedGridSize.right - mPageSpacing - mClearAllShortTotalWidthTranslation;
++                ? getBalancedGridLeft() + mPageSpacing + mClearAllShortTotalWidthTranslation
++                : getBalancedGridRight() - mPageSpacing - mClearAllShortTotalWidthTranslation;
+     }
+ 
+     private int getPositionInRow(
+@@ -6858,6 +6962,7 @@
+             int normalTaskEnd = mIsRtl
+                     ? mLastComputedGridTaskSize.left
+                     : mLastComputedGridTaskSize.right;
++            normalTaskEnd += Math.round(mLandscapeGridBalanceOffsetX);
+             int targetScroll = getScrollForPage(targetPage) + normalTaskEnd - getLastTaskEnd();
+             // Find a page that is close to targetScroll while not over it.
+             while (targetPage - 1 >= 0
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskView.kt
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskView.kt
+@@ -228,7 +228,10 @@
+          * Returns addition of translationX that is persistent (e.g. fullscreen and grid), and does
+          * not change according to a temporary state (e.g. task offset).
+          */
+-        get() = (getNonGridTrans(nonGridTranslationX) + getGridTrans(this.gridTranslationX))
++        get() =
++            (getNonGridTrans(nonGridTranslationX) +
++                getGridTrans(this.gridTranslationX) +
++                getGridTrans(this.landscapeGridBalanceTranslationX))
+ 
+     val persistentTranslationY: Float
+         /**
+@@ -443,6 +446,17 @@
+ 
+     // The following grid translations scales with mGridProgress.
+     var gridTranslationX = 0f
++        set(value) {
++            field = value
++            applyTranslationX()
++        }
++
++    /**
++     * End-position correction for the bounded landscape tablet grid balance. The actual visual
++     * translation is obtained through [getGridTrans], so the correction is zero in the carousel
++     * state and follows the same progress as AOSP's grid translation.
++     */
++    var landscapeGridBalanceTranslationX = 0f
+         set(value) {
+             field = value
+             applyTranslationX()
+@@ -2009,8 +2023,21 @@
+         }
+     }
+ 
++    /**
++     * Page-scroll adjustment used by PagedView. It deliberately excludes the visual balance
++     * correction so page anchors remain owned by the AOSP grid translation path.
++     */
+     protected fun getScrollAdjustment(gridEnabled: Boolean) =
+         if (gridEnabled) gridTranslationX else nonGridTranslationX
++
++    /**
++     * Position adjustment used by visibility, screen-edge, touch, and overlay coordinate checks.
++     * The balance correction follows AOSP's grid progress while the page-scroll getter above stays
++     * unchanged.
++     */
++    fun getVisualOffsetAdjustment(gridEnabled: Boolean) =
++        getScrollAdjustment(gridEnabled) +
++            if (gridEnabled) getGridTrans(landscapeGridBalanceTranslationX) else 0f
+ 
+     fun getOffsetAdjustment(gridEnabled: Boolean) = getScrollAdjustment(gridEnabled)
+ 
+@@ -2102,6 +2129,7 @@
+     fun resetPersistentViewTransforms() {
+         nonGridTranslationX = 0f
+         gridTranslationX = 0f
++        landscapeGridBalanceTranslationX = 0f
+         gridTranslationY = 0f
+         boxTranslationY = 0f
+         taskContainers.forEach {
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/ClearAllButton.kt
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/ClearAllButton.kt
+@@ -94,6 +94,19 @@
+             applyPrimaryTranslation()
+         }
+ 
++    /**
++     * Landscape grid balance correction. Unlike the AOSP grid translation, this value is a
++     * visual-only end position and follows the continuous grid transition.
++     */
++    var landscapeGridBalanceTranslationPrimary = 0f
++        set(value) {
++            if (field == value) {
++                return
++            }
++            field = value
++            applyPrimaryTranslation()
++        }
++
+     /** Used to put the button at the middle in the secondary coordinate. */
+     var taskAlignmentTranslationY = 0f
+         set(value) {
+@@ -210,6 +223,15 @@
+     fun getOffsetAdjustment(fullscreenEnabled: Boolean, gridEnabled: Boolean) =
+         getScrollAdjustment(fullscreenEnabled, gridEnabled)
+ 
++    /**
++     * Coordinate adjustment including the bounded landscape visual correction. Page scroll
++     * calculations continue to use [getOffsetAdjustment] so the correction cannot be consumed
++     * while PagedView settles.
++     */
++    fun getVisualOffsetAdjustment(fullscreenEnabled: Boolean, gridEnabled: Boolean) =
++        getScrollAdjustment(fullscreenEnabled, gridEnabled) +
++            if (gridEnabled) getGridBalanceTrans(landscapeGridBalanceTranslationPrimary) else 0f
++
+     private fun applyPrimaryTranslation() {
+         val recentsView = recentsView ?: return
+         val orientationHandler = recentsView.pagedOrientationHandler
+@@ -218,7 +240,8 @@
+             (orientationHandler.getPrimaryValue(0f, taskAlignmentTranslationY) +
+                 normalTranslationPrimary +
+                 getFullscreenTrans(fullscreenTranslationPrimary) +
+-                getGridTrans(gridTranslationPrimary)),
++                getGridTrans(gridTranslationPrimary) +
++                getGridBalanceTrans(landscapeGridBalanceTranslationPrimary)),
+         )
+     }
+ 
+@@ -236,6 +259,8 @@
+ 
+     private fun getGridTrans(endTranslation: Float) = if (gridProgress > 0) endTranslation else 0f
+ 
++    private fun getGridBalanceTrans(endTranslation: Float) = gridProgress * endTranslation
++
+     companion object {
+         private enum class Alpha {
+             SCROLL,

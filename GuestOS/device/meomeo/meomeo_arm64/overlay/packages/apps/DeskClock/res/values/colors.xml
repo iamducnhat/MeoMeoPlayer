@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="surface">#F8F7FC</color>
+    <color name="surface_container">#F0EEF5</color>
+    <color name="on_surface">#1A1B20</color>
+    <color name="on_surface_variant">#46464B</color>
+    <color name="clock_accent">#4B5D8B</color>
+    <color name="clock_accent_container">#D9E2FF</color>
+    <color name="black">@color/on_surface</color>
+    <color name="black_87p">#DE1A1B20</color>
+    <color name="black_54p">#8A1A1B20</color>
+    <color name="white">@color/on_surface</color>
+    <color name="white_08p">#141A1B20</color>
+    <color name="white_63p">#A01A1B20</color>
+    <color name="no_alarms">#75464B</color>
+    <color name="transparent">#00000000</color>
+    <color name="hairline">#D1D0D6</color>
+    <color name="clock_gray">#5E5E63</color>
+    <color name="default_background">@color/surface</color>
+    <color name="widget_shadow_color">#26000000</color>
+    <color name="meomeo_clock_icon_background">@color/clock_accent</color>
+    <color name="meomeo_icon_foreground">@android:color/white</color>
+</resources>

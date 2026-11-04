@@ -1,0 +1,84 @@
+{
+  "schema": "meomeoplayer.android-engine.gles-shader-trace-0022.v1",
+  "status": "prepared_candidate_only",
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0022-gles-shader-trace.patch",
+  "artifact_sha256": "2b06edea52b756b2fda718b69cc6330126b9994d4ac0b8faea94e13f1bd2ff48",
+  "receipt_paths": [
+    "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0022-gles-shader-trace-build-receipt.json"
+  ],
+  "build_and_runtime": {
+    "canonical_engine_modified": false,
+    "external_receipts_available": true,
+    "installation_performed": false,
+    "native_build_verified": true,
+    "runtime_launch_verified": false,
+    "quick_settings_pixel_gate": false,
+    "soak_900_seconds": false,
+    "vm_modified": false
+  },
+  "changed_host_artifacts": [
+    "emulator/lib64/libgfxstream_backend.dylib"
+  ],
+  "opt_in_environment": {
+    "MEOMEOPLAYER_SHADER_TRACE": "1"
+  },
+  "parent_candidate": {
+    "guest_preserved": true,
+    "base": "new0021-gpu-compose-blit-diagnostics-20261022",
+    "required_production_rollout_accepted": false
+  },
+  "limitations": [
+    "This is a candidate-only translator trace; it does not repair the RenderEngine blur failure.",
+    "No VM, ADB, GUI, runtime install, or production promotion was performed.",
+    "The trace is disabled by default and is bounded to the marker shader and four draws."
+  ],
+  "source_scope": {
+    "canonical_source_modified": false,
+    "gfxstream": [
+      "hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp"
+    ],
+    "three_translation_units": [
+      "angle_shader_parser.cpp",
+      "gles_v2_context.cpp",
+      "gles_v2_imp.cpp"
+    ],
+    "cpu_readback_added": false,
+    "gl_state_mutation_added": false,
+    "gpu_wait_added": false,
+    "software_rendering_fallback": false,
+    "production_rollout_accepted": false
+  },
+  "verification": {
+    "translation_units_compile": "pass; 3 arm64 macOS 27 direct translation units",
+    "backend_link": "pass; isolated candidate dylib",
+    "codesign": "pass; ad-hoc strict verification",
+    "patch_dry_run": "pass against canonical engine source",
+    "mach_o": "pass; arm64 dylib",
+    "visual_runtime_validation": "pending parent-staged opt-in GPU run"
+  },
+  "trace_contract": {
+    "environment": "MEOMEOPLAYER_SHADER_TRACE=1",
+    "default_enabled": false,
+    "shader_selector": "fragment shader source contains uin_blurOffset_S1_c0",
+    "observations": [
+      "guest-to-host uniform locations",
+      "uin_blurOffset_S1_c0 scalar values",
+      "umatrix_S1_c0_c0 and umatrix_S1 matrix3fv values",
+      "uTextureSampler_0_S1 sampler unit",
+      "bound texture local/global IDs and TextureData dimensions",
+      "draw/read framebuffer local/global IDs and dimensions"
+    ],
+    "draw_limit": 4,
+    "line_limit": 192,
+    "output": "release-visible stderr with MEOMEOPLAYER_SHADER_TRACE prefix",
+    "no_gl_state_changes": true,
+    "no_pixel_readback": true,
+    "no_gl_finish_or_wait": true,
+    "software_rendering_fallback": false
+  },
+  "artifact_hashes": {
+    "backend_dylib_sha256": "a6b4271195a9b1a271c44161b9ec16db0a3ed0e5ce9e0b5a8f8a8aa9f476facd",
+    "translator_archive_sha256": "be156ecc496590fd0ebe4d7b3eaa0d6b24ad1ed8fd6714a97844424e13ac7a14",
+    "trace_object_sha256": "26e9db1aa9d7acffa363f79a5a87c4da5ad07c523a170538376eda8792857ef4"
+  }
+}

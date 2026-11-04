@@ -1,0 +1,54 @@
+diff --git a/external/grpc/include/grpcpp/support/callback_common.h b/external/grpc/include/grpcpp/support/callback_common.h
+--- a/external/grpc/include/grpcpp/support/callback_common.h
++++ b/external/grpc/include/grpcpp/support/callback_common.h
+@@ -135,12 +135,12 @@
+     GetGlobalCallbackHook()->RunCallback(call_, [func, status]() {
+ #if GRPC_ALLOW_EXCEPTIONS
+       try {
+-        func(status);
++        if (func) func(status);
+       } catch (...) {
+         // nothing to return or change here, just don't crash the library
+       }
+ #else   // GRPC_ALLOW_EXCEPTIONS
+-      func(status);
++      if (func) func(status);
+ #endif  // GRPC_ALLOW_EXCEPTIONS
+     });
+     grpc_call_unref(call_);
+@@ -240,12 +240,17 @@
+       GetGlobalCallbackHook()->RunCallback(call_, [func, ok]() {
+ #if GRPC_ALLOW_EXCEPTIONS
+         try {
+-          func(ok);
++          // A callback tag can outlive the user callback during stream
++          // teardown.  Treat an already-cleared std::function as a silent
++          // completion in both exception configurations.  Calling an empty
++          // std::function throws std::bad_function_call, which otherwise
++          // escapes the EventEngine worker and aborts the emulator.
++          if (func) func(ok);
+         } catch (...) {
+           // nothing to return or change here, just don't crash the library
+         }
+ #else   // GRPC_ALLOW_EXCEPTIONS
+-        func(ok);
++        if (func) func(ok);
+ #endif  // GRPC_ALLOW_EXCEPTIONS
+       });
+     }
+diff --git a/external/qemu/android-qemu2-glue/netsim/PacketStreamTransport.cpp b/external/qemu/android-qemu2-glue/netsim/PacketStreamTransport.cpp
+--- a/external/qemu/android-qemu2-glue/netsim/PacketStreamTransport.cpp
++++ b/external/qemu/android-qemu2-glue/netsim/PacketStreamTransport.cpp
+@@ -77,7 +77,11 @@
+     mAwaitCondition.notify_one();
+ 
+     if (mReconnect) {
+-        auto channel = mChannelFactory();
++        // OnDone must tolerate an absent reconnect provider. Calling an empty
++        // std::function throws std::bad_function_call and aborts the
++        // EventEngine worker. Treat an empty factory as the documented hard
++        // reconnect failure instead.
++        auto channel = mChannelFactory ? mChannelFactory() : nullptr;
+ 
+         if (!channel) {
+             auto info = mSerializer->chip_info();

@@ -1,0 +1,695 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "IdentityBundle — compiled virtual device identity graph",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "bundle_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "instance_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "config_revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "identity_epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "hardware": {
+      "$ref": "#/$defs/HardwareIdentity"
+    },
+    "logical_modems": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/VirtualModemIdentity"
+      }
+    },
+    "sim_slots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SimSlot"
+      }
+    },
+    "sim_profiles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/VirtualSimProfile"
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LinkIdentity"
+      }
+    },
+    "app_scope_policy": {
+      "type": "object",
+      "properties": {
+        "android_id_scope": {
+          "const": "signing_key_user_device"
+        },
+        "android_id_reset_policy": {
+          "const": "android_framework_semantics"
+        },
+        "gaid_policy": {
+          "const": "provider_observation"
+        },
+        "app_set_id_policy": {
+          "const": "provider_observation"
+        },
+        "gsf_android_id_policy": {
+          "const": "provider_observation"
+        },
+        "app_sdk_id_policy": {
+          "const": "provider_observation"
+        }
+      },
+      "required": [
+        "android_id_scope",
+        "android_id_reset_policy",
+        "gaid_policy",
+        "app_set_id_policy",
+        "gsf_android_id_policy",
+        "app_sdk_id_policy"
+      ],
+      "additionalProperties": false
+    },
+    "provenance": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "subject_ref": {
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "generated_virtual",
+              "user_supplied",
+              "verified_dataset",
+              "platform_observed",
+              "provider_observed"
+            ]
+          },
+          "format_valid": {
+            "type": "boolean"
+          },
+          "allocation_verified": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "subject_ref",
+          "origin",
+          "format_valid",
+          "allocation_verified"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "model_ref": {
+      "$ref": "#/$defs/VersionedArtifactRef"
+    }
+  },
+  "required": [
+    "schema_version",
+    "bundle_id",
+    "instance_id",
+    "config_revision",
+    "identity_epoch",
+    "hardware",
+    "logical_modems",
+    "sim_slots",
+    "sim_profiles",
+    "links",
+    "app_scope_policy",
+    "provenance",
+    "model_ref"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "VirtualModemIdentity": {
+      "type": "object",
+      "properties": {
+        "modem_id": {
+          "type": "string",
+          "description": "Định danh logical modem trong IdentityBundle; không phải IMEI và không gắn intrinsically với SIM slot.",
+          "x-origin": "VirtualModemBackend",
+          "x-mutability": "immutable"
+        },
+        "imei": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{15}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Nếu có: 15 chữ số gồm TAC 8 + serial 6 + check digit 1 theo GSMA/Luhn. Người dùng chỉ đổi qua explicit IdentityChangePlan với VM stopped, identity_epoch mới và reboot; bình thường stable. Checksum/format đúng không chứng minh TAC được GSMA cấp, modem thật hoặc network acceptance.",
+          "x-origin": "virtual_modem_identity_store",
+          "x-mutability": "stopped_only"
+        },
+        "ui_alias": {
+          "enum": [
+            "IMEI1",
+            "IMEI2",
+            "none"
+          ],
+          "description": "IMEI1/IMEI2 là aliases theo thứ tự logical_modems của UI; không đồng nhất intrinsic với sim_slots hoặc subscriptionId.",
+          "x-origin": "IdentityCoordinator_ordered_modem_view",
+          "x-mutability": "derived"
+        },
+        "imeisv": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{16}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Nếu có: 16 chữ số, 14 số đầu từ IMEI base và 2 số SVN; SVN 00–98, 99 reserved theo GSMA. Đổi theo software-version policy, không tính tùy ý từ model.",
+          "x-origin": "virtual_modem_identity_store",
+          "x-mutability": "stopped_only"
+        },
+        "meid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Chỉ capability-gated cho CDMA backend; không tạo MEID chỉ vì app hỏi nếu modem không expose CDMA. Không coi là alias của IMEI.",
+          "x-origin": "virtual_modem_identity_store",
+          "x-mutability": "stopped_only"
+        },
+        "tac_evidence": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Tách tac_format_valid, tac_allocation_verified và dataset_ref; unknown là trạng thái hợp lệ. Không nhập TAC chưa kiểm chứng như official.",
+          "x-origin": "GSMA_dataset_or_unknown",
+          "x-mutability": "read_only"
+        },
+        "radio_firmware_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Version của virtual radio; getter có thể null khi radio unavailable.",
+          "x-origin": "VirtualModemBackend",
+          "x-mutability": "reboot_required"
+        },
+        "radio_capabilities": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "GSM/LTE/5G/CDMA/voice/SMS/IMS flags chỉ bật nếu RIL/HAL/backend thực sự xử lý.",
+          "x-origin": "VirtualModemBackend",
+          "x-mutability": "reboot_required"
+        },
+        "identity_provenance": {
+          "enum": [
+            "generated_virtual",
+            "user_supplied",
+            "verified_allocation",
+            "unknown"
+          ],
+          "description": "generated_virtual/user_supplied không được label verified_allocation.",
+          "x-origin": "IdentityValidator",
+          "x-mutability": "read_only"
+        }
+      },
+      "required": [
+        "modem_id",
+        "imei",
+        "ui_alias",
+        "imeisv",
+        "meid",
+        "tac_evidence",
+        "radio_firmware_version",
+        "radio_capabilities",
+        "identity_provenance"
+      ],
+      "additionalProperties": false
+    },
+    "SimSlot": {
+      "type": "object",
+      "properties": {
+        "slot_id": {
+          "type": "string",
+          "description": "Slot identity ổn định trong instance; không đồng nhất với modem_id, IMEI hoặc framework subscriptionId.",
+          "x-origin": "VirtualModemBackend",
+          "x-mutability": "immutable"
+        },
+        "slot_index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Chỉ số slot nguyên API 32 dùng trực tiếp trong TelephonyManager/SubscriptionManager; phải >= 0 và unique trong instance. Adapter không được parse slot_id dạng slot0 để lấy chỉ số.",
+          "x-origin": "VirtualModemBackend",
+          "x-mutability": "immutable"
+        },
+        "modem_ref": {
+          "type": "string",
+          "description": "Tham chiếu logical modem; một modem có thể quản lý nhiều profile/port theo backend, không giả định IMEI1=slot0.",
+          "x-origin": "VirtualModemBackend",
+          "x-mutability": "stopped_only"
+        },
+        "port_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional eUICC/port detail; API 32 không được giả định các API port mới hơn.",
+          "x-origin": "VirtualUiccBackend",
+          "x-mutability": "stopped_only"
+        },
+        "inserted": {
+          "type": "boolean",
+          "description": "Thay đổi tạo subscription lifecycle event; không đổi IMEI của logical modem.",
+          "x-origin": "VirtualUiccBackend",
+          "x-mutability": "live"
+        },
+        "uicc_profile_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Có thể null khi slot empty; profile chứa ICCID/IMSI/MSISDN/MCC/MNC.",
+          "x-origin": "UiccProfileProvider",
+          "x-mutability": "stopped_only"
+        },
+        "subscription_ref": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Framework-assigned subscriptionId; read-only đối với UI identity editor và có thể thay đổi theo active lifecycle.",
+          "x-origin": "SubscriptionManagerService",
+          "x-mutability": "derived"
+        },
+        "slot_state": {
+          "enum": [
+            "empty",
+            "ready",
+            "locked",
+            "disabled",
+            "unknown"
+          ],
+          "description": "App-visible state phải đi qua framework; không set state bằng build.prop.",
+          "x-origin": "VirtualUiccBackend_and_framework",
+          "x-mutability": "live"
+        }
+      },
+      "required": [
+        "slot_id",
+        "slot_index",
+        "modem_ref",
+        "port_index",
+        "inserted",
+        "uicc_profile_ref",
+        "subscription_ref",
+        "slot_state"
+      ],
+      "additionalProperties": false
+    },
+    "VirtualSimProfile": {
+      "type": "object",
+      "properties": {
+        "sim_profile_id": {
+          "type": "string",
+          "description": "Profile record identity; không phải ICCID/IMSI.",
+          "x-origin": "UiccProfileProvider",
+          "x-mutability": "immutable"
+        },
+        "profile_type": {
+          "enum": [
+            "physical_sim_like",
+            "euicc_profile"
+          ],
+          "description": "EID chỉ được dùng với euicc_profile.",
+          "x-origin": "UiccProfileProvider",
+          "x-mutability": "immutable"
+        },
+        "iccid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mã UICC/SIM profile; format/visibility theo UICC profile và Android permission. API có thể trả empty/redacted cho caller không đủ quyền.",
+          "x-origin": "virtual_uicc_profile",
+          "x-mutability": "stopped_only"
+        },
+        "imsi": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{5,15}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Subscriber identity thuộc UICC/carrier profile, thường gồm MCC/MNC + MSIN; sensitive và có thể unavailable.",
+          "x-origin": "virtual_uicc_profile",
+          "x-mutability": "stopped_only"
+        },
+        "msisdn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Line number có thể null/empty; không bịa số để làm getter có dữ liệu.",
+          "x-origin": "virtual_subscription_profile",
+          "x-mutability": "stopped_only"
+        },
+        "mcc": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{3}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MCC 3 chữ số; phải khớp operator profile nếu có.",
+          "x-origin": "virtual_uicc_profile",
+          "x-mutability": "stopped_only"
+        },
+        "mnc": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{2,3}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MNC 2 hoặc 3 chữ số; giữ leading zero.",
+          "x-origin": "virtual_uicc_profile",
+          "x-mutability": "stopped_only"
+        },
+        "operator_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Label display; không chứng minh SIM đăng ký mạng thật.",
+          "x-origin": "virtual_uicc_profile",
+          "x-mutability": "stopped_only"
+        },
+        "eid": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{32}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Read-only alias từ eUICC provider/hardware binding; các profile trên cùng một eUICC chia sẻ EID đó. 32 chữ số theo specification khi có backend; physical SIM trả null. Không cấp EID riêng ngẫu nhiên cho mỗi SIM profile.",
+          "x-origin": "virtual_euicc_provider",
+          "x-mutability": "derived"
+        },
+        "profile_provenance": {
+          "enum": [
+            "generated_virtual",
+            "user_supplied",
+            "carrier_profile",
+            "unknown"
+          ],
+          "description": "carrier_profile chỉ dùng khi có source; không suy ra từ MCC/MNC string.",
+          "x-origin": "UiccProfileProvider",
+          "x-mutability": "read_only"
+        }
+      },
+      "required": [
+        "sim_profile_id",
+        "profile_type",
+        "iccid",
+        "imsi",
+        "msisdn",
+        "mcc",
+        "mnc",
+        "operator_name",
+        "eid",
+        "profile_provenance"
+      ],
+      "additionalProperties": false
+    },
+    "LinkIdentity": {
+      "type": "object",
+      "properties": {
+        "link_id": {
+          "type": "string",
+          "description": "Logical guest link identity; khác host NIC identity.",
+          "x-origin": "VirtualDeviceBackend",
+          "x-mutability": "immutable"
+        },
+        "interface_kind": {
+          "enum": [
+            "wifi",
+            "bluetooth",
+            "ethernet",
+            "other"
+          ],
+          "description": "Ghi rõ interface; không gộp MAC Wi-Fi và Bluetooth vào một field.",
+          "x-origin": "VirtualDeviceBackend",
+          "x-mutability": "immutable"
+        },
+        "guest_mac": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$",
+          "description": "MAC guest theo interface; app có thể không được đọc raw do Android privacy/permission.",
+          "x-origin": "VirtualWifiOrBluetoothAdapter",
+          "x-mutability": "stopped_only"
+        },
+        "randomization_policy": {
+          "enum": [
+            "stable_instance",
+            "per_network",
+            "per_session",
+            "provider_defined"
+          ],
+          "description": "Không dùng host MAC làm mặc định; đổi policy phải diagnostics rõ.",
+          "x-origin": "VirtualDevicePolicy",
+          "x-mutability": "stopped_only"
+        },
+        "host_mac_exposure": {
+          "enum": [
+            "never",
+            "diagnostic_only"
+          ],
+          "description": "Host NIC MAC không được expose cho guest app.",
+          "x-origin": "IsolationPolicy",
+          "x-mutability": "immutable"
+        }
+      },
+      "required": [
+        "link_id",
+        "interface_kind",
+        "guest_mac",
+        "randomization_policy",
+        "host_mac_exposure"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareIdentity": {
+      "type": "object",
+      "properties": {
+        "serial": {
+          "type": "string",
+          "description": "Nguồn authoritative cho ro.serialno/Build.getSerial surface trong VM. Ổn định qua reboot; đổi chỉ trong New Device Identity flow. App access vẫn bị hạn chế theo Android API/permission.",
+          "x-origin": "virtual_bootloader_identity_store",
+          "x-mutability": "create_only"
+        },
+        "serial_aliases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ví dụ Build.getSerial, ro.serialno và ro.boot.serialno là views/aliases cần coherence; không lưu thành ba serial độc lập.",
+          "x-origin": "framework_boot_identity",
+          "x-mutability": "derived"
+        },
+        "hardware_identity_epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Đổi khi New Device Identity; normal reboot, app reset và snapshot restore same-device giữ nguyên.",
+          "x-origin": "IdentityCoordinator",
+          "x-mutability": "create_only"
+        },
+        "source_status": {
+          "enum": [
+            "virtual",
+            "physical_backed",
+            "unknown"
+          ],
+          "description": "Apple host/QEMU virtual serial phải ghi virtual; không tự ghi physical_backed.",
+          "x-origin": "IdentityCoordinator",
+          "x-mutability": "read_only"
+        }
+      },
+      "required": [
+        "serial",
+        "serial_aliases",
+        "hardware_identity_epoch",
+        "source_status"
+      ],
+      "additionalProperties": false
+    },
+    "VersionedArtifactRef": {
+      "type": "object",
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "version",
+        "uri",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "CompiledArtifactRef": {
+      "type": "object",
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/VersionedArtifactRef"
+        },
+        "compiler_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "artifact",
+        "compiler_version",
+        "config_revision"
+      ],
+      "additionalProperties": false
+    },
+    "IdentityBundleRef": {
+      "type": "object",
+      "properties": {
+        "bundle_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "instance_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "identity_epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "artifact_ref": {
+          "$ref": "#/$defs/CompiledArtifactRef"
+        }
+      },
+      "required": [
+        "bundle_id",
+        "instance_id",
+        "identity_epoch",
+        "config_revision",
+        "artifact_ref"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "x-semantic-constraints": [
+    "Luhn validity and duplicate IMEI detection across modems and the instance registry.",
+    "IMEISV first 14 digits match the associated IMEI base when both are present.",
+    "No duplicate modem_id, slot_id, profile_id or interface_id; referenced IDs must exist.",
+    "EID is a read-only alias from an eUICC provider binding; profiles on the same eUICC share that EID. Physical-SIM profiles have no EID. Remote provisioning is not implied.",
+    "MCC/MNC preserve leading zeros; IMSI prefix matches metadata when specified.",
+    "Subscription IDs are assigned by Android and are excluded from this editable source graph.",
+    "No global SSAID, provider advertising ID, Google verdict or private attestation key in this bundle."
+  ],
+  "x-status": "design_only",
+  "x-contract-source": "architecture/parts/identity.json: S11 records; graph metadata in common-contracts.json"
+}

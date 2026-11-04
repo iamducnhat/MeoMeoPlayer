@@ -1,0 +1,686 @@
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/util/ActivityPreloadUtil.kt b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/util/ActivityPreloadUtil.kt
+index 8110f27..54d585a 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/util/ActivityPreloadUtil.kt
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/util/ActivityPreloadUtil.kt
+@@ -37,26 +37,63 @@ object ActivityPreloadUtil {
+ 
+     @JvmStatic
+     fun preloadOverviewForTIS(ctx: Context, fromInit: Boolean) {
+-        preloadOverview(ctx, fromInit = fromInit, forSUWAllSet = false)
++        preloadOverview(
++            ctx,
++            fromInit = fromInit,
++            forSUWAllSet = false,
++            forConfigChange = false,
++        )
+     }
+ 
+-    private fun preloadOverview(ctx: Context, fromInit: Boolean, forSUWAllSet: Boolean) {
+-        Trace.beginSection("preloadOverview(fromInit=$fromInit, forSUWAllSet=$forSUWAllSet)")
++    /**
++     * Preloads the existing background overview after an unhandled configuration change.
++     *
++     * This path is called by TouchInteractionService for an existing overview container whose
++     * unhandled density/font-scale change requires the native RecentsActivity recreation path. It
++     * bypasses the first-boot home/overview gate, while keeping that gate on initialization and
++     * night-mode paths.
++     */
++    @JvmStatic
++    fun preloadOverviewForTISConfigChange(ctx: Context): Boolean {
++        return preloadOverview(
++            ctx,
++            fromInit = false,
++            forSUWAllSet = false,
++            forConfigChange = true,
++        )
++    }
++
++    private fun preloadOverview(
++        ctx: Context,
++        fromInit: Boolean,
++        forSUWAllSet: Boolean,
++        forConfigChange: Boolean = false,
++    ): Boolean {
++        Trace.beginSection(
++            "preloadOverview(fromInit=$fromInit, forSUWAllSet=$forSUWAllSet, " +
++                "forConfigChange=$forConfigChange)"
++        )
+ 
+         try {
+-            if (!LockedUserState.get(ctx).isUserUnlocked) return
++            if (!LockedUserState.get(ctx).isUserUnlocked) return false
+ 
+             val deviceState =
+-                RecentsAnimationDeviceState.REPOSITORY_INSTANCE.get(ctx)[ctx.displayId] ?: return
++                RecentsAnimationDeviceState.REPOSITORY_INSTANCE.get(ctx)[ctx.displayId] ?: return false
+             val overviewCompObserver = OverviewComponentObserver.INSTANCE[ctx]
+ 
+             // Prevent the overview from being started before the real home on first boot
+-            if (deviceState.isButtonNavMode && !overviewCompObserver.isHomeAndOverviewSame) return
++            if (
++                !forConfigChange &&
++                    deviceState.isButtonNavMode &&
++                    !overviewCompObserver.isHomeAndOverviewSame
++            ) {
++                return false
++            }
+ 
+             // Preloading while a restore is pending may cause launcher to start the restore too
+             // early
+             if ((RestoreDbTask.isPending(ctx) && !forSUWAllSet) || !deviceState.isUserSetupComplete)
+-                return
++                return false
+ 
+             // The activity has been created before the initialization of overview service. It is
+             // usually happens when booting or launcher is the top activity, so we should already
+@@ -66,13 +103,14 @@ object ActivityPreloadUtil {
+                     overviewCompObserver.getContainerInterface(DEFAULT_DISPLAY)?.createdContainer !=
+                         null
+             )
+-                return
++                return false
+ 
+             ActiveGestureProtoLogProxy.logPreloadRecentsAnimation()
+             val overviewIntent = Intent(overviewCompObserver.overviewIntentIgnoreSysUiState)
+             Executors.UI_HELPER_EXECUTOR.execute {
+                 ActivityManagerWrapper.getInstance().preloadRecentsActivity(overviewIntent)
+             }
++            return true
+         } finally {
+             Trace.endSection()
+         }
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/OverviewCommandHelper.kt b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/OverviewCommandHelper.kt
+index d32e122..2389dff 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/OverviewCommandHelper.kt
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/OverviewCommandHelper.kt
+@@ -41,6 +41,7 @@ import com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_OVER
+ import com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_KEYBOARD_SHORTCUT
+ import com.android.launcher3.taskbar.TaskbarInteractor
+ import com.android.launcher3.taskbar.TaskbarManager
++import com.android.launcher3.util.Executors.MAIN_EXECUTOR
+ import com.android.launcher3.util.OverviewCommandHelperProtoLogProxy
+ import com.android.launcher3.util.OverviewReleaseFlags.enableGridOnlyOverview
+ import com.android.launcher3.util.RunnableList
+@@ -404,6 +405,17 @@ constructor(
+         command: CommandInfo,
+         onCallbackResult: () -> Unit,
+     ): Boolean {
++        if (
++            touchInteractionService.isRecentsConfigurationPending(command.displayId) &&
++                command.type != HOME
++        ) {
++            // A pending density/font-scale change is still owned by the TIS readiness gate. The
++            // normal RecentsAnimation transition below is the user-triggered native foreground
++            // request that lets WMS finish the stopped RecentsActivity lifecycle. Waiting here
++            // would leave WMS waiting for the foreground request while the command waits for WMS.
++            command.configurationForegroundRequested = true
++        }
++
+         val containerInterface = getContainerInterface(command.displayId) ?: return true
+         val recentsViewContainer = containerInterface.getCreatedContainer()
+         val recentsView: RecentsView<*, *>? = recentsViewContainer?.getOverviewPanel()
+@@ -515,7 +527,10 @@ constructor(
+                     onCallbackResult()
+                 }
+             }
+-        if (containerInterface.switchToRecentsIfVisible(animatorListener)) {
++        if (
++            !command.configurationForegroundRequested &&
++                containerInterface.switchToRecentsIfVisible(animatorListener)
++        ) {
+             OverviewCommandHelperProtoLogProxy.logSwitchingToOverviewStateWaiting(command)
+             // If successfully switched, wait until animation finishes
+             return false
+@@ -596,39 +611,27 @@ constructor(
+                     transitionInfo: TransitionInfo?,
+                 ) {
+                     OverviewCommandHelperProtoLogProxy.logRecentsAnimStarted(command)
+-                    if (gestureEndTarget == GestureEndTarget.RECENTS) {
+-                        if (recentsViewContainer is RecentsWindowManager) {
+-                            recentsViewContainer.rootView.let { view ->
+-                                InteractionJankMonitorWrapper.begin(
+-                                    view,
+-                                    Cuj.CUJ_LAUNCHER_QUICK_SWITCH,
+-                                )
+-                            }
+-                        }
+-
+-                        updateRecentsViewFocus(command)
+-                        logShowOverviewFrom(command)
+-                    }
+-                    containerInterface.runOnInitBackgroundStateUI {
+-                        OverviewCommandHelperProtoLogProxy.logOnInitBackgroundStateUI(command)
+-                        interactionHandler.onGestureEnded(
+-                            0f,
+-                            PointF(),
+-                            /* horizontalTouchSlopPassed= */ false,
+-                        )
+-                    }
+-                    command.removeListener(this)
++                    handleRecentsAnimationStart(
++                        command,
++                        containerInterface,
++                        interactionHandler,
++                        gestureEndTarget,
++                        this,
++                    )
+                 }
+ 
+                 override fun onRecentsAnimationCanceled(
+                     thumbnailDatas: HashMap<Int, ThumbnailData>
+                 ) {
+                     OverviewCommandHelperProtoLogProxy.logRecentsAnimCanceled(command)
++                    command.removeConfigurationReadyCallback?.run()
++                    command.removeConfigurationReadyCallback = null
++                    command.configurationForegroundRequested = false
+                     interactionHandler.onGestureCancelled()
+                     command.removeListener(this)
+ 
+-                    containerInterface.getCreatedContainer() ?: return
+-                    recentsView?.onRecentsAnimationComplete()
++                    getContainerInterface(command.displayId)?.getCreatedContainer() ?: return
++                    getVisibleRecentsView(command.displayId)?.onRecentsAnimationComplete()
+                 }
+             }
+ 
+@@ -663,6 +666,76 @@ constructor(
+             // For small screen devices, it's only shown on connected displays.
+             displayId != DEFAULT_DISPLAY
+ 
++    /**
++     * Finishes the native RecentsAnimation start after the configuration-bound lifecycle is ready.
++     *
++     * The first call is made from the user-triggered animation callback, after
++     * TaskAnimationManager has requested the RecentsActivity foreground transition. If the
++     * framework has not yet produced a new container with the latest resources, TIS retains the
++     * existing command timeout and calls this method again from its readiness callback. The
++     * callback may observe a newer configuration generation, so the pending check is repeated
++     * before releasing the command.
++     */
++    private fun handleRecentsAnimationStart(
++        command: CommandInfo,
++        containerInterface: BaseContainerInterface<*, *>,
++        interactionHandler: AbsSwipeUpHandler<*, *, *>,
++        gestureEndTarget: GestureEndTarget,
++        animationListener: RecentsAnimationCallbacks.RecentsAnimationListener,
++    ) {
++        if (command.configurationForegroundRequested) {
++            if (touchInteractionService.isRecentsConfigurationPending(command.displayId)) {
++                command.removeConfigurationReadyCallback?.run()
++                command.removeConfigurationReadyCallback =
++                    touchInteractionService.runWhenRecentsConfigurationReady(
++                        command.displayId,
++                        Runnable {
++                            command.removeConfigurationReadyCallback = null
++                            MAIN_EXECUTOR.execute {
++                                if (command.status != CommandStatus.PROCESSING) return@execute
++                                handleRecentsAnimationStart(
++                                    command,
++                                    containerInterface,
++                                    interactionHandler,
++                                    gestureEndTarget,
++                                    animationListener,
++                                )
++                            }
++                        },
++                    )
++                // runWhenRecentsConfigurationReady returns null when its direct state check
++                // resolves the latest generation synchronously. Continue once in that case.
++                if (command.removeConfigurationReadyCallback != null) return
++            }
++            command.configurationForegroundRequested = false
++        }
++
++        OverviewCommandHelperProtoLogProxy.logRecentsAnimStarted(command)
++        if (gestureEndTarget == GestureEndTarget.RECENTS) {
++            val currentContainer = getContainerInterface(command.displayId)?.getCreatedContainer()
++            if (currentContainer is RecentsWindowManager) {
++                currentContainer.rootView.let { view ->
++                    InteractionJankMonitorWrapper.begin(
++                        view,
++                        Cuj.CUJ_LAUNCHER_QUICK_SWITCH,
++                    )
++                }
++            }
++
++            updateRecentsViewFocus(command)
++            logShowOverviewFrom(command)
++        }
++        (getContainerInterface(command.displayId) ?: containerInterface).runOnInitBackgroundStateUI {
++            OverviewCommandHelperProtoLogProxy.logOnInitBackgroundStateUI(command)
++            interactionHandler.onGestureEnded(
++                0f,
++                PointF(),
++                /* horizontalTouchSlopPassed= */ false,
++            )
++        }
++        command.removeListener(animationListener)
++    }
++
+     private fun onTransitionComplete(
+         command: CommandInfo,
+         handler: AbsSwipeUpHandler<*, *, *>,
+@@ -677,6 +750,9 @@ constructor(
+ 
+     /** Called when the command finishes execution. */
+     private fun onCommandFinished(command: CommandInfo) {
++        command.removeConfigurationReadyCallback?.run()
++        command.removeConfigurationReadyCallback = null
++        command.configurationForegroundRequested = false
+         command.status = CommandStatus.COMPLETED
+         if (commandQueue.firstOrNull() !== command) {
+             OverviewCommandHelperProtoLogProxy.logCommandFinishedButNotScheduled(
+@@ -692,6 +768,9 @@ constructor(
+     }
+ 
+     private fun cancelCommand(command: CommandInfo, throwable: Throwable?) {
++        command.removeConfigurationReadyCallback?.run()
++        command.removeConfigurationReadyCallback = null
++        command.configurationForegroundRequested = false
+         command.status = CommandStatus.CANCELED
+         OverviewCommandHelperProtoLogProxy.logCommandCanceled(command, throwable)
+         commandQueue.remove(command)
+@@ -785,6 +864,12 @@ constructor(
+         val displayId: Int = DEFAULT_DISPLAY,
+         val isLastOfBatch: Boolean = true,
+     ) {
++        var removeConfigurationReadyCallback: Runnable? = null
++        // Set only when a real user Overview command is allowed to foreground Recents while a
++        // density/font-scale lifecycle is pending. It is cleared after the latest generation is
++        // observed by handleRecentsAnimationStart().
++        var configurationForegroundRequested: Boolean = false
++
+         fun setAnimationCallbacks(recentsAnimationCallbacks: RecentsAnimationCallbacks) {
+             this.animationCallbacks = recentsAnimationCallbacks
+         }
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java
+index bca1200..f8a9c46 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java
+@@ -51,6 +51,7 @@ import android.app.ActivityManager;
+ import android.app.Service;
+ import android.content.Context;
+ import android.content.Intent;
++import android.content.pm.ActivityInfo;
+ import android.content.res.Configuration;
+ import android.graphics.Region;
+ import android.os.Bundle;
+@@ -78,6 +79,7 @@ import androidx.annotation.VisibleForTesting;
+ import com.android.app.displaylib.DisplayRepository;
+ import com.android.app.displaylib.DisplaysWithDecorationsRepositoryCompat;
+ import com.android.app.displaylib.PerDisplayRepository;
++import com.android.launcher3.BaseActivity;
+ import com.android.launcher3.ConstantItem;
+ import com.android.launcher3.EncryptionType;
+ import com.android.launcher3.Flags;
+@@ -118,6 +120,7 @@ import com.android.quickstep.util.ActiveGestureLog.CompoundString;
+ import com.android.quickstep.util.ActiveGestureProtoLogProxy;
+ import com.android.quickstep.util.ActiveTrackpadList;
+ import com.android.quickstep.util.ActivityPreloadUtil;
++import com.android.quickstep.util.ContextInitListener;
+ import com.android.quickstep.util.ContextualSearchInvoker;
+ import com.android.quickstep.util.ContextualSearchStateManager;
+ import com.android.quickstep.views.RecentsViewContainer;
+@@ -152,6 +155,7 @@ import kotlinx.coroutines.CoroutineDispatcher;
+ import java.io.FileDescriptor;
+ import java.io.PrintWriter;
+ import java.lang.ref.WeakReference;
++import java.util.ArrayList;
+ import java.util.Locale;
+ import java.util.function.Consumer;
+ import java.util.function.Function;
+@@ -718,6 +722,26 @@ public class TouchInteractionService extends Service {
+ 
+     private OverviewCommandHelper mOverviewCommandHelper;
+     private OverviewComponentObserver mOverviewComponentObserver;
++
++    /** Configuration bits for which RecentsActivity must be recreated before Overview starts. */
++    private static final int RECENTS_RECREATE_CONFIG_BITS =
++            ActivityInfo.CONFIG_DENSITY | ActivityInfo.CONFIG_FONT_SCALE;
++
++    @Nullable
++    private Configuration mPendingRecentsConfiguration;
++    @Nullable
++    private RecentsViewContainer mPendingRecentsContainer;
++    @Nullable
++    private BaseContainerInterface mPendingRecentsContainerInterface;
++    @Nullable
++    private ContextInitListener mRecentsConfigurationReadyListener;
++    @Nullable
++    private RecentsViewContainer mRecentsConfigurationStartedContainer;
++    @Nullable
++    private Runnable mRecentsConfigurationStartedCallback;
++    private final ArrayList<Runnable> mRecentsConfigurationReadyCallbacks = new ArrayList<>();
++    /** Monotonic generation used to reject stale listener/callback state after rapid changes. */
++    private long mRecentsConfigurationReadinessGeneration;
+     private InputConsumerController mInputConsumer;
+     private PerDisplayRepository<RecentsAnimationDeviceState> mDeviceStateRepository;
+     private PerDisplayRepository<TaskAnimationManager> mTaskAnimationManagerRepository;
+@@ -1021,6 +1045,7 @@ public class TouchInteractionService extends Service {
+             mOverviewComponentObserver.removeOverviewChangeListener(mOverviewChangeListener);
+         }
+         disposeEventHandlers("TouchInteractionService onDestroy()");
++        cancelRecentsConfigurationReadiness("TouchInteractionService.onDestroy");
+         SystemUiProxy.INSTANCE.get(this).clearProxy();
+ 
+         mAllAppsActionManager.onDestroy();
+@@ -1397,16 +1422,37 @@ public class TouchInteractionService extends Service {
+         // gestures on external displays)
+         final BaseContainerInterface containerInterface =
+                 mOverviewComponentObserver.getContainerInterface(DEFAULT_DISPLAY);
++        // A rapid A->B sequence can make the live container already report B before this
++        // callback runs. Keep the latest desired profile even when the normal fast-return path
++        // below sees no diff, otherwise a stale A expectation can wait forever.
++        if (mPendingRecentsConfiguration != null) {
++            mRecentsConfigurationReadinessGeneration++;
++            mPendingRecentsConfiguration = new Configuration(newConfig);
++            if (refreshRecentsConfigurationReadiness(
++                    "TouchInteractionService.onConfigurationChanged: latest profile check")) {
++                return;
++            }
++        }
+         final RecentsViewContainer container = containerInterface.getCreatedContainer();
+-        if (container == null || container.isStarted()) {
+-            // We only care about the existing background activity.
++        if (container == null) {
++            // There is no existing RecentsActivity whose configuration lifecycle we can anchor.
+             return;
+         }
+         Configuration oldConfig = container.asContext().getResources().getConfiguration();
++        int configChanges = oldConfig.diff(newConfig);
+         boolean isFoldUnfold = isTablet(oldConfig) != isTablet(newConfig);
+-        if (!isFoldUnfold && mOverviewComponentObserver.canHandleConfigChanges(
+-                container.getComponentName(),
+-                container.asContext().getResources().getConfiguration().diff(newConfig))) {
++        boolean hasRecentsRecreateChanges =
++                (configChanges & RECENTS_RECREATE_CONFIG_BITS) != 0;
++        boolean requiresRecentsConfiguration = container instanceof RecentsActivity
++                && hasRecentsRecreateChanges;
++        if (container.isStarted() && !requiresRecentsConfiguration) {
++            // Preserve the background-only behavior for started non-Recents or handled paths.
++            return;
++        }
++        if (!hasRecentsRecreateChanges
++                && !isFoldUnfold
++                && mOverviewComponentObserver.canHandleConfigChanges(
++                        container.getComponentName(), configChanges)) {
+             // Since navBar gestural height are different between portrait and landscape,
+             // can handle orientation changes and refresh navigation gestural region through
+             // onOneHandedModeChanged()
+@@ -1414,7 +1460,193 @@ public class TouchInteractionService extends Service {
+             return;
+         }
+ 
+-        ActivityPreloadUtil.preloadOverviewForTIS(this, false /* fromInit */);
++        if (requiresRecentsConfiguration) {
++            armRecentsConfigurationReadiness(containerInterface, container, newConfig);
++            boolean alreadyReady = refreshRecentsConfigurationReadiness(
++                    "TouchInteractionService.onConfigurationChanged: direct state check");
++            if (!alreadyReady
++                    && !container.isStarted()
++                    && !ActivityPreloadUtil.preloadOverviewForTISConfigChange(this)) {
++                cancelRecentsConfigurationReadiness(
++                        "TouchInteractionService.onConfigurationChanged: preload not scheduled");
++            } else if (!alreadyReady && container.isStarted()) {
++                // ActivityPreloadUtil deliberately does not force a visible/top-running target.
++                // Keep the readiness gate armed and let the real user Overview command issue the
++                // foreground RecentsAnimation request. That native WMS transition owns the
++                // started activity configuration lifecycle; a second recreate() here can race it
++                // and leave the listener attached to a stale container.
++                ActivityPreloadUtil.preloadOverviewForTISConfigChange(this);
++            }
++        } else {
++            ActivityPreloadUtil.preloadOverviewForTIS(this, false /* fromInit */);
++        }
++    }
++
++    /**
++     * Returns whether a background RecentsActivity is being recreated for a density/font-scale
++     * configuration change.
++     */
++    @UiThread
++    public boolean isRecentsConfigurationPending(int displayId) {
++        return displayId == DEFAULT_DISPLAY && mPendingRecentsConfiguration != null;
++    }
++
++    /**
++     * Runs {@code callback} after the old background RecentsActivity has been replaced by an
++     * instance carrying the current density/font-scale configuration. The returned runnable removes
++     * the callback before it fires; it is used by the overview command timeout/cancellation path.
++     */
++    @UiThread
++    @Nullable
++    public Runnable runWhenRecentsConfigurationReady(int displayId, Runnable callback) {
++        boolean wasPending = isRecentsConfigurationPending(displayId);
++        if (wasPending && refreshRecentsConfigurationReadiness(
++                "TouchInteractionService.runWhenRecentsConfigurationReady: direct state check")) {
++            // The caller observed the pending state before this direct check. Its command will
++            // continue through the normal path; do not invoke its continuation a second time.
++            return null;
++        }
++        if (!isRecentsConfigurationPending(displayId)) {
++            if (!wasPending) {
++                callback.run();
++            }
++            return null;
++        }
++        mRecentsConfigurationReadyCallbacks.add(callback);
++        // All callers are @UiThread. Remove synchronously so a cancellation that races a direct
++        // readiness check cannot leave a stale callback in the completion snapshot.
++        return () -> mRecentsConfigurationReadyCallbacks.remove(callback);
++    }
++
++    private void armRecentsConfigurationReadiness(
++            BaseContainerInterface containerInterface,
++            RecentsViewContainer oldContainer,
++            Configuration expectedConfiguration) {
++        mRecentsConfigurationReadinessGeneration++;
++        clearRecentsConfigurationStartedCallback(
++                "TouchInteractionService.armRecentsConfigurationReadiness: new generation");
++        mPendingRecentsConfiguration = new Configuration(expectedConfiguration);
++        mPendingRecentsContainer = oldContainer;
++        if (mRecentsConfigurationReadyListener != null
++                && mPendingRecentsContainerInterface != containerInterface) {
++            mRecentsConfigurationReadyListener.unregister(
++                    "TouchInteractionService.onConfigurationChanged: target changed");
++            mRecentsConfigurationReadyListener = null;
++        }
++        mPendingRecentsContainerInterface = containerInterface;
++        if (mRecentsConfigurationReadyListener == null) {
++            mRecentsConfigurationReadyListener = containerInterface.createActivityInitListener(
++                    ignored -> onRecentsConfigurationCreated());
++            mRecentsConfigurationReadyListener.register(
++                    "TouchInteractionService.onConfigurationChanged: await RecentsActivity");
++        }
++    }
++
++    private boolean onRecentsConfigurationCreated() {
++        return !refreshRecentsConfigurationReadiness(
++                "TouchInteractionService.onConfigurationChanged: RecentsActivity ready");
++    }
++
++    /**
++     * Re-evaluates the live container instead of waiting for a listener event. A matching resource
++     * configuration on the pre-change container is not a lifecycle proof; the created-container
++     * identity must advance through the native RecentsActivity lifecycle before readiness completes.
++     */
++    @UiThread
++    private boolean refreshRecentsConfigurationReadiness(String reason) {
++        BaseContainerInterface containerInterface = mPendingRecentsContainerInterface;
++        RecentsViewContainer currentContainer = containerInterface == null
++                ? null : containerInterface.getCreatedContainer();
++        Configuration expectedConfiguration = mPendingRecentsConfiguration;
++        if (currentContainer == null || expectedConfiguration == null) {
++            return false;
++        }
++
++        int remainingChanges = currentContainer.asContext().getResources().getConfiguration()
++                .diff(expectedConfiguration) & RECENTS_RECREATE_CONFIG_BITS;
++        if (remainingChanges != 0) {
++            return false;
++        }
++        // The framework can rebase Context resources on the pre-change Activity before it creates
++        // the replacement. Never release on that same container, even when it reports started.
++        // ContextTracker updates the created-container identity from RecentsActivity.onCreate.
++        if (currentContainer == mPendingRecentsContainer) {
++            return false;
++        }
++        // ContextTracker observes onCreate before the framework has started the replacement.
++        // Keep the pending command held until the real foreground lifecycle boundary.
++        if (!currentContainer.isStarted()) {
++            registerRecentsConfigurationStartedCallback(currentContainer);
++            return false;
++        }
++
++        completeRecentsConfigurationReadiness(reason);
++        return true;
++    }
++
++    private void registerRecentsConfigurationStartedCallback(
++            RecentsViewContainer currentContainer) {
++        if (mRecentsConfigurationStartedContainer == currentContainer
++                && mRecentsConfigurationStartedCallback != null) {
++            return;
++        }
++        clearRecentsConfigurationStartedCallback(
++                "TouchInteractionService.refreshRecentsConfigurationReadiness: target changed");
++        final long generation = mRecentsConfigurationReadinessGeneration;
++        Runnable startedCallback = () -> {
++            if (generation != mRecentsConfigurationReadinessGeneration
++                    || mRecentsConfigurationStartedContainer != currentContainer) {
++                return;
++            }
++            clearRecentsConfigurationStartedCallback(
++                    "TouchInteractionService: replacement RecentsActivity started");
++            refreshRecentsConfigurationReadiness(
++                    "TouchInteractionService: replacement RecentsActivity started");
++        };
++        mRecentsConfigurationStartedContainer = currentContainer;
++        mRecentsConfigurationStartedCallback = startedCallback;
++        currentContainer.addEventCallback(BaseActivity.EVENT_STARTED, startedCallback);
++    }
++
++    private void clearRecentsConfigurationStartedCallback(String reason) {
++        if (mRecentsConfigurationStartedContainer != null
++                && mRecentsConfigurationStartedCallback != null) {
++            mRecentsConfigurationStartedContainer.removeEventCallback(
++                    BaseActivity.EVENT_STARTED, mRecentsConfigurationStartedCallback);
++        }
++        mRecentsConfigurationStartedContainer = null;
++        mRecentsConfigurationStartedCallback = null;
++    }
++
++    private void completeRecentsConfigurationReadiness(String reason) {
++        mRecentsConfigurationReadinessGeneration++;
++        clearRecentsConfigurationStartedCallback(reason);
++        mPendingRecentsConfiguration = null;
++        mPendingRecentsContainer = null;
++        mPendingRecentsContainerInterface = null;
++        if (mRecentsConfigurationReadyListener != null) {
++            mRecentsConfigurationReadyListener.unregister(reason);
++            mRecentsConfigurationReadyListener = null;
++        }
++        if (mRecentsConfigurationReadyCallbacks.isEmpty()) {
++            return;
++        }
++        ArrayList<Runnable> callbacks = new ArrayList<>(mRecentsConfigurationReadyCallbacks);
++        mRecentsConfigurationReadyCallbacks.clear();
++        callbacks.forEach(Runnable::run);
++    }
++
++    private void cancelRecentsConfigurationReadiness(String reason) {
++        mRecentsConfigurationReadinessGeneration++;
++        clearRecentsConfigurationStartedCallback(reason);
++        mPendingRecentsConfiguration = null;
++        mPendingRecentsContainer = null;
++        mPendingRecentsContainerInterface = null;
++        if (mRecentsConfigurationReadyListener != null) {
++            mRecentsConfigurationReadyListener.unregister(reason);
++            mRecentsConfigurationReadyListener = null;
++        }
++        mRecentsConfigurationReadyCallbacks.clear();
+     }
+ 
+     /**
+@@ -1442,6 +1674,7 @@ public class TouchInteractionService extends Service {
+         if (mOverviewCommandHelper != null) {
+             mOverviewCommandHelper.dump(pw);
+         }
++        dumpRecentsConfigurationReadiness(pw);
+         if (mGestureState != null) {
+             mGestureState.dump("", pw);
+         }
+@@ -1491,6 +1724,41 @@ public class TouchInteractionService extends Service {
+         mAllAppsActionManager.dump(pw);
+     }
+ 
++    private static String describeRecentsConfiguration(@Nullable Configuration configuration) {
++        if (configuration == null) {
++            return "<none>";
++        }
++        return "{densityDpi=" + configuration.densityDpi
++                + ", fontScale=" + configuration.fontScale
++                + ", orientation=" + configuration.orientation
++                + ", screenWidthDp=" + configuration.screenWidthDp
++                + ", screenHeightDp=" + configuration.screenHeightDp + "}";
++    }
++
++    private void dumpRecentsConfigurationReadiness(PrintWriter pw) {
++        BaseContainerInterface containerInterface = mPendingRecentsContainerInterface;
++        RecentsViewContainer currentContainer = containerInterface == null
++                ? null : containerInterface.getCreatedContainer();
++        Configuration currentConfiguration = currentContainer == null
++                ? null : currentContainer.asContext().getResources().getConfiguration();
++        pw.println("Recents configuration readiness:");
++        pw.println("\tpending=" + (mPendingRecentsConfiguration != null));
++        pw.println("\tgeneration=" + mRecentsConfigurationReadinessGeneration);
++        pw.println("\tlistenerRegistered=" + (mRecentsConfigurationReadyListener != null));
++        pw.println("\tstartedCallbackRegistered="
++                + (mRecentsConfigurationStartedCallback != null));
++        pw.println("\tcallbackCount=" + mRecentsConfigurationReadyCallbacks.size());
++        pw.println("\tpendingContainer=" + mPendingRecentsContainer);
++        pw.println("\tcurrentContainer=" + currentContainer);
++        pw.println("\tcurrentContainerStarted="
++                + (currentContainer != null && currentContainer.isStarted()));
++        pw.println("\tsameContainer="
++                + (currentContainer != null && currentContainer == mPendingRecentsContainer));
++        pw.println("\tdesiredConfiguration="
++                + describeRecentsConfiguration(mPendingRecentsConfiguration));
++        pw.println("\tcurrentConfiguration=" + describeRecentsConfiguration(currentConfiguration));
++    }
++
+     private @Nullable AbsSwipeUpHandler<?, ?, ?> createLauncherSwipeHandler(
+             GestureState gestureState, long touchTimeMs) {
+         int displayId = gestureState.getDisplayId();
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index cac4a95..5f7155f 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -72,6 +72,7 @@ import android.animation.Animator;
+ import android.animation.AnimatorListenerAdapter;
+ import android.animation.AnimatorSet;
+ import android.animation.ValueAnimator;
++import android.app.Activity;
+ import android.app.ActivityManager;
+ import android.app.TaskInfo;
+ import android.app.WindowConfiguration;
+@@ -399,11 +400,19 @@ public abstract class AbsSwipeUpHandler<
+         mContextInitListener =
+                 mContainerInterface.createActivityInitListener(this::onActivityInit);
+         mLauncherOnDestroyCallback = () -> {
++            final boolean changingConfigurations = mContainer instanceof Activity
++                    && ((Activity) mContainer).isChangingConfigurations();
++            Log.d(TAG, "Launcher destroyed: changingConfigurations=" + changingConfigurations
++                    + ", handlerPreserved=" + changingConfigurations);
+             ActiveGestureProtoLogProxy.logLauncherDestroyed();
+             if (mRecentsView != null) {
+                 mRecentsView.removeOnScrollChangedListener(mOnRecentsScrollListener);
+                 mRecentsView = null;
+             }
++            if (changingConfigurations) {
++                // Keep the handler and animation alive; onActivityInit rebinds the replacement.
++                return;
++            }
+             mContainer = null;
+             mStateCallback.clearState(STATE_LAUNCHER_PRESENT);
+             mStateCallback.setStateOnUiThread(STATE_HANDLER_INVALIDATED);

@@ -1,0 +1,91 @@
+{
+  "aosp_tag": "android-16.0.0_r4",
+  "claims": {
+    "build_verified": false,
+    "diagnostic_only": true,
+    "layout_fix_claimed": false,
+    "runtime_verified": false
+  },
+  "lineage": {
+    "legacy_patch_sha256": "146d58f34a569e84801d8c818f7478852897b6af2938e2c821acd620c1fc01f7",
+    "legacy_recents_postimage_sha256": "bfd05bf462bc2eb0502cc03263e44c804404d796ac42a04c33ef254f3bdbd223",
+    "legacy_recents_preimage_sha256": "2909059f9a47607c7af1eb6ef94c459b77241a35b6c00c5a02fd4db715771a90",
+    "migration": "The complete legacy diagnostic pair is reversed before V3 balance migration; current and legacy source contracts are never relabelled."
+  },
+  "official_sources": [
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/quickstep/views/RecentsView.java",
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/quickstep/TouchInteractionService.java",
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/quickstep/views/RecentsViewContainer.java"
+  ],
+  "policy": {
+    "continuous_logging": false,
+    "entrypoint": "Existing TouchInteractionService.dump(FileDescriptor, PrintWriter, String[])",
+    "guard_owner": "RecentsView.isLandscapeGridBalanceEnabled() remains the only balance guard; dump calls it and does not alter it.",
+    "layout_mutation": false,
+    "on_demand_only": true,
+    "reentry": "Reverse either the exact current diagnostic postimage or the complete legacy V1 Recents/TIS pair using its matching receipt and predecessor patch hash; unknown and mixed tuples fail closed before the balance helper.",
+    "reports_geometry": [
+      "gridProgress",
+      "rtl",
+      "landscapeBalanceOffsetX",
+      "lastComputedGridSize",
+      "lastComputedGridTaskSize",
+      "lastComputedTaskSize",
+      "RecentsView bounds and scrollX",
+      "TaskView bounds/translations/visual offset",
+      "ClearAllButton bounds/translations/progress/visual offset"
+    ],
+    "reports_guard_inputs": [
+      "showAsGrid",
+      "enableGridOnlyOverview",
+      "deviceIsTablet",
+      "deviceIsLandscape",
+      "largeTaskCount",
+      "balanceEnabled"
+    ]
+  },
+  "schema": "meomeoplayer.quickstep-landscape-recents-diagnostics.provenance.v2",
+  "scope": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java; packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java",
+  "source_capture": {
+    "build_observed": false,
+    "builder_kind": "AOSP Android 16 r4 source checkout",
+    "derived_recents_postimage_sha256": "f73b0fa99b3dbfb0e94a5aa6b5932f6df0a5bcca99c53af40f1562a022122196",
+    "observation_kind": "read_only_source_capture",
+    "recents_source_capture_relative": "recents-balance-live-source-20261031/source",
+    "recents_source_sha256": "a645c90440dde38ac75abc443370ab44ca617026c16b9fa68dc58c87775f2f07",
+    "runtime_observed": false,
+    "source_read": true,
+    "source_write": false,
+    "touch_service_source_capture_relative": "v19-source-capture-actual-20261031/source",
+    "touch_service_source_sha256": "e9bd91c6abb3b2d313a4011d8c7ef6408c0a006e827a5090e774d0153981aa45"
+  },
+  "source_contract": {
+    "files": {
+      "recents_view": {
+        "postimage_sha256": "5fa57954b14955659b2a08678ea08170dd63b6f18d5894eca9d85ec9c1144029",
+        "preimage_sha256": "f73b0fa99b3dbfb0e94a5aa6b5932f6df0a5bcca99c53af40f1562a022122196",
+        "relative": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java"
+      },
+      "touch_interaction_service": {
+        "postimage_sha256": "0fbdeb8b96547dd1a8f5408ba48e8e03911b81c98c8a18f0b658b3504ec164cc",
+        "preimage_sha256": "e9bd91c6abb3b2d313a4011d8c7ef6408c0a006e827a5090e774d0153981aa45",
+        "relative": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java"
+      }
+    },
+    "helper_relative": "GuestOS/navigation/apply-quickstep-landscape-recents-diagnostics.py",
+    "helper_sha256": "9944924819ac717e7cb831f6385669d2e1630f170437666a586fd14a61489f2c",
+    "patch_relative": "GuestOS/navigation/quickstep-landscape-recents-diagnostics.patch",
+    "patch_sha256": "d30fedb2c5a178ff968abaef25b60a8db0f68254889ff5cb74c7bf29068bff82"
+  },
+  "status": "REVIEWED_SOURCE_PATCH_ONLY",
+  "verification_boundary": {
+    "aosp_build": false,
+    "guest_boot": false,
+    "legacy_reentry_fixture_test": true,
+    "patch_application_test": true,
+    "reentry_fixture_test": true,
+    "runtime_claim": false,
+    "runtime_recents_dump": false,
+    "source_contract_tests": true
+  }
+}

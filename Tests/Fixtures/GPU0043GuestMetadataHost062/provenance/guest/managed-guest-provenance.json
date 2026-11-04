@@ -1,0 +1,291 @@
+{
+  "abi": "arm64-v8a",
+  "api_level": 36,
+  "app_resources_path": "provenance/guest/meomeoplayer-app-resources.json",
+  "app_resources_sha256": "39c2d0ca188872a185488bb5e77e262b946e6a35588003fcf643f282f682dd71",
+  "artifact_hashes_path": "provenance/guest/aosp-artifacts.sha256",
+  "artifact_hashes_sha256": "e808a4c974881809ec3207bd93be453a6b9cc29302c3a3fc9228a19c1d776d87",
+  "boot_inputs": {
+    "advanced_features": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/advancedFeatures.ini",
+      "sha256": "a57f5ac2c59b48654e87f630354feb0fe7e6c88198f6af04187c66be5d54c66f",
+      "source_name": "advancedFeatures.ini"
+    },
+    "build_properties": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/build.prop",
+      "sha256": "25fb743d2688d8418aa3ca89bcd1ea3b1977ee94c43b38cc46f380bac6e7d424",
+      "source_name": "build.prop"
+    },
+    "data": {
+      "entry_count": 10,
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/data",
+      "sha256": "6e65db24ac645c718201db863f4b4e2cb08bccaf628aff12830fbe2d98b1b793",
+      "source_name": "data"
+    },
+    "encryption_key": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/encryptionkey.img",
+      "sha256": "522bd0b6a2c92e37de465059bb9487bb9597a9aae032b469a8ebe0b38146d8c3",
+      "source_name": "encryptionkey.img"
+    },
+    "kernel_cmdline": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/kernel_cmdline.txt",
+      "sha256": "5bd6571f46a3e593053a7c6c37f4eed840c0da2278506fa53d1ff021e9d4d8e4",
+      "source_name": "kernel_cmdline.txt"
+    },
+    "notice": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/NOTICE.txt",
+      "sha256": "e76f7204429f1f7c2371d745037a8f25f60fecd620bb970e8d117f0f5cf0aa17",
+      "source_name": "NOTICE.txt"
+    },
+    "verified_boot_params": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/VerifiedBootParams.textproto",
+      "sha256": "86cce1edd36810402c9fffc4fd2a4200754e93290f2ad904293b49bf3d86c99a",
+      "source_name": "VerifiedBootParams.textproto"
+    }
+  },
+  "development_without_google": false,
+  "emulator_inputs_path": "provenance/guest/aosp-emulator-inputs.sha256",
+  "emulator_inputs_sha256": "e7281f0bd9a97302b002cdff84ee1e8753e2c8d507ba0f1adea8d42ba120b014",
+  "gfxstream_process_metadata_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-gfxstream-process-metadata-patch.json",
+    "receipt_sha256": "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd",
+    "source_hashes": {
+      "gfxstream-process-metadata-patch": "6221778acbcc3301e1a0b27e4f51ab7504af2dcb8243d2a6d9ce72674bd2b87d",
+      "gfxstream-process-metadata-patch-script": "dbbfca4cee8015715cbce946051fc4e7c02444a725592d86bc0af827dc2586a6",
+      "gfxstream-process-metadata-report": "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd",
+      "gfxstream-process-metadata-report-export": "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd"
+    }
+  },
+  "goldfish_commit": "f3487b53aafe47000f08501243f5924526f1809a",
+  "google_bundle_input": {
+    "entry_count": 14,
+    "note": "Input hash only. Google components must already be prebaked by the Linux guest build.",
+    "play_integrity_verified": false,
+    "play_store_verified": false,
+    "runtime_injected": false,
+    "schema": "meomeoplayer.google-bundle-input-provenance.v1",
+    "source_kind": "directory",
+    "source_name": "google-services-bundle-api36.1-arm64",
+    "source_sha256": "25489efb688fc0e1431e23bc25e5a7bcb05636648f3467b809e2fcbbb86ff43c",
+    "status": "PREBAKED_IN_GUEST"
+  },
+  "google_bundle_sha256": "25489efb688fc0e1431e23bc25e5a7bcb05636648f3467b809e2fcbbb86ff43c",
+  "google_bundle_status": "PREBAKED_IN_GUEST",
+  "image_format": "aosp-emulator-export",
+  "images": {
+    "kernel": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/kernel-ranchu",
+      "sha256": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+      "source_name": "kernel-ranchu"
+    },
+    "ramdisk": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/ramdisk.img",
+      "sha256": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+      "source_name": "ramdisk.img"
+    },
+    "system": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/system.img",
+      "sha256": "f134302b3857d82780ca483e98fc5fcff36ef13b3f36f27ceb967f2b43fc72c1",
+      "source_name": "system.img"
+    },
+    "userdata": {
+      "format": "aosp-product-artifact",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/userdata.img",
+      "sha256": "4921a013c954836730c4099536b8f00b2381c75cf4c0b78d5e166c5b301063b7",
+      "source_name": "userdata.img"
+    },
+    "vendor": {
+      "format": "aosp-emulator-export",
+      "package_path": "system-images/android-36/meomeo/arm64-v8a/vendor.img",
+      "sha256": "43d5f1454a50c95fb7b187aada83531c12ae91c9c04cda4f86663edbf98b8177",
+      "source_name": "vendor.img"
+    }
+  },
+  "input_bindings": {
+    "app_resources": {
+      "effective_path": "provenance/guest/meomeoplayer-app-resources.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-app-resources.json",
+      "sha256": "39c2d0ca188872a185488bb5e77e262b946e6a35588003fcf643f282f682dd71"
+    },
+    "artifact_hashes": {
+      "effective_path": "provenance/guest/aosp-artifacts.sha256",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-artifacts.sha256",
+      "sha256": "e808a4c974881809ec3207bd93be453a6b9cc29302c3a3fc9228a19c1d776d87"
+    },
+    "emulator_inputs": {
+      "effective_path": "provenance/guest/aosp-emulator-inputs.sha256",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-emulator-inputs.sha256",
+      "sha256": "e7281f0bd9a97302b002cdff84ee1e8753e2c8d507ba0f1adea8d42ba120b014"
+    },
+    "gfxstream_process_metadata_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-gfxstream-process-metadata-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-gfxstream-process-metadata-patch.json",
+      "sha256": "2fc42c816623f4fbd8b50456c38b3cf6ba93c3973d356b52c4bcf22dc845fbfd"
+    },
+    "manifest_lock": {
+      "effective_path": "provenance/guest/aosp-manifest.lock.xml",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-manifest.lock.xml",
+      "sha256": "4e8beb5d1b590dff3d631b1dbb957138dbda4e608a3183c625683da4bc84918f"
+    },
+    "permission_dialog_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-permission-dialog-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-permission-dialog-patch.json",
+      "sha256": "b59785d23ac741d332dce77b0b3980f2315515263c79a8056a95891a6d98a014"
+    },
+    "quickstep_navigation_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-quickstep-hidden-navigation-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-quickstep-hidden-navigation-patch.json",
+      "sha256": "5711a142c3f4be4bf1b3f98d800da81532b46c8a01ba851178da3b52d1cfbdda"
+    },
+    "safety_center_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-safety-center-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-safety-center-patch.json",
+      "sha256": "53879470961617a56a3e2f8418601ff7cae7b24f1d60e62966905cca5104f75a"
+    },
+    "source_hashes": {
+      "effective_path": "provenance/guest/aosp-source.sha256",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-source.sha256",
+      "sha256": "3be349984e74a63487c709584c19d0b022c3997ff68dea1b5c1bdde2e4d540fe"
+    },
+    "systemui_compact_notification_scroll_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-systemui-compact-notification-scroll-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-systemui-compact-notification-scroll-patch.json",
+      "sha256": "c174f1ad3341259b7e288caa65a0cbe93129d45740e0eb5fed0a728e12eda13d"
+    },
+    "systemui_compact_notification_width_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-systemui-compact-notification-width-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-systemui-compact-notification-width-patch.json",
+      "sha256": "8d846b94fb4bada6122758d0152695410bc9e7cd58c08e8cd3661f3fcdb24a11"
+    },
+    "systemui_compact_qs_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-systemui-compact-qs-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-systemui-compact-qs-patch.json",
+      "sha256": "fda08eb4f0337e7ba4587457603003db280cdf0f9586c1a1f9abac4a3e5ee4d7"
+    },
+    "systemui_statusbar_battery_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-systemui-statusbar-battery-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-systemui-statusbar-battery-patch.json",
+      "sha256": "5c8c80acb366a6f1e56f1a71301cebefc7cce9979c9a2f2556771a4f8e796ec7"
+    },
+    "volume_panel_patch_report_export": {
+      "effective_path": "provenance/guest/meomeoplayer-volume-panel-patch.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-volume-panel-patch.json",
+      "sha256": "e1861f517eecc55bb878c416b306797649b0a937d80dcd0689fc419a18163229"
+    },
+    "wallpaper_resources": {
+      "effective_path": "provenance/guest/meomeoplayer-wallpaper-resources.json",
+      "recorded_path": "/srv/meomeoplayer/aosp-android-16/out/target/product/emu64a/meomeoplayer-wallpaper-resources.json",
+      "sha256": "cf2e74a42ff24938f70b0df4983adeb7bb2ab4bbe0b4cc4baf4c2db06eb4324c"
+    }
+  },
+  "locked_manifest_path": "provenance/guest/aosp-manifest.lock.xml",
+  "locked_manifest_sha256": "4e8beb5d1b590dff3d631b1dbb957138dbda4e608a3183c625683da4bc84918f",
+  "manifest_commit": "15128c9e27cfa599c48d294babd39286ee8f1426",
+  "permission_dialog_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-permission-dialog-patch.json",
+    "receipt_sha256": "b59785d23ac741d332dce77b0b3980f2315515263c79a8056a95891a6d98a014",
+    "source_hashes": {
+      "permission-dialog-patch-report": "b59785d23ac741d332dce77b0b3980f2315515263c79a8056a95891a6d98a014",
+      "permission-dialog-patch-report-export": "b59785d23ac741d332dce77b0b3980f2315515263c79a8056a95891a6d98a014",
+      "permission-dialog-patch-script": "02a9077f85bdeb3cd08d84d3dbed8f2cd9a5f9653b2541112b5a798488bcabdd",
+      "permission-dialog-styles": "89ca0d8a7d20d795a8b7cab515f46542a89e87f6c2c8b409aa0b0eb05a01050c"
+    }
+  },
+  "play_integrity": false,
+  "play_store": false,
+  "product": "MeoMeoPlayer",
+  "product_id": "meomeo_arm64",
+  "quickstep_navigation_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-quickstep-hidden-navigation-patch.json",
+    "receipt_sha256": "5711a142c3f4be4bf1b3f98d800da81532b46c8a01ba851178da3b52d1cfbdda",
+    "source_hashes": {
+      "navigation": "39d23898ac40b25a18d840526dd1ca7c904fdfe06a3614c100f3b1970b2a7c81",
+      "quickstep-navigation-patch": "bc1d3e7cef950566150cc84de250329450afb67816ff052a5c4231513c6129e5",
+      "quickstep-navigation-patch-report": "5711a142c3f4be4bf1b3f98d800da81532b46c8a01ba851178da3b52d1cfbdda",
+      "quickstep-navigation-patch-report-export": "5711a142c3f4be4bf1b3f98d800da81532b46c8a01ba851178da3b52d1cfbdda",
+      "quickstep-navigation-patch-script": "0fcae636eb9cb53c0b66b8359f771517bbc67bdd0b54ea4e0890888d3f55a41d"
+    }
+  },
+  "raw_build_provenance_path": "provenance/guest/aosp-build-provenance.txt",
+  "raw_build_provenance_sha256": "3951cbab36c7ab72cd248bd8dd4e754c93ece526b6047bb059e0be4b8ae2302b",
+  "root_client": "su",
+  "root_route": "meomeorootd broker with su client; runtime root validation pending",
+  "root_service": "meomeorootd",
+  "safety_center_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-safety-center-patch.json",
+    "receipt_sha256": "53879470961617a56a3e2f8418601ff7cae7b24f1d60e62966905cca5104f75a",
+    "source_hashes": {
+      "safety-center-config": "348134a7a0e73d73a1673fae665f6ffcb4c70c1449d890594ef4b2bab9d3203e",
+      "safety-center-patch-report": "53879470961617a56a3e2f8418601ff7cae7b24f1d60e62966905cca5104f75a",
+      "safety-center-patch-report-export": "53879470961617a56a3e2f8418601ff7cae7b24f1d60e62966905cca5104f75a",
+      "safety-center-patch-script": "29de5bbf45f195499dbf0ba08d55fc3b5f0f5cf7c27f0c8cc707fa96ce3fd805",
+      "safety-center-strings": "d971ba79240c71f8ca89ceee7bbf8db2cadb2c66c47ebdb390912c2b1feab975"
+    }
+  },
+  "schema": "meomeoplayer.managed-android-guest-provenance.v1",
+  "source_hashes_path": "provenance/guest/aosp-source.sha256",
+  "source_hashes_sha256": "3be349984e74a63487c709584c19d0b022c3997ff68dea1b5c1bdde2e4d540fe",
+  "source_tag": "android-16.0.0_r4",
+  "systemui_compact_notification_scroll_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-systemui-compact-notification-scroll-patch.json",
+    "receipt_sha256": "c174f1ad3341259b7e288caa65a0cbe93129d45740e0eb5fed0a728e12eda13d",
+    "source_hashes": {
+      "systemui-compact-notification-scroll-patch": "f3a095eb94bbc4e38443b12fe928af8bf0bd7e04ff9f08c67c8f42fabfbdaab8",
+      "systemui-compact-notification-scroll-patch-report": "c174f1ad3341259b7e288caa65a0cbe93129d45740e0eb5fed0a728e12eda13d",
+      "systemui-compact-notification-scroll-patch-report-export": "c174f1ad3341259b7e288caa65a0cbe93129d45740e0eb5fed0a728e12eda13d",
+      "systemui-compact-notification-scroll-patch-script": "9c9f9ddde1679373582fc1d6f828836f13b4bb5041a41e05648cff003b1ecfc8"
+    }
+  },
+  "systemui_compact_notification_width_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-systemui-compact-notification-width-patch.json",
+    "receipt_sha256": "8d846b94fb4bada6122758d0152695410bc9e7cd58c08e8cd3661f3fcdb24a11",
+    "source_hashes": {
+      "systemui-compact-notification-width-patch": "a5614f323fc4d8a413a615c2e8a9ca0d693e2d809ce10992a559f9be2246723a",
+      "systemui-compact-notification-width-patch-report": "8d846b94fb4bada6122758d0152695410bc9e7cd58c08e8cd3661f3fcdb24a11",
+      "systemui-compact-notification-width-patch-report-export": "8d846b94fb4bada6122758d0152695410bc9e7cd58c08e8cd3661f3fcdb24a11",
+      "systemui-compact-notification-width-patch-script": "3bf7acd6732469b1f5c7faad986acdfab3316a0710c8b1d738a21bbbeb577350"
+    }
+  },
+  "systemui_compact_qs_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-systemui-compact-qs-patch.json",
+    "receipt_sha256": "fda08eb4f0337e7ba4587457603003db280cdf0f9586c1a1f9abac4a3e5ee4d7",
+    "source_hashes": {
+      "systemui-compact-qs-patch": "a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5",
+      "systemui-compact-qs-patch-report": "fda08eb4f0337e7ba4587457603003db280cdf0f9586c1a1f9abac4a3e5ee4d7",
+      "systemui-compact-qs-patch-report-export": "fda08eb4f0337e7ba4587457603003db280cdf0f9586c1a1f9abac4a3e5ee4d7",
+      "systemui-compact-qs-patch-script": "6414dec04559ffc0ad8d3e3a76bf43dac85f2493b22f64253a31b4d1aa88caf1"
+    }
+  },
+  "systemui_statusbar_battery_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-systemui-statusbar-battery-patch.json",
+    "receipt_sha256": "5c8c80acb366a6f1e56f1a71301cebefc7cce9979c9a2f2556771a4f8e796ec7",
+    "source_hashes": {
+      "systemui-statusbar-battery-patch": "e87fb891d03680b33260ec62780da986beeb5ce7ba65910d47842765ff3676f5",
+      "systemui-statusbar-battery-patch-report": "5c8c80acb366a6f1e56f1a71301cebefc7cce9979c9a2f2556771a4f8e796ec7",
+      "systemui-statusbar-battery-patch-report-export": "5c8c80acb366a6f1e56f1a71301cebefc7cce9979c9a2f2556771a4f8e796ec7",
+      "systemui-statusbar-battery-patch-script": "304c9164f3a1831b0593c4dab6d3982c8c1444396a2d2984fed36e2354a28d0b"
+    }
+  },
+  "systemui_volume_panel_patch": {
+    "receipt_path": "provenance/guest/meomeoplayer-volume-panel-patch.json",
+    "receipt_sha256": "e1861f517eecc55bb878c416b306797649b0a937d80dcd0689fc419a18163229",
+    "source_hashes": {
+      "volume-panel-patch-report": "e1861f517eecc55bb878c416b306797649b0a937d80dcd0689fc419a18163229",
+      "volume-panel-patch-report-export": "e1861f517eecc55bb878c416b306797649b0a937d80dcd0689fc419a18163229",
+      "volume-panel-patch-script": "5b2f9ddd69e87779b78353eeade2b72dfbb3f1acedfefc07a81862892d2f9113"
+    }
+  },
+  "variant": "userdebug",
+  "wallpaper_resources_path": "provenance/guest/meomeoplayer-wallpaper-resources.json",
+  "wallpaper_resources_sha256": "cf2e74a42ff24938f70b0df4983adeb7bb2ab4bbe0b4cc4baf4c2db06eb4324c"
+}

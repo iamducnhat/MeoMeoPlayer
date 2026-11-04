@@ -1,0 +1,979 @@
+{
+  "sources": [
+    {
+      "id": "local_lienquan_postlogin_findings",
+      "title": "Liên Quân post-login evidence and bounded MuMu inspection",
+      "url": "research/mumu-inspection/lienquan-postlogin-findings.json"
+    },
+    {
+      "id": "local_lienquan_live_metadata",
+      "title": "Read-only live package and foreground metadata for the selected guest",
+      "url": "research/mumu-inspection/lienquan-live-metadata.json"
+    },
+    {
+      "id": "local_guest_property_configs",
+      "title": "Read-only MuMu device-property configuration files",
+      "url": "research/mumu-inspection/guest-property-configs.json"
+    },
+    {
+      "id": "local_lienquan_runtime_modules",
+      "title": "Read-only Liên Quân runtime native-library inventory",
+      "url": "research/mumu-inspection/lienquan-runtime-modules.json"
+    },
+    {
+      "id": "local_lienquan_static_strings",
+      "title": "Bounded Liên Quân APK and native printable-string scan",
+      "url": "research/mumu-inspection/lienquan-static-strings.json"
+    },
+    {
+      "id": "garena_emulator_policy",
+      "title": "Garena Vietnam emulator participation notice",
+      "url": "https://lienquan.garena.vn/ngung-ho-tro-tham-gia-tro-choi-tren-phan-mem-gia-lap/"
+    },
+    {
+      "id": "garena_unofficial_client_policy",
+      "title": "Garena Vietnam unofficial-client handling notice",
+      "url": "https://lienquan.garena.vn/thong-bao-ve-viec-xu-ly-client-khong-chinh-thuc-tai-viet-nam/"
+    },
+    {
+      "id": "tencent_ace_java",
+      "title": "Tencent ACE Java integration guide",
+      "url": "https://cloud.tencent.com/document/product/654/14479"
+    },
+    {
+      "id": "tencent_ace_features",
+      "title": "Tencent ACE features and anti-virtual-device documentation",
+      "url": "https://intl.cloud.tencent.com/document/product/1018/30303?lang=en"
+    },
+    {
+      "id": "google_play_integrity_verdicts",
+      "title": "Google Play Integrity verdicts",
+      "url": "https://developer.android.com/google/play/integrity/verdicts?hl=en"
+    },
+    {
+      "id": "android_compatibility",
+      "title": "Android compatibility program",
+      "url": "https://source.android.com/docs/compatibility/overview"
+    },
+    {
+      "id": "mumu_developer_support",
+      "title": "MuMu macOS developer support and device configuration",
+      "url": "https://www.mumuplayer.com/help/mac/developer-support-function.html"
+    }
+  ],
+  "structures": [
+    {
+      "id": "S22",
+      "key": "game_compatibility",
+      "name_vi": "Tương thích game, startup và acceptance gate",
+      "purpose_vi": "Biến một game target cụ thể thành một vertical slice có thể kiểm tra được: resolve rule theo package/version/ABI, tạo BootPlan và profile hiệu dụng, theo dõi startup/login/security gate, nối root reader cùng SessionIdentity, rồi báo cáo riêng từng milestone. S22 chỉ kết luận về compatibility evidence của local instance; không tự tuyên bố Garena whitelist, thiết bị vật lý, Play Integrity pass, hoặc né một quyết định server. Shared records are canonical references from architecture/common-contracts.json; DeviceProfile is owned by S10 and is referenced from architecture/parts/identity.json.",
+      "status": "design_only",
+      "modules": [
+        {
+          "name": "GameTargetRegistry",
+          "side": "control_plane",
+          "proposed_path": "controlplane/game/target_registry",
+          "responsibility_vi": "Lưu game_id, package, region, launch component kỳ vọng và policy kiểm thử. Package mục tiêu có thể là com.garena.game.kgvn cho Liên Quân VN; version đang quan sát không được biến thành hardcode vĩnh viễn trong registry."
+        },
+        {
+          "name": "CompatibilityRuleStore",
+          "side": "control_plane",
+          "proposed_path": "controlplane/game/compatibility_rules",
+          "responsibility_vi": "Đọc rule có version, source và digest; phân biệt rule được quan sát, rule do người dùng khai báo và rule design_only. Rule mô tả điều kiện local preflight, không phải whitelist hoặc verdict của Garena."
+        },
+        {
+          "name": "CompatibilityRuleCompiler",
+          "side": "host",
+          "proposed_path": "host/game/compatibility_rule_compiler",
+          "responsibility_vi": "Validate schema, chuẩn hóa matcher package/version/ABI/API, tạo compiled digest và giải thích rule được chọn. Exact version hiện tại chỉ được pin như observation snapshot hoặc test fixture; compiler không âm thầm chuyển snapshot thành allowlist lâu dài."
+        },
+        {
+          "name": "PackageVersionMatcher",
+          "side": "guest_control_plane",
+          "proposed_path": "guest/game/package_probe + controlplane/game/version_matcher",
+          "responsibility_vi": "Đọc package metadata và so với rule đã compile: package name, versionCode, versionName, min/target SDK, ABI và installer. Nếu thiếu dữ liệu hoặc version không có rule thì trả unknown/observation_only, không tự đoán pass/fail server."
+        },
+        {
+          "name": "GameStartupPhaseTracker",
+          "side": "control_plane",
+          "proposed_path": "controlplane/game/startup_phase_tracker",
+          "responsibility_vi": "Theo dõi process, Activity, package state và các mốc do người dùng xác nhận. Foreground hoặc PID tồn tại chỉ chứng minh startup/runtime observation, không chứng minh login hay security acceptance."
+        },
+        {
+          "name": "LoginSecurityObserver",
+          "side": "guest_control_plane",
+          "proposed_path": "guest/game/security_observer + controlplane/game/security_observer",
+          "responsibility_vi": "Ghi sự kiện login/post-login và thông báo restriction từ nguồn được phép quan sát, tách user_report, observed_ui, runtime_artifact và server_response. Không lưu credential, token, certificate interception, hook hoặc patch; không thay đổi model/root/identity khi gặp restriction."
+        },
+        {
+          "name": "AcceptanceGateEvaluator",
+          "side": "control_plane",
+          "proposed_path": "controlplane/game/acceptance_gate",
+          "responsibility_vi": "Tính trạng thái gate theo evidence và SessionIdentity. Các milestone app-runs, package-match, root-reader, same-session-memory-read, post-login-access, Play-verdict và full-match là các trục độc lập; thiếu evidence trả unknown hoặc not_verified."
+        },
+        {
+          "name": "SameSessionReaderBridge",
+          "side": "control_plane",
+          "proposed_path": "controlplane/game/same_session_reader_bridge",
+          "responsibility_vi": "Gọi S13/S14 bằng instance_id, boot_id, config_revision và process identity để kiểm tra reader cùng session với game. Chỉ read-only; không cung cấp write-memory, injection, patch, anti-cheat bypass hoặc token manipulation."
+        },
+        {
+          "name": "EffectiveProfileReporter",
+          "side": "control_plane",
+          "proposed_path": "controlplane/game/effective_profile_reporter",
+          "responsibility_vi": "Xuất requested, resolved, effective guest và runtime-observed values cùng origin/status. Báo riêng property-config file có mặt nhưng không được chọn; không trình bày model string, release-keys hoặc installer như chứng nhận Google."
+        },
+        {
+          "name": "GameEvidenceStore",
+          "side": "control_plane",
+          "proposed_path": "controlplane/game/evidence_store",
+          "responsibility_vi": "Ghi event append-only theo boot_id, rule digest và evidence provenance; redact thông tin tài khoản và raw memory mặc định. Cho phép export report để review mà không biến report thành runtime authority."
+        }
+      ],
+      "records": [
+        {
+          "name": "GameTargetSpec",
+          "fields": [
+            {
+              "name": "game_target_id",
+              "type": "string",
+              "origin": "GameTargetRegistry",
+              "mutability": "immutable",
+              "constraints_vi": "Stable local key, ví dụ lienquan_vn_android."
+            },
+            {
+              "name": "package_name",
+              "type": "string",
+              "origin": "official app/package observation",
+              "mutability": "create_only",
+              "sample_observed_value": "com.garena.game.kgvn",
+              "constraints_vi": "Mẫu target hiện tại; đổi package phải tạo target mới và recompile rules."
+            },
+            {
+              "name": "region",
+              "type": "string",
+              "origin": "user/official publisher scope",
+              "mutability": "create_only",
+              "constraints_vi": "Giữ VN riêng; không nhập AOV global như cùng policy."
+            },
+            {
+              "name": "launch_component",
+              "type": "string|null",
+              "origin": "observed package/activity or target author",
+              "mutability": "stopped_only",
+              "sample_observed_value": "com.garena.game.kgtw.SGameRealActivity",
+              "constraints_vi": "Activity foreground không phải login verdict."
+            },
+            {
+              "name": "version_policy",
+              "type": "VersionPolicy",
+              "origin": "CompatibilityRuleStore",
+              "mutability": "stopped_only",
+              "constraints_vi": "Ưu tiên supported range; exact known version phải gắn observation_snapshot/test_fixture và expiry/review date."
+            }
+          ]
+        },
+        {
+          "name": "CompatibilityRule",
+          "fields": [
+            {
+              "name": "rule_id",
+              "type": "string",
+              "origin": "rule author",
+              "mutability": "immutable",
+              "constraints_vi": "Stable ID; sửa rule tạo rule version mới."
+            },
+            {
+              "name": "package_match",
+              "type": "ExactOrPattern",
+              "origin": "target author",
+              "mutability": "stopped_only",
+              "constraints_vi": "Exact package match bắt buộc cho target; pattern phải được review để không nuốt package khác."
+            },
+            {
+              "name": "version_match",
+              "type": "object(version_code_range,version_name_range,exact_snapshot_ref)",
+              "origin": "rule author and observed metadata",
+              "mutability": "stopped_only",
+              "constraints_vi": "versionCode 176857764 và versionName 1.64.1.7 chỉ là current observation từ live metadata; không pin vĩnh viễn nếu chưa có rule source."
+            },
+            {
+              "name": "platform_match",
+              "type": "object(abi,min_sdk,max_sdk,installer_policy)",
+              "origin": "rule author",
+              "mutability": "stopped_only",
+              "constraints_vi": "Installer observed com.android.vending là evidence field, không tự chứng minh Play license/certification."
+            },
+            {
+              "name": "outcome",
+              "type": "enum[compatible_preflight,incompatible_preflight,observation_only,unknown]",
+              "origin": "compiled rule",
+              "mutability": "derived",
+              "constraints_vi": "Outcome chỉ áp dụng local preflight; không đặt accepted_by_server hoặc play_integrity_pass."
+            },
+            {
+              "name": "source_and_review",
+              "type": "object(source_id,source_digest,reviewed_at,expires_at)",
+              "origin": "rule provenance",
+              "mutability": "immutable",
+              "constraints_vi": "Thiếu source/review thì rule không được dùng để assert compatibility."
+            }
+          ]
+        },
+        {
+          "name": "GamePackageObservation",
+          "sample_status": "observed_snapshot_only",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S03/S05",
+              "mutability": "immutable",
+              "constraints_vi": "Mọi package observation phải gắn canonical SessionIdentity instance_id, session_epoch, boot_id và active config_revision; boot_id có thể lặp sau restore nên không làm fence duy nhất."
+            },
+            {
+              "name": "package_name",
+              "type": "string",
+              "origin": "guest package manager",
+              "mutability": "read_only",
+              "sample_observed_value": "com.garena.game.kgvn",
+              "constraints_vi": "Sample từ live metadata; không coi sample là default của mọi version."
+            },
+            {
+              "name": "version_code_and_name",
+              "type": "object(version_code,version_name)",
+              "origin": "guest package manager",
+              "mutability": "read_only",
+              "sample_observed_value": "176857764 / 1.64.1.7",
+              "constraints_vi": "Được dùng làm observation input cho matcher, không được tự ghi thành permanent allowlist."
+            },
+            {
+              "name": "sdk_and_abi",
+              "type": "object(min_sdk,target_sdk,primary_cpu_abi,secondary_cpu_abi)",
+              "origin": "package metadata",
+              "mutability": "read_only",
+              "sample_observed_value": "21 / 36 / arm64-v8a / null",
+              "constraints_vi": "Sample hiện tại; mismatch native split phải báo rõ."
+            },
+            {
+              "name": "installer_package",
+              "type": "string|null",
+              "origin": "package manager",
+              "mutability": "read_only",
+              "sample_observed_value": "com.android.vending",
+              "constraints_vi": "Chỉ observation; không suy ra app license hoặc integrity verdict."
+            },
+            {
+              "name": "resumed_activity_and_pid",
+              "type": "object(activity,pid,process_starttime)",
+              "origin": "activity manager and process probe",
+              "mutability": "read_only",
+              "sample_observed_value": "com.garena.game.kgtw.SGameRealActivity / 8191",
+              "constraints_vi": "PID phải đi cùng process_starttime và SessionIdentity.session_epoch/config_revision để chặn PID reuse; boot_id lặp sau restore không đủ làm khóa phiên. Activity foreground không chứng minh login thành công."
+            },
+            {
+              "name": "observed_at",
+              "type": "timestamp",
+              "origin": "host control clock",
+              "mutability": "derived",
+              "sample_observed_value": "2026-10-15T10:04:59.070622+07:00",
+              "constraints_vi": "Timestamp phải giữ timezone/clock provenance."
+            }
+          ]
+        },
+        {
+          "name": "GameRuntimeObservation",
+          "sample_status": "observed_partial",
+          "fields": [
+            {
+              "name": "process_context",
+              "type": "ProcessIdentity",
+              "origin": "guest /proc and lifecycle probe",
+              "mutability": "read_only",
+              "constraints_vi": "PID phải được kiểm tra cùng ProcessIdentity.start_time_ticks (process_starttime), maps_generation và SessionIdentity.session_epoch; không dùng sau boot/epoch đổi."
+            },
+            {
+              "name": "process_starttime",
+              "type": "decimal uint64 string",
+              "origin": "guest /proc/<pid>/stat",
+              "mutability": "read_only",
+              "sample_observed_value": "unknown",
+              "constraints_vi": "Kernel process start time là phần của process identity; PID trùng nhưng starttime khác phải bị reject."
+            },
+            {
+              "name": "maps_generation",
+              "type": "integer >= 0 | unknown",
+              "origin": "S14 maps snapshot / VMA generation",
+              "mutability": "derived",
+              "sample_observed_value": "unknown",
+              "constraints_vi": "Mỗi memory read phải echo generation đã kiểm tra; thay đổi maps invalidates handle/read proof."
+            },
+            {
+              "name": "mapped_native_library_count",
+              "type": "int",
+              "origin": "guest /proc/<pid>/maps",
+              "mutability": "read_only",
+              "sample_observed_value": 296,
+              "constraints_vi": "Count không phải security verdict; maps read exit 0 chỉ chứng minh probe đọc được maps."
+            },
+            {
+              "name": "selected_security_related_libraries",
+              "type": "array<string>",
+              "origin": "runtime module inventory",
+              "mutability": "read_only",
+              "sample_observed_value": "libanogs.so, libanort.so, libMSDKCore.so, libMSDKUnityAdapter.so, libgcloud.so, libil2cpp.so, libunity.so",
+              "constraints_vi": "Tên library là observation; không gán ownership/security policy nếu chưa có runtime invocation trace."
+            },
+            {
+              "name": "ano_wrapper_and_native_markers",
+              "type": "object(java_class,api_markers,invocation_status)",
+              "origin": "APK DEX/native bounded inspection",
+              "mutability": "read_only",
+              "sample_observed_value": "com.gamesafe.ano.AnoSdk; init/setUserInfo/getReportData/senddatatosvr; invocation unknown",
+              "constraints_vi": "Wrapper/API markers không chứng minh post-login branch hoặc exact restriction source."
+            },
+            {
+              "name": "integrity_namespace_scan",
+              "type": "object(play_integrity,safetynet,firebase_appcheck)",
+              "origin": "bounded DEX scan",
+              "mutability": "read_only",
+              "sample_observed_value": "all not found in scanned DEX namespace tables",
+              "constraints_vi": "Absence không loại trừ native, obfuscated, transitive, dynamic hoặc server-side integration."
+            }
+          ]
+        },
+        {
+          "name": "GuestDeviceObservation",
+          "sample_status": "observed_snapshot_only",
+          "fields": [
+            {
+              "name": "device_properties",
+              "type": "object(brand,manufacturer,model,device,name,release,sdk,patch,abi)",
+              "origin": "guest-readonly-state.json",
+              "mutability": "read_only",
+              "sample_observed_value": "Xiaomi / Xiaomi / 2308CPXD0C / Android 12 / API 32 / 2022-04-05 / arm64-v8a",
+              "constraints_vi": "Đây là effective guest observation của phiên được chọn, không phải chứng minh profile được game chấp nhận."
+            },
+            {
+              "name": "build_and_boot_properties",
+              "type": "object(build_type,build_tags,debuggable,verified_boot_state,flash_locked,verity_mode)",
+              "origin": "guest-readonly-state.json",
+              "mutability": "read_only",
+              "sample_observed_value": "user / release-keys / 0 / blank / blank / blank",
+              "constraints_vi": "Blank boot fields phải báo unknown/observed; không điền pass giả."
+            },
+            {
+              "name": "root_and_selinux",
+              "type": "object(shell_uid,selinux_mode,page_size)",
+              "origin": "guest probes",
+              "mutability": "read_only",
+              "sample_observed_value": "uid=0(root) / Permissive / 4096",
+              "constraints_vi": "Root UID và permissive SELinux là runtime observation; không dùng làm Play Integrity pass hoặc physical-device claim."
+            },
+            {
+              "name": "google_package_presence",
+              "type": "object(gms,play_store,play_games,package_paths)",
+              "origin": "guest package listing",
+              "mutability": "read_only",
+              "sample_observed_value": "Google packages and Phonesky present",
+              "constraints_vi": "Presence không thay thế actual Play Integrity token/verdict."
+            },
+            {
+              "name": "property_config_match",
+              "type": "object(config_files_present,candidate_matches_for_vn_package,selection_traced)",
+              "origin": "guest-property-configs.json",
+              "mutability": "read_only",
+              "sample_observed_value": "files present / [] / false",
+              "constraints_vi": "File có trên disk không chứng minh rule được selected trong app process; candidate match [] phải giữ ở unknown, không tự chọn profile khác."
+            }
+          ]
+        },
+        {
+          "name": "StartupPhaseState",
+          "fields": [
+            {
+              "name": "phase",
+              "type": "enum[created,rules_resolved,boot_ready,reader_ready,package_observed,foreground_ready,login_wait,login_observed,security_pending,access_accepted,restricted,match_verified,closed]",
+              "origin": "GameStartupPhaseTracker",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ chuyển phase khi event có cùng canonical SessionIdentity (instance_id, session_epoch, boot_id nếu có, active config_revision); không nhảy login_observed từ PID/Activity alone."
+            },
+            {
+              "name": "evidence_refs",
+              "type": "array<EvidenceRef>",
+              "origin": "GameEvidenceStore",
+              "mutability": "derived",
+              "constraints_vi": "Mỗi transition phải chỉ ra source: observed, user_report, supported_inference hoặc unknown."
+            },
+            {
+              "name": "last_error",
+              "type": "ErrorRef|null",
+              "origin": "tracker",
+              "mutability": "derived",
+              "constraints_vi": "Không chứa credentials, raw memory hoặc token."
+            },
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S03/S22",
+              "mutability": "immutable",
+              "constraints_vi": "Mỗi phase event phải echo instance_id, session_epoch, boot_id (nếu đã handshake) và active config_revision; không so với desired revision cũ từ GUI."
+            }
+          ]
+        },
+        {
+          "name": "SecurityDecisionObservation",
+          "sample_status": "user_report_only",
+          "fields": [
+            {
+              "name": "session_and_phase",
+              "type": "object(SessionIdentity,phase)",
+              "origin": "tracker",
+              "mutability": "immutable",
+              "constraints_vi": "Restriction event phải gắn đúng post-login phase và canonical SessionIdentity.session_epoch + active config_revision; boot_id lặp sau restore không đủ để gộp events. Nếu không biết phase thì unknown."
+            },
+            {
+              "name": "message_variant",
+              "type": "string|null",
+              "origin": "user_report_or_observed_ui",
+              "mutability": "read_only",
+              "sample_observed_value": "access temporary restricted",
+              "constraints_vi": "Current sample is user reported and independently unreproduced; retain exact spelling variant."
+            },
+            {
+              "name": "restriction_after_login",
+              "type": "enum[true,false,unknown,user_report_only]",
+              "origin": "user_report_or_runtime observation",
+              "mutability": "derived",
+              "sample_observed_value": "user_report_only=true",
+              "constraints_vi": "Không nâng user_report_only thành observed/reproduced nếu chưa có authorized runtime evidence."
+            },
+            {
+              "name": "security_classification",
+              "type": "enum[clientsecurity,loginrisk,attestation,server_policy,network_or_service,unknown]",
+              "origin": "evidence classifier",
+              "mutability": "derived",
+              "sample_observed_value": "unknown",
+              "constraints_vi": "Không suy ra Play Integrity/attestation từ wording; exact source hiện chưa established."
+            },
+            {
+              "name": "play_integrity_verdict",
+              "type": "object(app,device,account)|null",
+              "origin": "official provider response only",
+              "mutability": "read_only",
+              "sample_observed_value": null,
+              "constraints_vi": "Null/unknown khi chưa quan sát được actual response; không điền MEETS_* từ model/profile string."
+            },
+            {
+              "name": "independent_reproduction",
+              "type": "bool",
+              "origin": "test run record",
+              "mutability": "derived",
+              "sample_observed_value": false,
+              "constraints_vi": "False hiện tại không phải evidence rằng restriction không tồn tại; chỉ là chưa reproduction."
+            }
+          ]
+        },
+        {
+          "name": "SameSessionReaderStatus",
+          "sample_status": "observed_partial",
+          "fields": [
+            {
+              "name": "session",
+              "type": "SessionIdentity",
+              "origin": "S13/S14",
+              "mutability": "immutable",
+              "constraints_vi": "Reader và game process phải echo cùng instance_id, session_epoch, boot_id (nếu guest báo), và active config_revision; boot_id có thể lặp sau restore nên epoch là fence host bắt buộc."
+            },
+            {
+              "name": "root_observation",
+              "type": "enum[unknown,uid0_observed,root_lease_verified]",
+              "origin": "guest probe",
+              "mutability": "derived",
+              "sample_observed_value": "uid0_observed",
+              "constraints_vi": "ADB UID 0 không tự chứng minh reader lease hoặc app-facing capability."
+            },
+            {
+              "name": "reader_health",
+              "type": "enum[unknown,ready,degraded,stopped,error]",
+              "origin": "S13 reader health",
+              "mutability": "derived",
+              "constraints_vi": "ready trước app launch là target; sample findings chỉ ghi root/SELinux/maps, chưa ghi reader daemon health."
+            },
+            {
+              "name": "process_maps_read",
+              "type": "bool",
+              "origin": "guest /proc maps probe",
+              "mutability": "derived",
+              "sample_observed_value": true,
+              "constraints_vi": "Maps read không đồng nghĩa arbitrary memory bytes read."
+            },
+            {
+              "name": "process_starttime",
+              "type": "decimal uint64 string",
+              "origin": "guest /proc/<pid>/stat",
+              "mutability": "read_only",
+              "sample_observed_value": "unknown",
+              "constraints_vi": "Phải khớp process start time của PID trong GamePackageObservation/GameRuntimeObservation; PID reuse hoặc thiếu starttime không thể pass same-session memory gate."
+            },
+            {
+              "name": "maps_generation",
+              "type": "integer >= 0 | unknown",
+              "origin": "S14 process maps/VMA generation",
+              "mutability": "derived",
+              "sample_observed_value": "unknown",
+              "constraints_vi": "Phải được capture và echo với ReadResult; maps generation đổi hoặc không biết thì invalidate memory proof, dù boot_id và PID vẫn giống."
+            },
+            {
+              "name": "memory_bytes_read",
+              "type": "enum[not_attempted,verified,partial,denied,unknown]",
+              "origin": "S14 ReadResult",
+              "mutability": "derived",
+              "sample_observed_value": "not_attempted",
+              "constraints_vi": "Sample findings explicitly say no process memory bytes; phải giữ not_attempted/not_verified."
+            },
+            {
+              "name": "same_session_proof",
+              "type": "enum[missing,verified,stale_session,unknown]",
+              "origin": "S13/S14 audit",
+              "mutability": "derived",
+              "sample_observed_value": "missing",
+              "constraints_vi": "Chỉ verified khi match instance_id, session_epoch, active config_revision, boot_id observation (nếu có), PID, process_starttime và maps_generation. boot_id có thể lặp sau restore; không được dùng nó một mình."
+            }
+          ]
+        },
+        {
+          "name": "AcceptanceGate",
+          "fields": [
+            {
+              "name": "app_runs",
+              "type": "GateStatus",
+              "origin": "package/activity/process evidence",
+              "mutability": "derived",
+              "sample_observed_value": "observed",
+              "constraints_vi": "Game process và foreground Activity đã observed trong snapshot; đây là milestone thấp nhất."
+            },
+            {
+              "name": "package_version_match",
+              "type": "GateStatus",
+              "origin": "PackageVersionMatcher",
+              "mutability": "derived",
+              "sample_observed_value": "observation_only",
+              "constraints_vi": "Không có rule source đủ để biến current 1.64.1.7 thành server acceptance."
+            },
+            {
+              "name": "root_and_reader_same_session",
+              "type": "GateStatus",
+              "origin": "SameSessionReaderStatus",
+              "mutability": "derived",
+              "sample_observed_value": "partial_observed",
+              "constraints_vi": "Pass chỉ khi reader/game echo cùng instance_id, session_epoch, active config_revision, process_starttime và maps_generation; boot_id là observation có thể lặp sau restore. Root UID/SELinux/maps evidence tách khỏi bytes-read proof."
+            },
+            {
+              "name": "login_observed",
+              "type": "GateStatus",
+              "origin": "user_confirmed_or_runtime_observer",
+              "mutability": "derived",
+              "sample_observed_value": "unknown",
+              "constraints_vi": "Current run did not perform login."
+            },
+            {
+              "name": "post_login_access",
+              "type": "GateStatus",
+              "origin": "SecurityDecisionObservation",
+              "mutability": "derived",
+              "sample_observed_value": "user_reported_restricted",
+              "constraints_vi": "Reported restriction is not independently reproduced and does not identify server classification."
+            },
+            {
+              "name": "play_integrity_verdict",
+              "type": "GateStatus",
+              "origin": "official provider response",
+              "mutability": "read_only",
+              "sample_observed_value": "unknown",
+              "constraints_vi": "No verdict is fabricated from Google package presence or model properties."
+            },
+            {
+              "name": "full_match",
+              "type": "GateStatus",
+              "origin": "actual match evidence",
+              "mutability": "derived",
+              "sample_observed_value": "not_verified",
+              "constraints_vi": "App launch/lobby is insufficient; must record actual match entry under same SessionIdentity."
+            },
+            {
+              "name": "overall_state",
+              "type": "enum[preflight_ready,waiting_for_user,accepted_to_game,restricted,partial,unknown,failed]",
+              "origin": "AcceptanceGateEvaluator",
+              "mutability": "derived",
+              "sample_observed_value": "partial",
+              "constraints_vi": "Overall accepted_to_game requires explicit post-login evidence; preflight_ready cannot be labelled accepted."
+            }
+          ]
+        },
+        {
+          "name": "ProfileEffectiveReport",
+          "fields": [
+            {
+              "name": "session_and_revision",
+              "type": "object(SessionIdentity,config_revision,rule_set_digest)",
+              "origin": "S02/S03/S22",
+              "mutability": "immutable",
+              "constraints_vi": "Report phải truy ngược đúng instance_id/session_epoch, active config_revision và boot observation; không dùng desired revision cũ hoặc boot_id lặp để nhập hai session."
+            },
+            {
+              "name": "field_rows",
+              "type": "array(ProfileFieldRow)",
+              "origin": "resolver and probes",
+              "mutability": "derived",
+              "constraints_vi": "Mỗi row gồm field, requested, resolved, effective, observed, origin, status, mismatch_reason."
+            },
+            {
+              "name": "known_observed_snapshot",
+              "type": "object(package,version,abi,model,api,root,selinux,activity,pid)",
+              "origin": "local research files",
+              "mutability": "read_only",
+              "sample_observed_value": "com.garena.game.kgvn 1.64.1.7; arm64-v8a; Xiaomi 2308CPXD0C; API 32; uid0; Permissive; SGameRealActivity; pid 8191",
+              "constraints_vi": "Snapshot để review; PID/time-sensitive fields không làm default profile."
+            },
+            {
+              "name": "trust_and_unknowns",
+              "type": "array<TrustObservation>",
+              "origin": "S22 evidence classifier",
+              "mutability": "derived",
+              "constraints_vi": "Phải hiển thị unknown cho Play verdict, server classification, whitelist và physical-device equivalence khi không có evidence."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "ResolveGameCompatibility",
+          "direction": "S02 -> S22",
+          "request": "InstanceSpec + DeviceProfile + IdentityBundle + target_game_id + acknowledged_active_config_revision",
+          "response": "ResolvedConfig.game_target + compatibility_rule_set_digest + initial AcceptanceGate",
+          "errors": [
+            "unknown_game_target",
+            "revision_conflict",
+            "image_profile_abi_mismatch",
+            "rule_schema_invalid",
+            "rule_source_missing"
+          ],
+          "side_effects_vi": "Ghi resolved game plan và rule digest theo active config_revision đã acknowledgement; không boot guest, không sửa identity và không so revision mong muốn cũ từ GUI."
+        },
+        {
+          "name": "CompileCompatibilityRuleSet",
+          "direction": "CompatibilityRuleStore -> CompatibilityRuleCompiler",
+          "request": "GameTargetSpec + versioned CompatibilityRule[] + observed snapshot refs",
+          "response": "CompiledRuleSet {digest, selected_matchers, review_status}",
+          "errors": [
+            "duplicate_rule_priority",
+            "invalid_version_range",
+            "package_pattern_too_broad",
+            "expired_source",
+            "ambiguous_match"
+          ],
+          "side_effects_vi": "Tạo compiled artifact bất biến theo digest; không biến observed version thành permanent allowlist."
+        },
+        {
+          "name": "BuildGameBootPlan",
+          "direction": "S22 -> S03/S05/S06/S13",
+          "request": "ResolvedConfig(active_revision acknowledged) + CompiledRuleSet + BootPlan shared ref + root_reader_start_gate",
+          "response": "BootPlan game launch spec + required probe list + preflight gate",
+          "errors": [
+            "target_not_supported_by_image",
+            "reader_start_gate_unavailable",
+            "stale_config_revision",
+            "guest_platform_probe_unavailable"
+          ],
+          "side_effects_vi": "Chỉ chuẩn bị launch/probe plan theo active acknowledged config_revision; S03/S06 mới quản lý lifecycle/boot. Không patch game hoặc trust state."
+        },
+        {
+          "name": "ObservePackageAndRuntime",
+          "direction": "S05/S20 -> S22",
+          "request": "SessionIdentity(instance_id,session_epoch,boot_id,active config_revision) + package selector + process_starttime/maps_generation read_only probe policy",
+          "response": "GamePackageObservation + GameRuntimeObservation + GuestDeviceObservation",
+          "errors": [
+            "stale_session",
+            "stale_session_epoch",
+            "active_revision_mismatch",
+            "boot_id_restore_ambiguous",
+            "package_not_installed",
+            "activity_probe_timeout",
+            "pid_reused",
+            "maps_generation_changed",
+            "maps_permission_denied",
+            "partial_observation"
+          ],
+          "side_effects_vi": "Ghi snapshot/evidence only; không tự sửa property, profile, model, root hoặc package."
+        },
+        {
+          "name": "MatchPackageVersion",
+          "direction": "S22 internal",
+          "request": "CompiledRuleSet + GamePackageObservation + GuestDeviceObservation",
+          "response": "LocalCompatibilityMatch {status, rule_id, explanation, missing_fields}",
+          "errors": [
+            "no_rule_match",
+            "ambiguous_rule_match",
+            "version_unknown",
+            "abi_mismatch"
+          ],
+          "side_effects_vi": "Chỉ cập nhật local preflight gate; không gọi đây là accepted_by_server hoặc Play Integrity result."
+        },
+        {
+          "name": "StartAndTrackGameSession",
+          "direction": "S22 -> S02/S03/S05",
+          "request": "SessionIdentity(instance_id,session_epoch,boot_id if known,active config_revision) + BootPlan.game_launch_spec + user_input_consent",
+          "response": "StartupPhaseState event stream",
+          "errors": [
+            "stale_session",
+            "stale_session_epoch",
+            "active_revision_mismatch",
+            "component_not_found",
+            "process_exit",
+            "foreground_not_observed"
+          ],
+          "side_effects_vi": "Launch theo control plane; user vẫn điều khiển account login. Không lưu credential và không tự retry theo cách làm thay đổi security signal."
+        },
+        {
+          "name": "RecordLoginSecurityDecision",
+          "direction": "user_or_guest_observer -> S22",
+          "request": "SessionIdentity(instance_id,session_epoch,boot_id if known,active config_revision) + phase + source_kind + optional exact_ui_message + user_confirmed_event",
+          "response": "SecurityDecisionObservation + AcceptanceGate update",
+          "errors": [
+            "missing_session",
+            "message_unverified",
+            "source_not_allowed",
+            "classification_unknown"
+          ],
+          "side_effects_vi": "Append event and preserve exact evidence status; không capture token, intercept traffic, hook, patch hoặc auto-reconfigure."
+        },
+        {
+          "name": "VerifySameSessionReader",
+          "direction": "S22 -> S13/S14",
+          "request": "SessionIdentity(instance_id,session_epoch,boot_id if known,active config_revision) + package/process selector + process_starttime + maps_generation + bounded read_only verification policy",
+          "response": "SameSessionReaderStatus(process_starttime,maps_generation) + optional ReadResult metadata",
+          "errors": [
+            "reader_not_ready",
+            "stale_session_epoch",
+            "stale_boot_id",
+            "active_revision_mismatch",
+            "boot_id_restore_ambiguous",
+            "pid_reused",
+            "maps_generation_changed",
+            "read_denied",
+            "partial_read"
+          ],
+          "side_effects_vi": "Chỉ bounded read/audit; raw bytes không persist mặc định và không có write-memory side effect."
+        },
+        {
+          "name": "GetEffectiveGameProfileReport",
+          "direction": "S01/CLI -> S22",
+          "request": "SessionIdentity(instance_id,session_epoch,boot_id if known,active config_revision) + redaction_policy",
+          "response": "ProfileEffectiveReport + AcceptanceGate + evidence provenance",
+          "errors": [
+            "unknown_instance",
+            "stale_session_epoch",
+            "stale_boot",
+            "active_revision_mismatch",
+            "report_incomplete",
+            "sensitive_field_denied"
+          ],
+          "side_effects_vi": "Read-only export; report không mutate runtime và không được dùng làm external trust claim."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Vertical slice: từ profile đến gate sau đăng nhập",
+          "steps": [
+            "S01/S02 chọn game_target_id=lienquan_vn_android, một DeviceProfile và IdentityBundle; không chọn version như hardcoded permanent fact.",
+            "CompatibilityRuleStore đọc rule có source/review; CompatibilityRuleCompiler validate package/version/ABI/API matcher và tạo rule_set_digest.",
+            "S02 tạo ResolvedConfig với active config_revision đã acknowledgement; S06/S03 dựng BootPlan, còn S13 yêu cầu root-reader start gate trước target app nếu same-session reader là requirement.",
+            "S03 boot guest và tạo SessionIdentity(instance_id, session_epoch, boot_id, active config_revision); boot_id có thể lặp sau restore nên host epoch luôn là fence. S13 báo reader_ready hoặc degraded trước app launch.",
+            "S05/S20 đọc GuestDeviceObservation và package metadata; PackageVersionMatcher so version hiện tại với rule, ghi observation_only/unknown nếu rule chưa đủ.",
+            "Trong snapshot hiện tại, package là com.garena.game.kgvn, version 1.64.1.7/versionCode 176857764, arm64-v8a, installer com.android.vending, Activity SGameRealActivity và PID 8191; khi triển khai phải ghi process_starttime/maps_generation cùng session_epoch. Các giá trị này được đóng dấu observed_at, không biến thành profile default.",
+            "GameStartupPhaseTracker chuyển foreground_ready chỉ từ Activity/PID evidence; người dùng tự thực hiện login và gửi một user_confirmed event nếu muốn kiểm thử tiếp.",
+            "LoginSecurityObserver ghi login_observed, sau đó security_pending; nếu xuất hiện thông báo restriction thì lưu exact spelling và source status, không gắn nhãn Play Integrity/ACE/loginrisk nếu chưa có evidence.",
+            "AcceptanceGateEvaluator tách post_login_access khỏi root_reader_same_session, play_integrity_verdict và full_match; user report 'MuMu có thể chơi' và 'restriction sau login' chỉ được hiển thị đúng provenance.",
+            "S22 gọi VerifySameSessionReader bằng cùng SessionIdentity và process_starttime/maps_generation. Root UID 0/SELinux/maps hiện có là partial observation; memory_bytes_read và same_session_proof vẫn not_verified nếu chưa có ReadResult khớp session_epoch, active config_revision, PID, process_starttime và maps_generation.",
+            "EffectiveProfileReporter xuất requested/resolved/effective/observed rows, unknowns và mismatch reasons; restriction không kích hoạt auto-change model, property, identity, root hoặc network."
+          ]
+        },
+        {
+          "name_vi": "Acceptance-gate state machine",
+          "steps": [
+            "CREATED: InstanceSpec tồn tại nhưng chưa có rule digest hoặc live guest.",
+            "RULES_RESOLVED: rule schema và source hợp lệ; đây chỉ là local preflight.",
+            "BOOT_READY: BootPlan chạy đúng active config_revision đã acknowledgement, tạo session_epoch và guest trả boot_id.",
+            "READER_READY: root reader health đạt trước app hoặc được đánh dấu degraded; không đồng nghĩa memory bytes đã đọc.",
+            "PACKAGE_OBSERVED: package/version/ABI/installer/activity/PID/process_starttime được ghi cùng canonical SessionIdentity.",
+            "FOREGROUND_READY: target Activity/process observed; chưa có login proof.",
+            "LOGIN_WAIT -> LOGIN_OBSERVED: chỉ chuyển khi người dùng hoặc observer được phép xác nhận; foreground không tự chuyển.",
+            "LOGIN_OBSERVED -> SECURITY_PENDING: chờ post-login branch; không gọi server classification khi chỉ có local SDK marker.",
+            "SECURITY_PENDING -> ACCESS_ACCEPTED hoặc RESTRICTED hoặc SECURITY_UNKNOWN: mỗi nhánh cần evidence source rõ ràng; user_report_only không nâng thành reproduced.",
+            "READER_READY -> SAME_SESSION_READER_VERIFIED là nhánh độc lập, chỉ khi ReadResult gắn đúng session_epoch, active config_revision, boot_id observation nếu có, PID, process_starttime và maps_generation; nếu chỉ đọc maps thì giữ PARTIAL_READER.",
+            "ACCESS_ACCEPTED -> MATCH_VERIFIED chỉ sau actual match evidence; lobby/app launch không đủ.",
+            "PLAY_VERDICT_OBSERVED là optional read-only branch và không được suy ra từ GMS/Play Store presence; nếu không có provider response thì PLAY_VERDICT_UNKNOWN.",
+            "Mọi boot/restart/restore/active config revision mismatch trả STALE_SESSION/UNKNOWN và yêu cầu re-probe; boot_id có thể lặp sau restore nên không reuse state cũ chỉ vì boot_id giống."
+          ]
+        },
+        {
+          "name_vi": "Profile hiệu dụng và version drift",
+          "steps": [
+            "Load target rule theo package com.garena.game.kgvn và source revision.",
+            "Read current live metadata; compare versionCode/versionName/ABI/API against rule ranges.",
+            "If current version differs from 1.64.1.7, record version_drift and resolve a new observation; do not reject or accept from stale snapshot.",
+            "Read property config files only as candidate configuration evidence; candidate_matches_for_vn_package=[] remains explicit and selection_traced=false.",
+            "Report profile row status as observed, resolved, mismatch, or unknown; never replace unknown with the nearest device preset."
+          ]
+        },
+        {
+          "name_vi": "Cùng phiên root/reader và game acceptance",
+          "steps": [
+            "Before launch, S13 creates a reader lease scoped to canonical SessionIdentity (instance_id, session_epoch, boot_id if known, active config_revision) and S14 records policy/read-only capability.",
+            "After package observation, S22 resolves the game PID plus process_starttime and maps_generation, then verifies the reader sees the same session_epoch/active revision; boot_id alone is insufficient after restore.",
+            "A bounded read test may produce verified/partial/denied; maps-only evidence is not bytes-read evidence.",
+            "Game acceptance is evaluated independently; a successful reader proof cannot be used as a Play Integrity claim, and a post-login restriction cannot silently revoke or alter the reader policy.",
+            "On session_epoch, active config_revision, process_starttime or maps_generation change, invalidate the previous reader proof and all game gate observations; a repeated boot_id does not preserve the old proof."
+          ]
+        }
+      ],
+      "graph_mermaid": "stateDiagram-v2\n  [*] --> CREATED\n  CREATED --> RULES_RESOLVED: rule source and schema valid\n  RULES_RESOLVED --> BOOT_READY: BootPlan/active config_revision acknowledged\n  BOOT_READY --> READER_READY: same-session reader health\n  READER_READY --> PACKAGE_OBSERVED: package probe\n  PACKAGE_OBSERVED --> FOREGROUND_READY: Activity/PID/process_starttime observed\n  FOREGROUND_READY --> LOGIN_WAIT\n  LOGIN_WAIT --> LOGIN_OBSERVED: user/observer confirmation\n  LOGIN_WAIT --> LOGIN_UNKNOWN: no login evidence\n  LOGIN_OBSERVED --> SECURITY_PENDING\n  SECURITY_PENDING --> ACCESS_ACCEPTED: post-login access observed\n  SECURITY_PENDING --> RESTRICTED: exact restriction observed\n  SECURITY_PENDING --> SECURITY_UNKNOWN: no attribution\n  READER_READY --> READER_VERIFIED: session_epoch/process_starttime/maps_generation match\n  READER_READY --> READER_PARTIAL: maps/root only or no bytes proof\n  ACCESS_ACCEPTED --> MATCH_VERIFIED: actual match evidence\n  ACCESS_ACCEPTED --> MATCH_NOT_VERIFIED: lobby only\n  ACCESS_ACCEPTED --> PLAY_VERDICT_UNKNOWN: no provider response\n  READER_VERIFIED --> [*]\n  RESTRICTED --> [*]\n  MATCH_VERIFIED --> [*]\n  SECURITY_UNKNOWN --> [*]\n  note right of READER_VERIFIED: boot_id may repeat after restore; session_epoch fences the proof",
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/catalog/games/targets.json",
+          "contents_vi": "GameTargetSpec catalog: target_id, package, region, component policy, version policy references; không chứa account credential hoặc server verdict.",
+          "lifecycle_vi": "Versioned catalog; thay đổi tạo review/revision, không sửa active session in-place."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/catalog/games/compatibility-rules/{game_target_id}/{rule_set_digest}.json",
+          "contents_vi": "Compiled CompatibilityRuleSet, source refs, matcher digest, review/expiry metadata và exact snapshot refs nếu có.",
+          "lifecycle_vi": "Immutable artifact; garbage collection theo retention sau khi không còn instance tham chiếu."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/games/{game_target_id}/resolved/{config_revision}.json",
+          "contents_vi": "ResolvedConfig game target, DeviceProfile/IdentityBundle refs, BootPlan game launch policy và rule digest; không lưu credential/raw token.",
+          "lifecycle_vi": "Ghi atomic trước boot; immutable cho session revision."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}-{boot_id}/games/{game_target_id}/package-observation.json",
+          "contents_vi": "GamePackageObservation, GuestDeviceObservation và GameRuntimeObservation với source labels, timestamps, PID/process_starttime, maps_generation nếu có và selected library names.",
+          "lifecycle_vi": "Read-only snapshot theo session_epoch + boot_id; boot_id có thể lặp sau restore, PID/time-sensitive rows hết hiệu lực khi epoch hoặc maps generation đổi."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}-{boot_id}/games/{game_target_id}/security-events.jsonl",
+          "contents_vi": "Startup/login/security/restriction event đã redact; lưu exact spelling, source_kind, evidence status và classification unknown nếu chưa đủ.",
+          "lifecycle_vi": "Append-only theo session_epoch + boot observation; boot_id lặp sau restore không nhập events; không ghi password, token, packet payload, hooks hoặc raw memory."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}-{boot_id}/games/{game_target_id}/acceptance-gate.json",
+          "contents_vi": "Gate milestones, state transitions, SessionIdentity, evidence refs và current overall_state.",
+          "lifecycle_vi": "Ephemeral canonical state theo session_epoch + boot observation; chuyển sang report summary khi stop, không reuse sau stale session."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/reports/game/{timestamp}-{session_epoch}-{boot_id}.json",
+          "contents_vi": "ProfileEffectiveReport và AcceptanceGate export có redaction; phân biệt observed, user_report, supported_inference, not_established và unknown.",
+          "lifecycle_vi": "Chỉ tạo khi export hoặc test run kết thúc; không phải source of truth cho runtime."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S03",
+        "S05",
+        "S06",
+        "S13",
+        "S14",
+        "S16",
+        "S20"
+      ],
+      "failure_modes_vi": [
+        "Version 1.64.1.7 hoặc versionCode 176857764 thay đổi: báo version_drift/unknown và yêu cầu recompile hoặc review rule; không âm thầm dùng snapshot cũ.",
+        "Package com.garena.game.kgvn có installer com.android.vending nhưng không có provider verdict: giữ installer_observed và play_integrity_unknown, không kết luận licensed/certified.",
+        "Device property config files có trên disk nhưng candidate match cho VN package là [] hoặc selection chưa trace: không chọn Samsung/Xiaomi preset khác để tạo pass giả.",
+        "Activity SGameRealActivity và PID 8191 observed nhưng chưa login: giữ foreground_ready, không chuyển login_observed.",
+        "AnoSdk/com.gamesafe.ano.AnoSdk, libanogs.so và libanort.so được tìm thấy nhưng invocation/post-login branch chưa trace: ghi sdk_present_unverified, không gán exact restriction source.",
+        "DEX namespace không thấy Play Integrity/SafetyNet/Firebase App Check: chỉ là bounded negative evidence; native/transitive/dynamic/server integration vẫn unknown.",
+        "Static scan không thấy exact access restriction literal: coi server/downloaded/encrypted/localized source là unknown, không tự tạo localization key.",
+        "User report cho rằng MuMu chơi được và bị restriction sau login nhưng chưa independent reproduction: giữ user_report_only, không đánh dấu accepted_to_game hoặc reproduced_restricted.",
+        "ADB UID 0, SELinux Permissive và maps read được nhưng chưa có reader lease/bytes ReadResult khớp session_epoch, active config_revision, PID/process_starttime và maps_generation: giữ partial_reader, không đánh dấu same_session_memory_verified.",
+        "Boot/restart/restore làm PID, process_starttime, maps_generation hoặc session_epoch đổi; reject stale events và re-probe. boot_id có thể lặp sau restore, không gộp report của hai session.",
+        "Restriction branch xảy ra: S22 chỉ ghi evidence và dừng acceptance transition; không tự đổi model, fingerprint, property, identity, root hoặc network.",
+        "GUI còn giữ desired revision cũ: không dùng nó để kết luận session; chỉ active config_revision được runtime acknowledgement mới được so trong game/reader checks."
+      ],
+      "acceptance_vi": [
+        "Rule store có schema version, source IDs, digest, review metadata và cơ chế exact snapshot không trở thành permanent hardcode; compiler test phân biệt supported_range với observation_only.",
+        "Một vertical-slice test tạo InstanceSpec/ResolvedConfig/BootPlan/DeviceProfile/IdentityBundle tham chiếu cùng active config_revision và khi boot tạo SessionIdentity gồm instance_id, session_epoch, boot_id, config_revision.",
+        "Package probe trả đúng sample current metadata khi available: com.garena.game.kgvn, versionCode 176857764, versionName 1.64.1.7, minSdk 21, targetSdk 36, arm64-v8a, installer com.android.vending; mọi field có source/timestamp.",
+        "Foreground Activity/PID evidence chỉ mở login_wait; automated evaluator không thể chuyển thẳng sang login_observed hoặc access_accepted.",
+        "Restriction report giữ exact spelling, user_report/observed/reproduced status và classification unknown khi chưa có attribution; không gọi generic message là Play Integrity.",
+        "Root reader và game process cùng session có identity echo gồm session_epoch, active config_revision, process_starttime và maps_generation; boot_id lặp sau restore không pass nếu epoch khác. Maps-only, UID0-only và SELinux-only không pass memory-bytes gate; ReadResult stale/partial bị biểu diễn đúng.",
+        "Play Integrity gate chỉ chuyển khỏi unknown khi có actual provider response được xác thực; Google packages, release-keys, model hoặc installer không thay thế verdict.",
+        "Full-match gate chỉ pass sau actual game match evidence trong cùng SessionIdentity; app launch/lobby/post-login no-error không đủ.",
+        "Effective profile report tách requested/resolved/effective/observed/unknown và không hiển thị unsupported whitelist, physical-device equivalence hoặc fabricated server acceptance.",
+        "Mọi failure chỉ làm gate partial/restricted/unknown và tạo evidence; không có side effect bypass, patch, injection, credential capture hoặc automatic trust-state mutation."
+      ],
+      "unknowns_vi": [
+        "Backend branch và exact server classification sau login của Liên Quân VN chưa công khai; hiện chưa biết restriction là clientsecurity, loginrisk, attestation, network/service hay policy riêng.",
+        "Chưa independent reproduce user-reported 'access temporary restricted'; chưa biết hai spelling variants là hai build, localization, typo hay hai layer.",
+        "Chưa biết Ano SDK được gọi tại login nào, payload report nào và server phản hồi nào; static wrapper/markers chưa đủ để kết luận.",
+        "Chưa có actual Play Integrity, SafetyNet, Key Attestation hoặc server trust verdict của package này; DEX negative scan không loại trừ native/dynamic/transitive paths.",
+        "Chưa biết MuMu property rule precedence/selection thực tế trong app process; selected_rules hiện chỉ là file-level diagnostic approximation.",
+        "Chưa biết full-match requirements, matchmaking/session bootstrap và các device/profile fields mà server dùng; không nên biến danh mục setting thành acceptance guarantee.",
+        "Chưa có proof memory bytes read bằng reader daemon đúng session_epoch, PID/process_starttime, maps_generation và boot observation; root/foreground milestones vẫn tách biệt.",
+        "Package/version/build metadata drift theo ngày cập nhật; rule source cần refresh theo artifact mới trước mỗi acceptance run."
+      ],
+      "source_ids": [
+        "local_lienquan_postlogin_findings",
+        "local_lienquan_live_metadata",
+        "local_guest_property_configs",
+        "local_lienquan_runtime_modules",
+        "local_lienquan_static_strings",
+        "garena_emulator_policy",
+        "garena_unofficial_client_policy",
+        "tencent_ace_java",
+        "tencent_ace_features",
+        "google_play_integrity_verdicts",
+        "android_compatibility",
+        "mumu_developer_support"
+      ],
+      "record_refs": [
+        {
+          "name": "InstanceSpec",
+          "ref": "architecture/common-contracts.json#/shared_records/InstanceSpec",
+          "owner_structure_id": "S02",
+          "use_vi": "Chỉ tham chiếu contract canonical để đọc target/configuration/profile_refs; S22 không định nghĩa lại fields."
+        },
+        {
+          "name": "ResolvedConfig",
+          "ref": "architecture/common-contracts.json#/shared_records/ResolvedConfig",
+          "owner_structure_id": "S02",
+          "use_vi": "Dùng active_revision đã được runtime acknowledgement, effective_values và provenance canonical; không tạo revision thứ hai."
+        },
+        {
+          "name": "BootPlan",
+          "ref": "architecture/common-contracts.json#/shared_records/BootPlan",
+          "owner_structure_id": "S03",
+          "use_vi": "Chỉ tham chiếu plan canonical; game launch/probe là extension của BootPlan cùng session."
+        },
+        {
+          "name": "SessionIdentity",
+          "ref": "architecture/common-contracts.json#/shared_records/SessionIdentity",
+          "owner_structure_id": "S03",
+          "use_vi": "Fencing dùng instance_id, session_epoch và active config_revision; boot_id là guest observation và có thể lặp sau restore."
+        },
+        {
+          "name": "IdentityBundle",
+          "ref": "architecture/common-contracts.json#/shared_records/IdentityBundle",
+          "owner_structure_id": "S11",
+          "use_vi": "Chỉ tham chiếu graph identity canonical; không flatten hoặc tạo identity bundle bản sao trong S22."
+        },
+        {
+          "name": "DeviceProfile",
+          "ref": "architecture/parts/identity.json#/structures/S10/records/DeviceProfile",
+          "owner_structure_id": "S10",
+          "use_vi": "Canonical profile do S10 sở hữu; S22 chỉ dùng profile_id/profile_revision và effective observations."
+        }
+      ]
+    }
+  ]
+}

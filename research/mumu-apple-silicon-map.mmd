@@ -1,0 +1,39 @@
+flowchart TB
+    UI["Ứng dụng macOS: cửa sổ, launcher, cấu hình"]
+    INPUT["Điều khiển: key mapping, chuột, trackpad, gamepad"]
+    MANAGER["Quản lý máy ảo: tạo, chạy, clone, backup, snapshot"]
+    VM["Runtime ARM64: CPU, RAM, đĩa, mạng, thiết bị ảo"]
+    ANDROID["Android: Linux kernel, HAL, ART, framework, ứng dụng"]
+    ROOT["BẮT BUỘC: Android root, quyền truy cập và SELinux policy"]
+    MEMORY["Đọc bộ nhớ: process, maps, read, dump, scan, watch"]
+    GPU["Đồ họa: GLES / Vulkan → renderer trên macOS"]
+    HOST["Apple Silicon: hypervisor, Metal, audio, camera"]
+    INTEGRATION["Tích hợp: file, clipboard, IME, GPS, ADB"]
+    QA["Vận hành: cập nhật, rollback, kiểm thử game, chẩn đoán"]
+    COMPAT["Android compatibility: CDD / CTS"]
+    GOOGLE["Google: GMS license / Play Protect certification"]
+    TRUST["Xác minh riêng: Play Integrity / key attestation / DRM"]
+    UI --> MANAGER
+    UI --> INPUT
+    UI --> INTEGRATION
+    MANAGER --> VM
+    VM --> ANDROID
+    ANDROID --> ROOT
+    ROOT --> MEMORY
+    MEMORY --> UI
+    INPUT --> ANDROID
+    INTEGRATION --> ANDROID
+    ANDROID --> GPU
+    GPU --> HOST
+    VM --> HOST
+    QA -.-> MANAGER
+    QA -.-> ANDROID
+    QA -.-> GPU
+    ANDROID -.-> COMPAT
+    COMPAT -.-> GOOGLE
+    ANDROID -.-> TRUST
+    GOOGLE -.-> TRUST
+
+%% Proposed decomposition for an independent product, not MuMu source recovery.
+%% Dashed links mark validation, maintenance, or external dependencies.
+%% CDD/CTS do not automatically grant GMS, certification, Integrity, or DRM.

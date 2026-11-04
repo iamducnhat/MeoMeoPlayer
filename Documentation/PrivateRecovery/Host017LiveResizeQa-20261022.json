@@ -1,0 +1,85 @@
+{
+  "schema": "meomeoplayer.host017.live-resize-qa.v1",
+  "created_at_utc": "2026-10-22T15:30:28.284222+00:00",
+  "status": "incomplete_visible_live_resize_not_established",
+  "host_source_commit": "06abcd0830ffcaf4f6b07f1049598c3b922639ba",
+  "package_validation": "PASS",
+  "geometry_tests": {
+    "passed": 23,
+    "failed": 0,
+    "scope": "17 pure geometry and 6 AppKit coordinator tests"
+  },
+  "runtime": {
+    "android_boot_completed": true,
+    "engine_pid": 82218,
+    "epoch": "A39E36E8-93C9-467F-A688-D42D41BC4867",
+    "boot_id": "834d7352-2f99-4e6b-a683-ec220638c87a",
+    "host_gpu": true,
+    "system_and_angle_unchanged_during_host_upgrade": true,
+    "native_window_zoom_geometry": {
+      "actual_frame_points": [
+        1512,
+        940
+      ],
+      "chrome_points": {
+        "top": 52,
+        "bottom": 37
+      },
+      "desired_frame_points": [
+        1512,
+        939.5
+      ],
+      "scope": "Actual native AX zoom state, not a live mouse drag or presentation measurement"
+    },
+    "observer": {
+      "samples": 45,
+      "elapsed_monotonic_seconds": 44.20334033400286,
+      "visibility_states": [
+        "occluded"
+      ],
+      "positive_presented_samples": 0,
+      "cpu_pixel_bytes_copied_max": 0,
+      "error_count_max": 0
+    }
+  },
+  "actual_captures": {
+    "before": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/research/resize-20261022/host016-before-upgrade.jpeg",
+    "after": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/research/resize-20261022/host017-running-normal.jpeg",
+    "native_zoom": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/research/resize-20261022/host017-native-zoom.jpeg",
+    "keyboard_attempt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/research/resize-20261022/host017-keyboard-attempt.jpeg",
+    "scope": "Actual window captures. Updated player canvas was black while occluded; neither successful visual rendering nor keyboard acceptance is established."
+  },
+  "limitations": [
+    "Sky drag returned success but geometry did not change; no actual live resize established.",
+    "Window remained occluded; no positive physical drawable presentation observed.",
+    "No measured before/after resize latency, frame pacing, jank, or parity with MuMu/BlueStacks.",
+    "Failure/empty state and keyboard-focus acceptance remain incomplete for Host017.",
+    "Canonical installation is unchanged; this is an owned QA instance."
+  ],
+  "research_document": "Documentation/PlayerLiveResize.md",
+  "diagnostic_workloads": [
+    {
+      "strategy": "initial",
+      "status": "complete",
+      "measured_seconds": 30,
+      "warmup_seconds": 5,
+      "draw_entries": 7181,
+      "draw_entries_per_second": 239.36666666666667,
+      "gl_errors": 0,
+      "set_frame_rate_attempts": 1,
+      "scope": "Guest callback/draw submission throughput only; not host presentation or resize jank"
+    },
+    {
+      "strategy": "reapply-after-first-swap",
+      "status": "complete",
+      "measured_seconds": 30,
+      "warmup_seconds": 5,
+      "draw_entries": 7124,
+      "draw_entries_per_second": 237.46666666666667,
+      "gl_errors": 0,
+      "set_frame_rate_attempts": 2,
+      "scope": "Guest callback/draw submission throughput only; not host presentation or resize jank"
+    }
+  ],
+  "diagnostic_workload_conclusion": "No evidence from these two runs to adopt a global frame-rate reapply policy."
+}

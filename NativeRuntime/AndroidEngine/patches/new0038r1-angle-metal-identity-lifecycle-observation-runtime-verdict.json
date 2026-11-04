@@ -1,0 +1,375 @@
+{
+  "schema": "meomeoplayer.gpu0038r1.runtime-verdict.v1",
+  "created_at_utc": "2026-10-22T13:31:42+00:00",
+  "scope": {
+    "candidate": "new0038r1-angle-metal-identity-lifecycle-observation-20261022",
+    "fixture": "MeoMeo Shader QA 38R1",
+    "fixture_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022",
+    "runtime_case_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle",
+    "method": "read-only analysis of completed parent runtime artifact; no VM, ADB, GUI, source, or binary mutation in this task",
+    "source_fix_attempted": false,
+    "production_claim": false
+  },
+  "verdict": {
+    "status": "RUNTIME_TEST_FAILED_IDENTITY_LIFECYCLE_BOUNDARY_OBSERVED",
+    "meaning": "The bound Host-GPU runtime case ran with stable session identity and failed its one blur-mixing assertion. The scoped identity/replay trace records an old-view replay between teardown and new-view attachment; this is an investigation result, not a confirmed production root cause or fix.",
+    "correctness_pass": false,
+    "source_fix": "none"
+  },
+  "runtime_test": {
+    "filter": "HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase",
+    "test_pid": "3452",
+    "process_id": 33220,
+    "exit_code": 1,
+    "tests": 1,
+    "failures": 1,
+    "errors": 0,
+    "disabled": 0,
+    "time_seconds": 0.253,
+    "failure_message": "radius=51 algorithm=Kawase did not mix the red/green edge; left=255,0,0 right=0,255,0",
+    "xml_pull_exit": 0,
+    "probe_pid_still_present_after_test": false,
+    "guest_probe_removed": true,
+    "engine_log_offset": 37591
+  },
+  "binding": {
+    "stable_between_before_after": true,
+    "same_boot_id": true,
+    "adb_serial": "emulator-5556",
+    "adb_server_port": 5042,
+    "console_port": 5556,
+    "grpc_port": 8555,
+    "device_id": "9DBB64B4-D489-4AE8-BC63-D1245535597B",
+    "epoch": "372E9662-2180-4158-8FBD-7689BC1D0411",
+    "boot_id": "ad52160b-08ab-4981-bd01-1b0e9573f1ac",
+    "process_id": 33220,
+    "surface_service_name": "dev.meomeoplayer.surface.netsim-52316ffa-0b03-4803-b24a-7b70acdb8b89",
+    "started_at_monotonic": 814368042.194765,
+    "binding_before_timestamp_utc": "2026-10-22T13:21:37.041843+00:00",
+    "binding_after_timestamp_utc": "2026-10-22T13:21:39.642839+00:00",
+    "harness_started_at_utc": "2026-10-22T13:21:37.132421+00:00",
+    "harness_ended_at_utc": "2026-10-22T13:21:39.777221+00:00"
+  },
+  "host_gpu": {
+    "requested_mode": "host",
+    "software_rendering_requested": false,
+    "guest_renderer_log": "Android Emulator OpenGL ES Translator (ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Version 27.0 (Build 26A428)))",
+    "guest_gl_version": "OpenGL ES 3.0 (OpenGL ES 3.0.0 (ANGLE 2.1.1 git hash: 901e32aa9923)",
+    "angle_commit_or_hash": "901e32aa9923",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "native_binary_sha256": "f456ba5be16f50228f64467615ef7547c2a763ac8386ee6caf1cc2049706dfb9",
+    "qualification": "The log proves the tested guest path selected the ANGLE Metal renderer and host mode was requested; it does not turn the failed blur assertion into a software-fallback or production-fix claim."
+  },
+  "identity_lifecycle": {
+    "old_view_before_release": {
+      "sequence": [
+        39,
+        40
+      ],
+      "events": [
+        "cache_update",
+        "prepare_render_pass"
+      ],
+      "context": "0x7831968000",
+      "framebuffer": "0x7831a89500",
+      "fbo_id": 2,
+      "fbo_serial": 1423,
+      "render_target": "0x7831a42428",
+      "wrapper": "0x782bee0880",
+      "native_texture": "0x7831932580",
+      "native_parent": "0x7831932300",
+      "extent": [
+        160,
+        90
+      ],
+      "format": "0x46"
+    },
+    "release_and_reset": {
+      "sequence": [
+        41,
+        42,
+        43
+      ],
+      "events": [
+        "release_texture_objects_only",
+        "release_render_target",
+        "render_target_reset"
+      ],
+      "context_for_release": "0x0",
+      "render_target": "0x7831a42428",
+      "old_native_texture": "0x7831932580",
+      "old_native_parent": "0x7831932300",
+      "new_native_texture": "0x0",
+      "new_native_parent": "0x0"
+    },
+    "new_base_texture": {
+      "sequence": [
+        44
+      ],
+      "event": "mtl_texture_set",
+      "wrapper": "0x782bee1580",
+      "new_native_texture": "0x7831a95900",
+      "new_native_parent": "0x0",
+      "extent": [
+        160,
+        90
+      ],
+      "format": "0x46"
+    },
+    "actual_replay_3_before_new_view": {
+      "ordering": "after seq=44 and before seq=45 in the scoped extract",
+      "event": "draw_indexed",
+      "replay_id": 3,
+      "ordinal": 11,
+      "requested_or_actual_texture": "0x7831932580",
+      "encoder_native": "0x7830ee5360",
+      "primitive": 3,
+      "index_count": 6,
+      "index_type": 1,
+      "index_buffer_native": "0x782a111dc0",
+      "index_buffer_offset": 96,
+      "cpu_indices_readable": true,
+      "cpu_indices": [
+        23,
+        21,
+        22,
+        24,
+        23,
+        22
+      ],
+      "interpretation": "This replay still referenced the old native texture/view at the lifecycle point where seq=44 had installed the new base texture and seq=45 had not yet attached the new view."
+    },
+    "new_view_and_same_render_target": {
+      "sequence": [
+        45,
+        46
+      ],
+      "events": [
+        "mtl_texture_set",
+        "render_target_set"
+      ],
+      "render_target": "0x7831a42428",
+      "wrapper": "0x782bee1e80",
+      "new_native_texture": "0x7831a96080",
+      "new_native_parent": "0x7831a95900",
+      "extent": [
+        160,
+        90
+      ],
+      "format": "0x46"
+    },
+    "post_new_view_read_generation": {
+      "sequence": [
+        52,
+        53,
+        54,
+        55,
+        56,
+        57
+      ],
+      "events": [
+        "read_nocache_resolve",
+        "prepare_render_pass",
+        "read_cache_hit",
+        "read_cache_hit",
+        "get_render_target",
+        "get_attachment_render_target"
+      ],
+      "context": "0x782d0f8000",
+      "framebuffer": "0x7831a8bc00",
+      "fbo_id": 6,
+      "fbo_serial": 1419,
+      "render_target": "0x7831a42428",
+      "wrapper": "0x782bee1e80",
+      "native_texture": "0x7831a96080",
+      "native_parent": "0x7831a95900",
+      "extent": [
+        160,
+        90
+      ],
+      "format": "0x46"
+    },
+    "ordering_observations": {
+      "no_fbo2_prepare_between_seq43_and_final_draw": true,
+      "readback_old_generation_ids": [
+        1,
+        2
+      ],
+      "readback_new_generation_ids": [
+        3,
+        4
+      ],
+      "old_readback_native_texture": "0x7831932580",
+      "new_readback_native_texture": "0x7831a96080",
+      "readback_framebuffer": "0x7831a8bc00",
+      "readback_render_target": "0x7831a42428"
+    },
+    "physical_backing_evidence": {
+      "direct_physical_shared_storage_observed": false,
+      "observed_parent_identity_only": true,
+      "qualification": "The trace shows a shared ANGLE RenderTarget object identity across the transition while native texture and parent identities change. It contains no direct evidence that the two Metal textures share physical backing, IOSurface, buffer, or storage allocation."
+    }
+  },
+  "presentation": {
+    "screenshot_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/actual-post-case.jpeg",
+    "screenshot_sha256": "05e1d6a7a0769e7b602069565dec65786e0ac1b28b8d6f0d28737ca1426d0d6a",
+    "home_visible": true,
+    "window_active": false,
+    "fps_reported": 0,
+    "acceptance": "not accepted: screenshot was an inactive presentation with Home visible and 0 FPS; it does not validate active animation or presentation smoothness."
+  },
+  "cleanup_and_canonical_state": {
+    "clean_stop_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/parent-clean-stop-verdict.json",
+    "engine_pid": 33220,
+    "engine_absent": true,
+    "session_removed": true,
+    "canonical_sha256_after": "648de37c49a177737d2e20dc8fc0d44f7c2f0ee66aa0c1fc7f92476f6f5d4a20",
+    "canonical_matches_this_case_before": true,
+    "canonical_d53_engine_alive": true,
+    "stop_timestamp_utc": "2026-10-22T13:26:37.963388+00:00",
+    "method": "Native Cmd-Q then observed Quit and Stop Devices confirmation for QA38R1 only",
+    "presentation_scope": "Guest Home visible in inactive window with 0 FPS reported; no active animation or FPS acceptance."
+  },
+  "separate_first_attempt_timeout": {
+    "status": "INCOMPLETE_NATIVE_TIMEOUT_NO_XML",
+    "separate_from_qa38r1": true,
+    "session": {
+      "device_id": "9D5F3C8D-11BF-4DC4-AC78-7A7D04A3B03F",
+      "epoch": "16B0A77E-68BC-4DAE-9390-0F60D8CE25BD",
+      "boot_id": "366982ce-3bd4-47bb-8b52-3f76f9405887",
+      "process_id": 29050,
+      "adb_serial": "emulator-5556"
+    },
+    "binding_verdict": {
+      "software_rendering_requested": false,
+      "probe_pid_still_present": false,
+      "guest_probe_removed": true,
+      "started_at_utc": "2026-10-22T13:08:37.080951+00:00",
+      "ended_at_utc": "2026-10-22T13:10:37.322318+00:00",
+      "xml_present": false,
+      "test_result": "unknown; no XML and no recovered native test PID"
+    },
+    "diagnostic_limit": "RecordIdentityFramebufferEvent dereferenced previous cached render target; engine sample observed weak_ptr lock in this probe. Cannot classify as underlying production blur failure.",
+    "harness_limit": "v2 did not preserve timeout partial stdout and treated unknown PID as absent; no test process was found in subsequent guest ps, but no exact native PID was recovered. v3 corrects this for later attempts.",
+    "cleanup": {
+      "engine_pid": 29050,
+      "engine_absent": true,
+      "session_removed": true,
+      "canonical_sha256_after": "648de37c49a177737d2e20dc8fc0d44f7c2f0ee66aa0c1fc7f92476f6f5d4a20"
+    },
+    "qualification": "This timeout is retained as a separate probe-lifetime/harness failure and must not be counted as a blur correctness result."
+  },
+  "evidence": {
+    "qa38r1": [
+      {
+        "label": "QA38R1 session binding before test",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/binding-before.json",
+        "bytes": 1308,
+        "sha256": "6377b9a05210b676c491b74f62f757a765fa31daa0bcfd29b4ddde6a7064bc6a"
+      },
+      {
+        "label": "QA38R1 session binding after test",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/binding-after.json",
+        "bytes": 1308,
+        "sha256": "5e98664329c28f240c47bf43f6108d40be624a05b66ab7ed2c5e155f374cf997"
+      },
+      {
+        "label": "QA38R1 harness binding verdict",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/binding-verdict.json",
+        "bytes": 1001,
+        "sha256": "ec949dc33678bccc486596be74db786bd7fcc38bb9be17a01bf9bc43ada07ace"
+      },
+      {
+        "label": "QA38R1 pulled gtest XML result",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/result.xml",
+        "bytes": 1154,
+        "sha256": "79a830a91164ec7b8b4ca75cf7aef2390762d98046002904e8e7b5208a096dff",
+        "line_ref": "all lines; 1 test / 1 failure"
+      },
+      {
+        "label": "QA38R1 native test stdout",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/stdout.txt",
+        "bytes": 1539,
+        "sha256": "b438acfacec38f8118c15fae9afe77a1a89089fcebedeb078d115a1aae316c97",
+        "line_ref": "all lines; TEST_PID=3452"
+      },
+      {
+        "label": "QA38R1 guest renderer/logcat evidence",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/pid-logcat.txt",
+        "bytes": 3836,
+        "sha256": "365c1f3f20ec057da2e4b45d1fa333b3a0ad6854cf801249d8bcf55e2f307b5c",
+        "line_ref": "lines 2, 7-20"
+      },
+      {
+        "label": "QA38R1 bounded identity/replay extract",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/identity-replay-lines.txt",
+        "bytes": 90600,
+        "sha256": "7fc205fade3921db6a1593e759f40260955eabd540436d18368b81f7398b7177",
+        "line_ref": "lines 51-66, 78-103"
+      },
+      {
+        "label": "QA38R1 engine test log window",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/engine-test-window.log",
+        "bytes": 153651,
+        "sha256": "5b90d2cfce1c7909865a2804647f6e5cda48b23d6e8c9ecd13e9be836a53fce0"
+      },
+      {
+        "label": "QA38R1 XML pull receipt",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/xml-pull.txt",
+        "bytes": 126,
+        "sha256": "75608c62b3fffc40e53a181e871eff7a6c217db594717d8b504b79f78495676f"
+      },
+      {
+        "label": "QA38R1 post-case screenshot",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/actual-post-case.jpeg",
+        "bytes": 764449,
+        "sha256": "05e1d6a7a0769e7b602069565dec65786e0ac1b28b8d6f0d28737ca1426d0d6a"
+      },
+      {
+        "label": "QA38R1 clean-stop verdict",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038r1-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-safe-identity-lifecycle/parent-clean-stop-verdict.json",
+        "bytes": 579,
+        "sha256": "950f9dabbbc397e716e88d3a0f46a220973137efbe83acfbc51e53c5fdb18c42"
+      }
+    ],
+    "qa38_first_timeout": [
+      {
+        "label": "QA38 first-attempt session binding",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-identity-lifecycle/binding-before.json",
+        "bytes": 1304,
+        "sha256": "8f9f3f17a4f02c762f889505f05fdfdded5ed8a90f2df5ea30fea646dd45460c"
+      },
+      {
+        "label": "QA38 first-attempt incomplete binding verdict",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-identity-lifecycle/binding-verdict.json",
+        "bytes": 649,
+        "sha256": "4735a16b618087fe0ce484de4ee280fdb7af006200517a22732a1efd5f17ab83"
+      },
+      {
+        "label": "QA38 first-attempt engine sample",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-identity-lifecycle/engine-sample-during-native.txt",
+        "bytes": 225343,
+        "sha256": "805af4c4568db3128446ce791865739a5b519b0ace5758014f820943748dee35"
+      },
+      {
+        "label": "QA38 first-attempt guest process snapshot",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-identity-lifecycle/guest-processes-after-timeout.txt",
+        "bytes": 19295,
+        "sha256": "d0ba3e580c9b2e1754e4457125d37105f5486f001cbcfeba06dda018dfe5bf57"
+      },
+      {
+        "label": "QA38 first-attempt clean-stop verdict",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0038-angle-metal-identity-lifecycle-observation-20261022/parent-radius51-identity-lifecycle/parent-clean-stop-verdict.json",
+        "bytes": 896,
+        "sha256": "ccbafd54e842305342c7c4e4dac9b0e0025daeceeb5b5b36d2949e057698db02"
+      }
+    ]
+  },
+  "limitations": [
+    "No source or binary change was made by this receipt task.",
+    "The runtime case failed its blur-mixing assertion; no repair is claimed.",
+    "The identity trace is diagnostic and cannot by itself prove a physical Metal backing alias or the sole production root cause.",
+    "The post-case screenshot is inactive and reports 0 FPS, so it is not an active presentation/FPS acceptance run.",
+    "The first QA38 attempt timed out without XML and is tracked separately from QA38R1."
+  ]
+}

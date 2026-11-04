@@ -1,0 +1,4 @@
+# This is the platform-signed, privileged product app declared in the fixed
+# Android.bp. Matching both flags keeps the custom domain ahead of generic
+# untrusted/privileged app defaults when AOSP merges seapp_contexts files.
+user=_app seinfo=platform isPrivApp=true name=dev.meomeoplayer.root domain=meomeo_root_app type=privapp_data_file levelFrom=user

@@ -1,0 +1,62 @@
+{
+  "schema": "meomeoplayer.systemui-qs-clipping-negative.v1",
+  "configuration": {
+    "physical_display_px": [
+      1600,
+      900
+    ],
+    "density_dpi": 640,
+    "font_scale": 1.0,
+    "orientation": "landscape"
+  },
+  "evidence": {
+    "report_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/mumu-improvements-20261030/native-v21-root-acceptance-20261031/aosp-smoke.json",
+    "report_sha256": "ee6d5f22b2c20940484bf03142dd3cfd4d1e04886f26569ba49b318ae465733a",
+    "failure_xml_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/mumu-improvements-20261030/native-v21-root-acceptance-20261031/aosp-quick-settings-E4540544-DA2B-4948-AEFF-47873B2AC8DB.xml",
+    "failure_xml_sha256": "d9112a1ae68b740d954a323c5b403045a3fcd2bab8b4bb33c28408366a35300c",
+    "frame_sequence": 6685
+  },
+  "geometry": {
+    "outer_scroll_viewport_px": [
+      0,
+      128,
+      1600,
+      660
+    ],
+    "pager_viewport_px": [
+      64,
+      464,
+      1536,
+      660
+    ],
+    "minimum_tile_height_px": 192,
+    "natural_page_bottom_px": 752,
+    "natural_page_height_px": 288,
+    "candidate_tile_raw_bounds_px": [
+      64,
+      464,
+      784,
+      692
+    ],
+    "candidate_tile_clipped_bounds_px": [
+      64,
+      464,
+      784,
+      660
+    ],
+    "candidate_tile_scroll_clipped_bounds_px": [
+      64,
+      464,
+      784,
+      660
+    ],
+    "required_scroll_range_px": 92
+  },
+  "scroll_reveal": {
+    "attempted": true,
+    "gesture": "guest ADB input swipe",
+    "fresh_frame_observed": true,
+    "bounds_changed": false
+  },
+  "interpretation": "The pager child extends beyond the bounded QS viewport, but the reveal gesture produced no geometry change. This is the retained V21 negative evidence for a pager measurement contract that publishes the viewport sliver instead of the natural page height; it does not claim the failure image and XML were captured in the same frame."
+}

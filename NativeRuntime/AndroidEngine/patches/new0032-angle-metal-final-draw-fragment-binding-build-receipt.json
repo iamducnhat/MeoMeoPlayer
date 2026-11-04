@@ -1,0 +1,206 @@
+{
+  "build": {
+    "artifact": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+    "artifact_sha256": "da88925849db4f5543d72a506af3124bf58a33c4abc72c12643a0f06ad9e4736",
+    "artifact_size": 13479344,
+    "command": "ninja -C out/arm64-metal libGLESv2.dylib",
+    "incremental_from": "new0031 out/arm64-metal (changed Metal diagnostics + link)",
+    "log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/build/ninja-angle-0032-retry.log",
+    "package_artifact": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/package-final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+    "package_artifact_sha256": "da88925849db4f5543d72a506af3124bf58a33c4abc72c12643a0f06ad9e4736",
+    "package_artifact_size": 13479344,
+    "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "target": "arm64 macOS dylib",
+    "warnings": "Existing ANGLE/Abseil deprecation and unused-command-line warnings; build completed [31/31] with no errors.",
+    "working_directory": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle"
+  },
+  "candidate": "new0032-angle-metal-final-draw-fragment-binding-20261022",
+  "created_at_utc": "2026-10-22T10:37:48Z",
+  "gates": {
+    "adb_called": false,
+    "codesign_package": "passed",
+    "codesign_package_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/build/codesign-package-0032-verify.log",
+    "codesign_source": "passed",
+    "codesign_source_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/build/codesign-source-0032-verify.log",
+    "dlopen_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/build/dlopen-0032.json",
+    "dlopen_rtld_now": true,
+    "fixture_launch_attempted": false,
+    "fixture_preparation": "passed",
+    "fixture_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/gpu0032-angle-metal-final-draw-fragment-binding-fixture-receipt.json",
+    "fixture_receipt_sha256": "34fb0500165295ae4c0248f1982876e261c04018af3400dc47664f83e2f4aa69",
+    "fixture_system_verify": "files_verified",
+    "fixture_system_verify_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/system-verify-fixture.log",
+    "parent_handoff": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/gpu0032-parent-handoff.json",
+    "parent_handoff_sha256": "5aace3b548f8d64e538843e405928139d2ec64ac6489643987674406cc3fadfb",
+    "system_verify": "files_verified",
+    "system_verify_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/build/system-verify-0032.log",
+    "vm_touched": false
+  },
+  "package": {
+    "angle_dylib": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/package-final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+    "angle_dylib_sha256": "da88925849db4f5543d72a506af3124bf58a33c4abc72c12643a0f06ad9e4736",
+    "angle_dylib_size": 13479344,
+    "host_gpu_backend": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/package-final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/emulator/lib64/libgfxstream_backend.dylib",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "manifest": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/package-final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/system.json",
+    "manifest_file_count": 303,
+    "manifest_sha256": "c337511815d1bd08d128adc3ea4f9d24f39b42b6680f0ae55f9365cbea0579bd",
+    "no_guest_image_changes": true,
+    "package_id": "meomeoplayer;android-16;arm64-v8a",
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/package-final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022",
+    "release_id": "meomeo-final44-gpu0032-angle-metal-final-draw-fragment-binding-candidate-20261022",
+    "system_image": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/package-final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/system-images/android-36/meomeo/arm64-v8a/system.img",
+    "system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3"
+  },
+  "positive_controls": {
+    "deferred_replay_stage": true,
+    "direct_stderr_armed_line": true,
+    "event_markers": [
+      "program_update_texture",
+      "texture_bind",
+      "queue_fragment_texture",
+      "execute_fragment_texture",
+      "draw",
+      "final_draw_checkpoint"
+    ],
+    "note": "Direct fprintf/stderr is used because release WARN/trace streams can be compiled out; all diagnostic paths are opt-in and bounded.",
+    "program_gl_name_to_metal_sampling_view": true,
+    "release_warn_dependency": false,
+    "source_assertions": {
+      "deferred_replay_native_texture_logged": true,
+      "draw_native_fragment_slots_logged": true,
+      "final_active_descriptor_logged_even_null_or_wrong_size": true,
+      "program_gl_texture_id_logged": true,
+      "texture_sampling_view_wrapper_native_logged": true
+    },
+    "static_binary_marker_gate": {
+      "artifact_sha256": "da88925849db4f5543d72a506af3124bf58a33c4abc72c12643a0f06ad9e4736",
+      "log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/build/probe-symbol-gate-0032.log",
+      "log_sha256": "fc6412dcdc33d22fd67bcb5cdef7d358d05137b824f8a81043ea7f7137570695",
+      "markers": [
+        "event=armed",
+        "event=program_update_texture",
+        "event=texture_bind",
+        "event=queue_fragment_texture",
+        "event=execute_fragment_texture",
+        "event=draw",
+        "event=final_draw_checkpoint"
+      ],
+      "release_warn_source_matches": false,
+      "status": "passed"
+    }
+  },
+  "schema": "meomeoplayer.gpu-angle-metal-final-draw-fragment-binding-build-receipt.v1",
+  "scope": {
+    "default_guard_off": true,
+    "env_guards": {
+      "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE": "1",
+      "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE_LIMIT": "32",
+      "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE": "1",
+      "MEOMEOPLAYER_ANGLE_METAL_FRAGMENT_PROBE_LIMIT": "32"
+    },
+    "fixture_bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0032-angle-metal-final-draw-fragment-binding-20261022/Instances/674dd89d-9751-4762-9c0e-f4a39d7c8c5f/MeoMeo Android Device.app",
+    "fixture_display_name": "MeoMeo Shader QA 32",
+    "fixture_instance_id": "674DD89D-9751-4762-9C0E-F4A39D7C8C5F",
+    "gpu_backend": "Host GPU / ANGLE Metal; software rendering fallback not enabled or requested",
+    "probe_effect": "Read-only bounded stderr observations; no encoder restart, resource synchronization, pixel/VBO CPU readback, or per-frame copy.",
+    "production_cpu_copy": false,
+    "requested_data_disk_gb": 8,
+    "software_rendering_fallback": false
+  },
+  "source": {
+    "baseline_candidate": "new0031-angle-metal-active-encoder-probe-20261022",
+    "baseline_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle",
+    "changed_file_count": 6,
+    "changed_files": [
+      {
+        "after": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm",
+          "sha256": "86ea6eb2cbb3ce546624e043f2ebe20b4df0e42f4cde20ed1f6a6c4babdfeaf1",
+          "size": 110786
+        },
+        "before": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm",
+          "sha256": "d71185f6c8f2a3976d74568969d14c2fc3091ba15a2fe276c0ed6272115fd530",
+          "size": 110138
+        },
+        "path": "src/libANGLE/renderer/metal/ContextMtl.mm"
+      },
+      {
+        "after": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle/src/libANGLE/renderer/metal/ProgramMtl.mm",
+          "sha256": "f83df78237e316c5c109b24bbbc00047faf2409245bc7fdafefd6668f90b3a51",
+          "size": 61543
+        },
+        "before": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/ProgramMtl.mm",
+          "sha256": "6ce9faaad48eb9b8d48d909e516fee37b186576735f9a72419161774990b0ba2",
+          "size": 60607
+        },
+        "path": "src/libANGLE/renderer/metal/ProgramMtl.mm"
+      },
+      {
+        "after": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle/src/libANGLE/renderer/metal/TextureMtl.mm",
+          "sha256": "711fc66f803416189b19cf38f030e38b892fd43c9c048e9db0946c0b589451a4",
+          "size": 100919
+        },
+        "before": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/TextureMtl.mm",
+          "sha256": "1a3d3d10d82f7c2599f0fd8a761212ab6e23efc2094a67142e39b681bded148f",
+          "size": 98929
+        },
+        "path": "src/libANGLE/renderer/metal/TextureMtl.mm"
+      },
+      {
+        "after": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle/src/libANGLE/renderer/metal/mtl_command_buffer.h",
+          "sha256": "49764a1036a3c58717417ffc344037114992093d22e14d9b68602246ede3d2c2",
+          "size": 24956
+        },
+        "before": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/mtl_command_buffer.h",
+          "sha256": "f0e3b820d7e1204cdcd836a84ff703badfd768c884f001ff1091a87d7bff0c08",
+          "size": 24414
+        },
+        "path": "src/libANGLE/renderer/metal/mtl_command_buffer.h"
+      },
+      {
+        "after": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle/src/libANGLE/renderer/metal/mtl_command_buffer.mm",
+          "sha256": "a56b063e2a2bf9cbab59fe6a727e393a3d25db03bb0cba8c75c9b6312d43a6c6",
+          "size": 76100
+        },
+        "before": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/mtl_command_buffer.mm",
+          "sha256": "0ac87cc68d489f4ebc5b6fa27145f03cc04172c62ea69bab6beef2677eaa3979",
+          "size": 71726
+        },
+        "path": "src/libANGLE/renderer/metal/mtl_command_buffer.mm"
+      },
+      {
+        "after": {
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/source/angle/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h",
+          "sha256": "7e3094db6f4cfadaeaad9d8c44c2e0d14c91b12d3dd5fc5d85f944d52130bef7",
+          "size": 2545
+        },
+        "before": null,
+        "path": "src/libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+      }
+    ],
+    "diagnostic_change": "Broaden post-handleDirtyRenderPass final draw checkpoint to all 160x90 viewport draws, recording translated draw arguments and null/wrong-size active descriptors; add bounded direct-stderr native Metal fragment binding/replay checkpoints from ProgramMtl GL texture id through TextureMtl sample view, command queue, deferred SetFragmentTexture replay, and draw state.",
+    "full_angle_archive_preserved": true,
+    "patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0032-angle-metal-final-draw-fragment-binding-20261022/build/new0032-angle-metal-final-draw-fragment-binding.patch",
+    "patch_sha256": "850f5f3276cd4705c673981b8b6753cf9d16bea14dbf0fdc752424fcd84ce6aa",
+    "prior_active_encoder_probe_preserved": true,
+    "production_behavior_unchanged": true
+  },
+  "verification_notes": {
+    "fixture_verify_scope": "Stopped fixture manifest/file integrity only; no VM, ADB, GUI, boot, root, Play Store, or runtime GPU result.",
+    "parent_action": "Launch only the stopped handoff fixture for the bounded 160x90 case, then preserve the engine log before teardown.",
+    "prior_negative_result": "GPU0031 runtime remained sharp at final readback; this candidate instruments translated final draw and native fragment texture replay to distinguish wrong draw lowering from attachment/sampler identity.",
+    "runtime_status": "Pending parent-owned one-case GPU0032 runtime launch.",
+    "static_gate": "The arm64 dylib contains all direct-stderr positive-control markers; no WARN/ANGLE_TRACE dependency was found in the probe sources.",
+    "system_verify_scope": "Managed system file integrity and identity only; no boot or root/Google Play runtime result."
+  }
+}

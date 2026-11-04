@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<!--
+     Reduced from the authoritative V14 dpi-640/font-200 Quick Settings
+     failure hierarchy.  It keeps only the geometry needed by the compact
+     height regression: the 144px header, 516px scroll viewport, clipped
+     pager, and the raw 276px first tile.
+-->
+<hierarchy rotation="0">
+    <node resource-id="com.android.systemui:id/legacy_window_root"
+          class="android.widget.FrameLayout" package="com.android.systemui"
+          bounds="[0,0][1600,900]">
+        <node resource-id="com.android.systemui:id/split_shade_status_bar"
+              class="android.view.ViewGroup" package="com.android.systemui"
+              bounds="[0,0][1600,144]">
+            <node resource-id="com.android.systemui:id/clock"
+                  class="android.widget.TextView" package="com.android.systemui"
+                  bounds="[64,0][213,144]" />
+            <node resource-id="com.android.systemui:id/date"
+                  class="android.widget.TextView" package="com.android.systemui"
+                  bounds="[245,0][757,119]" />
+        </node>
+        <node resource-id="com.android.systemui:id/qs_frame"
+              class="android.widget.FrameLayout" package="com.android.systemui"
+              bounds="[0,144][1600,900]">
+            <node resource-id="com.android.systemui:id/expanded_qs_scroll_view"
+                  class="android.widget.ScrollView" package="com.android.systemui"
+                  scrollable="true" bounds="[0,144][1600,660]">
+                <node resource-id="com.android.systemui:id/qs_pager"
+                      class="android.view.View" package="com.android.systemui"
+                      scrollable="true" bounds="[64,480][1536,660]">
+                    <node resource-id="com.android.systemui:id/qs_tile_large"
+                          class="android.view.View" package="com.android.systemui"
+                          clickable="true" enabled="true"
+                          bounds="[64,480][1536,756]" />
+                </node>
+            </node>
+            <node resource-id="com.android.systemui:id/qs_footer_actions"
+                  class="android.view.View" package="com.android.systemui"
+                  bounds="[0,660][1600,900]" />
+        </node>
+    </node>
+</hierarchy>

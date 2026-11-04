@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preserve AOSP r4's wide-tablet landscape notification policy. -->
+<resources>
+    <bool name="config_skinnyNotifsInLandscape">false</bool>
+
+    <!-- Tablet landscape keeps the stock shelf classification policy. -->
+    <bool name="config_compact_notification_scroll">false</bool>
+</resources>

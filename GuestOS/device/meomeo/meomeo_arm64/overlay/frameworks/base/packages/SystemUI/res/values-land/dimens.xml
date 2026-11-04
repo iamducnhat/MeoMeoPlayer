@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Compact landscape shade geometry.
+
+     Android 16 enables the large-screen shade header for landscape displays.
+     Its default height is status_bar_height (24dp), while the header text
+     remains an sp-sized, font-scale-aware label.  At the supported 400x225dp
+     logical surface, the old 24sp parent slot expanded to 144px at
+     fontScale=2 and left only 180px of the first tile inside the 660px scroll
+     viewport.  Keep the non-interactive parent slots at a fixed 32dp: the
+     measured 119px date still fits at 640dpi, while the first tile gains the
+     192px minimum target exposure.  The date and system-icon content remain
+     32sp, so the user's font scale is not clamped.  Use 4dp top and section
+     gaps around a 48dp brightness control inside the existing outer QS scroll.
+     Touch targets and fontScale remain unchanged.
+-->
+<resources>
+    <dimen name="large_screen_shade_header_height">32dp</dimen>
+    <dimen name="qs_header_height">32dp</dimen>
+    <dimen name="new_qs_header_non_clickable_element_height">32sp</dimen>
+    <dimen name="qs_header_system_icons_area_height">0dp</dimen>
+    <dimen name="qs_brightness_margin_top">0dp</dimen>
+    <dimen name="qs_panel_padding_top">4dp</dimen>
+    <dimen name="meomeo_qs_compact_top_spacing">4dp</dimen>
+    <dimen name="meomeo_qs_compact_section_spacing">4dp</dimen>
+    <dimen name="overlay_qs_layout_brightness_thumb_height">48dp</dimen>
+    <!-- Give the weighted active-service label finite room at 400x225dp; the native 48dp action buttons remain unchanged. -->
+    <dimen name="qs_footer_padding">8dp</dimen>
+
+    <!--
+         The high-density 400x225dp guest has only a short notification
+         viewport after the full Compose QS header is measured.  Give the
+         stack all remaining physical height instead of reserving the normal
+         large-screen bottom margin.
+    -->
+    <dimen name="notification_panel_margin_bottom">0dp</dimen>
+
+    <!--
+         The section heading is non-interactive in this compact profile.  Its
+         stock 48dp allocation would consume the entire notification budget
+         after the expanded QS header.  Notification rows keep their normal
+         minimum interaction height and remain scrollable; the shelf remains
+         explicit below so overflow is still represented accessibly.
+    -->
+    <dimen name="notification_section_header_height">0dp</dimen>
+    <dimen name="notification_shelf_height">48dp</dimen>
+</resources>

@@ -1,0 +1,239 @@
+{
+  "schema": "meomeoplayer.android-engine.final-raster-state-probe-candidate-build.v1",
+  "product": "MeoMeoPlayer",
+  "candidate": "new0028-final-raster-state-probe-20261022",
+  "release_id": "meomeo-final44-gpu0028-final-raster-state-probe-candidate-20261022",
+  "component": "gfxstream_gles_v2_translator",
+  "created_at_utc": "2026-10-22T09:23:29Z",
+  "status": "built_candidate_external_incremental",
+  "scope_status": "candidate_only_not_installed",
+  "target": "darwin_aarch64",
+  "build": {
+    "architecture": "arm64",
+    "base_candidate": "new0027-intermediate-raster-probe-20261022",
+    "compile_command": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/gles_v2_imp.cpp.final-raster-state-probe.command",
+    "compile_exit_code": 0,
+    "compile_translation_unit_count": 1,
+    "compile_translation_units": [
+      {
+        "source": "gles_v2_imp.cpp",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/objects/gles_v2_imp.cpp.o",
+        "sha256": "64faf5f0f11325ecf11e3fed9bad34e5704726cb3d5f7c2f7f86d42c8582a5f5",
+        "size": 3381792,
+        "exit_code": 0
+      }
+    ],
+    "compile_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/gles_v2_imp.cpp.final-raster-state-probe.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    "compile_object": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/objects/gles_v2_imp.cpp.o",
+      "sha256": "64faf5f0f11325ecf11e3fed9bad34e5704726cb3d5f7c2f7f86d42c8582a5f5",
+      "size": 3381792
+    },
+    "compiler": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/toolchain/g++",
+    "link_command": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/gfxstream-backend-link.0028.command",
+    "link_exit_code": 0,
+    "link_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/gfxstream-link.0028.log",
+      "sha256": "e4cf69c76fd45f28d61020794a3509f5d6a5e0e25ef5451d6983851aaaf331ea",
+      "size": 65774,
+      "warning_count": 263
+    },
+    "link_working_directory": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs",
+    "sdk_path": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "sdk_version": "27.0",
+    "software_rendering_fallback": false,
+    "staged_artifact": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/libgfxstream_backend.dylib",
+      "sha256": "59d1e1c2257cf26133d2702e0b4907e59c6a54c246f658e5968644759f411154",
+      "size": 16689808,
+      "mach_o": "arm64",
+      "uuid": "4C4C44A5-5555-3144-A10B-8410EFCF3FA7"
+    },
+    "translator_archive": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/build/archives/libGLES_V2_translator_static.a",
+      "sha256": "5f092c2aa896e1e4185523de68eab37c821bec2f77e976880602eed9ded38c3a",
+      "size": 12751000,
+      "members": [
+        "__.SYMDEF",
+        "angle_shader_parser.cpp.o",
+        "gles_v2_context.cpp.o",
+        "gles_v2_validate.cpp.o",
+        "program_data.cpp.o",
+        "sampler_data.cpp.o",
+        "shader_parser.cpp.o",
+        "shader_validator.cpp.o",
+        "transform_feedback_data.cpp.o",
+        "gles_v2_imp.cpp.o"
+      ]
+    },
+    "archive_parent": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/build/archives/libGLES_V2_translator_static.a",
+    "archive_parent_sha256": "e3d0594c5bde388a7e07e3fccee366e8caed8906ebb4c5a06b8c746e14b0d6f9",
+    "archive_replaced_member": "gles_v2_imp.cpp.o",
+    "full_translator_archive_preserved": true,
+    "archive_repair": "0027 full translator archive retained, then only gles_v2_imp.cpp.o replaced and ranlib regenerated; sampler_data.cpp.o and all other translator members remain present."
+  },
+  "diagnostic_contract": {
+    "candidate_only": true,
+    "default_enabled": false,
+    "production_enabled": false,
+    "environment": [
+      "MEOMEOPLAYER_SHADER_TRACE=1",
+      "MEOMEOPLAYER_RASTER_CONTRACT_PROBE=1",
+      "MEOMEOPLAYER_FINAL_PIXEL_PROBE=1 (optional)"
+    ],
+    "scope": "one bounded final 160x90 pass-through draw after the exact four Kawase blur draws",
+    "native_queries": [
+      "GL_CURRENT_PROGRAM",
+      "GL_DRAW_FRAMEBUFFER_BINDING",
+      "GL_READ_FRAMEBUFFER_BINDING",
+      "raw native FBO versus expected global names",
+      "GL_VIEWPORT",
+      "GL_PACK_ALIGNMENT",
+      "GL_PACK_ROW_LENGTH",
+      "GL_PIXEL_PACK_BUFFER_BINDING",
+      "GL_ARRAY_BUFFER_BINDING",
+      "GL_BUFFER_SIZE",
+      "GL_BUFFER_MAPPED",
+      "GL_ELEMENT_ARRAY_BUFFER_BINDING",
+      "GL_VERTEX_ARRAY_BINDING",
+      "attributes 0..2 enabled,size,type,normalized,stride,buffer,pointer",
+      "sk_RTAdjust via glGetUniformLocation/glGetUniformfv",
+      "GL_ACTIVE_TEXTURE",
+      "GL_SAMPLER_BINDING",
+      "GL_TEXTURE_BINDING_2D",
+      "texture min/mag/wrap parameters",
+      "sampler min/mag/wrap parameters",
+      "depth test/function/write mask",
+      "stencil front/back function/ref/masks/ops",
+      "cull face/function/front face",
+      "rasterizer discard",
+      "scissor and blend enables",
+      "GL_COLOR_WRITEMASK"
+    ],
+    "vbo_read": "When the explicit raster probe is enabled and the final array draw exposes a complete range, read exactly 80 bytes at first*stride using GL_MAP_READ_BIT, copy to a bounded local diagnostic buffer, unmap, log hex and four interleaved vertices; skip with range reason if first*stride+80 exceeds GL_BUFFER_SIZE or buffer is already mapped.",
+    "vbo_position_interpretation": "Log raw position floats and the deterministic RTAdjust transform raw_x*rt_adjust[0]+rt_adjust[2], raw_y*rt_adjust[1]+rt_adjust[3].",
+    "final_fbo_probe": "Log direct native FBO values against expected global names and the translated getFBOGlobalName comparison separately.",
+    "optional_pixel_probe": "The existing two-pixel RGBA8 final readback remains opt-in, and now requires direct raw plus translated FBO guards, viewport and pack-state guards.",
+    "persistent_gl_state_changes": false,
+    "diagnostic_vbo_map_unmap": true,
+    "production_cpu_copy": false,
+    "fences_or_finish": false,
+    "software_fallback": false,
+    "host_gpu_required": true
+  },
+  "exported_abi": {
+    "added_count": 0,
+    "removed_count": 0,
+    "comparison_base": "473caaa114cfa7fc0380f6a3cc897f5b09220d4a8036eeeeeb9bb65bf53bdcc4",
+    "symbol_set_method": "nm -gUj | sort",
+    "symbol_set_sha256": "e80fb237f89a76807bf97f5deb3ef6bd345d2f7edb77586ca3cbeb4f84c8e3a4"
+  },
+  "patch": {
+    "diagnostic_only": true,
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0028-final-raster-state-probe.patch",
+    "sha256": "a13ec14ec82e73f434774f135f1f1a5e45b04f0d6648bdde00a66287838278e2",
+    "size": 69092,
+    "parent_patch": "NativeRuntime/AndroidEngine/patches/new0027-intermediate-raster-probe.patch",
+    "target_paths": [
+      "hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp"
+    ],
+    "canonical_source_sha256": "3fbe6fba4df6b1583138469529ede29f000e33883cc87d75b2ce643354bad922",
+    "candidate_source_sha256": "179f049b6fc5270be68d3dc0e4013c7dfa1b2175c88feee271adc9203cb90782"
+  },
+  "source": {
+    "base_candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0027-intermediate-raster-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "base_candidate_sha256": "c7143c58c2456a8911f6d7c3cd53bbd6cc41a2d37d5f1ebb48c07b2a2b337af2",
+    "candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "candidate_source_sha256": "179f049b6fc5270be68d3dc0e4013c7dfa1b2175c88feee271adc9203cb90782",
+    "canonical_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp",
+    "canonical_sha256": "3fbe6fba4df6b1583138469529ede29f000e33883cc87d75b2ce643354bad922",
+    "canonical_source_modified": false,
+    "source_tree_read_only": true,
+    "delta_patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0028-final-raster-state-probe.patch",
+    "delta_patch_sha256": "a13ec14ec82e73f434774f135f1f1a5e45b04f0d6648bdde00a66287838278e2"
+  },
+  "validation": {
+    "archive_members": [
+      "__.SYMDEF",
+      "angle_shader_parser.cpp.o",
+      "gles_v2_context.cpp.o",
+      "gles_v2_validate.cpp.o",
+      "program_data.cpp.o",
+      "sampler_data.cpp.o",
+      "shader_parser.cpp.o",
+      "shader_validator.cpp.o",
+      "transform_feedback_data.cpp.o",
+      "gles_v2_imp.cpp.o"
+    ],
+    "sampler_data_abi_preserved": true,
+    "backend_undefined_sampler_symbols": [],
+    "undefined_symbol_diff_vs_0027": {
+      "new_count": 0,
+      "removed_count": 0,
+      "new_symbols": [],
+      "removed_symbols": []
+    },
+    "codesign": {
+      "command": "codesign --verify --strict --verbose=2",
+      "identity": "adhoc",
+      "verification": "passed",
+      "cdhash": "a0de63661fd2f413ce9ccc54a69a83b139c35c2a"
+    },
+    "offline_dlopen_rtld_now": {
+      "mode": "RTLD_NOW|RTLD_LOCAL",
+      "source_build_backend": "passed",
+      "packaged_backend": "passed",
+      "method": "isolated host process ctypes.CDLL; no VM, guest, ADB, or GUI operation"
+    },
+    "swift_system_verify": {
+      "status": "passed",
+      "command": "MeoMeoRuntime system-verify <candidate package>",
+      "output_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0028-final-raster-state-probe-20261022/system-verify-result.json",
+      "scope": "managed system file integrity and identity; no boot or root/Google Play runtime result"
+    },
+    "runtime_qa": "pending parent-owned one-case Host GPU run; no runtime launch in this subtask"
+  },
+  "previous_runtime_observation": {
+    "evidence_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0027b-intermediate-raster-probe-20261022/parent-radius51-intermediate-pixels",
+    "binding_verdict": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0027b-intermediate-raster-probe-20261022/parent-radius51-intermediate-pixels/binding-verdict.json",
+      "sha256": "2e99845f197daa27b1aff91f491d6d58945a4b0146c11fd19c135d0050b5ecf9",
+      "exit_code": 1,
+      "xml_tests": 1,
+      "xml_failures": 1,
+      "xml_disabled": 0,
+      "xml_errors": 0
+    },
+    "intermediate_verdict": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0027b-intermediate-raster-probe-20261022/parent-radius51-intermediate-pixels/intermediate-verdict.json",
+      "sha256": "cb837b20860c1fbc19be092b818e41aa871b69e54736c6489b2e4231bf77a50c",
+      "four_intermediate_passes_mixed": true,
+      "final_two_pixel_probe_sharp": true,
+      "skip_count": 0
+    },
+    "scope": "Parent-owned GPU0027B run; four intermediate passes mixed but final AHB was sharp. The result is preserved as evidence and is not claimed repaired by 0028."
+  },
+  "runtime": {
+    "canonical_engine_modified": false,
+    "canonical_source_modified": false,
+    "host_gpu_runtime_qa": false,
+    "installed": false,
+    "launched": false,
+    "production_rollout_accepted": false,
+    "runtime_900_soak": false,
+    "software_rendering_fallback": false,
+    "vm_modified": false,
+    "adb_used": false,
+    "gui_used": false
+  },
+  "limitations": [
+    "Candidate-only diagnostic; it does not claim to repair the radius-51 blur output until the parent-owned 0028 one-case runtime run records final_vbo and final_raster_contract lines.",
+    "The 80-byte VBO read is a bounded opt-in diagnostic map/unmap and is not part of production display transport.",
+    "No VM, ADB, GUI, runtime install, or production promotion was performed by this subtask.",
+    "The parent runtime acceptance gate remains pending."
+  ]
+}

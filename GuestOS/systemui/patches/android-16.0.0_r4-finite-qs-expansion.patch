@@ -1,0 +1,74 @@
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java
+@@ -836,21 +836,39 @@
+ 
+     /** update Qs height state */
+     void setExpansionHeight(float height) {
+-        if (mExpansionHeight == height) {
+-            return;
+-        }
++        final boolean requestedHeightChanged = mExpansionHeight != height;
++        final boolean wasFullyExpanded = mFullyExpanded;
++        final boolean wasExpanded = getExpanded();
++        int minHeight = getMinExpansionHeight();
+         int maxHeight = getMaxExpansionHeight();
+-        height = Math.min(Math.max(
+-                height, getMinExpansionHeight()), maxHeight);
+-        mFullyExpanded = height == maxHeight && maxHeight != 0;
++        boolean zeroLengthExpansionRange = maxHeight - minHeight <= 0;
++        boolean shadeExpanded = mShadeExpandedFraction > 0.0f
++                && mShadeExpandedHeight > 0.0f;
++        boolean zeroLengthQsExpanded = zeroLengthExpansionRange && maxHeight > 0
++                && shadeExpanded
++                && (mShadeExpandedFraction >= 1.0f || isExpandImmediate())
++                && !mAnimatingHiddenFromCollapsed;
++        if (Float.isNaN(height) || Float.isInfinite(height)) {
++            height = zeroLengthQsExpanded ? maxHeight
++                    : (Float.isNaN(mExpansionHeight) || Float.isInfinite(mExpansionHeight)
++                            ? minHeight : mExpansionHeight);
++        }
++        height = Math.min(Math.max(height, minHeight), maxHeight);
++        mFullyExpanded = maxHeight != 0 && (height == maxHeight
++                && (!zeroLengthExpansionRange || zeroLengthQsExpanded));
+         boolean qsAnimatingAway = !mAnimatorExpand && mAnimating;
+-        if (height > getMinExpansionHeight() && !getExpanded()
++        boolean shouldExpand = height > minHeight || zeroLengthQsExpanded;
++        if (shouldExpand && !getExpanded()
+                 && !mStackScrollerOverscrolling
+                 && !mDozing && !qsAnimatingAway) {
+             setExpanded(true);
+-        } else if (height <= getMinExpansionHeight()
+-                && getExpanded()) {
++        } else if (!shouldExpand && getExpanded()) {
+             setExpanded(false);
++        }
++        boolean stateChanged = wasFullyExpanded != mFullyExpanded
++                || wasExpanded != getExpanded();
++        if (!requestedHeightChanged && !stateChanged) {
++            return;
+         }
+         mExpansionHeight = height;
+         updateExpansion();
+@@ -1147,9 +1165,19 @@
+             // be larger than 0 because of the timing, leading to flickers.
+             return 0.0f;
+         }
+-        return Math.min(
+-                1f, (mExpansionHeight - mMinExpansionHeight) / (mMaxExpansionHeight
+-                        - mMinExpansionHeight));
++        final float expansionRange = mMaxExpansionHeight - mMinExpansionHeight;
++        if (expansionRange <= 0.0f) {
++            boolean zeroLengthQsExpanded = mMaxExpansionHeight > 0
++                    && mShadeExpandedFraction > 0.0f
++                    && mShadeExpandedHeight > 0.0f
++                    && (mShadeExpandedFraction >= 1.0f || isExpandImmediate())
++                    && !mAnimatingHiddenFromCollapsed;
++            return zeroLengthQsExpanded ? 1.0f : 0.0f;
++        }
++        if (Float.isNaN(mExpansionHeight) || Float.isInfinite(mExpansionHeight)) {
++            return 0.0f;
++        }
++        return Math.min(1f, (mExpansionHeight - mMinExpansionHeight) / expansionRange);
+     }
+ 
+     void updateMinHeight() {

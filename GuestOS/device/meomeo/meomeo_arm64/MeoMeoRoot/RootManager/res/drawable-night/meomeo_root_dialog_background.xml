@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shared MeoMeoUI drawable resolves the dark tonal roles from Resources. -->
+<drawable xmlns:android="http://schemas.android.com/apk/res/android"
+    class="dev.meomeoplayer.ui.MeoMeoContinuousCornerDrawable" />

@@ -1,0 +1,54 @@
+{
+  "schema": "meomeoplayer.android16-systemui-compact-qs-v21-source-sidecar.v1",
+  "source_freeze": {
+    "generation": "v21",
+    "authoritative_git_head": "5862569e2fa1cbbc94503cc747dfc2713b6fcedd",
+    "freeze_receipt_sha256": "259dc782f78ad352f3cf62ab5aae29ea8563181b81208715694569bc431ffb42",
+    "archive_sha256": "306e00975383401553bbf03db187aa3d16821cbec04ad3018813d4ea84d0a6f8",
+    "provenance_path": "GuestOS/systemui/provenance/android-16.0.0_r4-compact-qs.json",
+    "provenance_sha256": "fffdee987244d9cb2bc28a9f1213de15cbbb11fabf95b77a68374e6cb23a8ab1"
+  },
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+    "sha256": "2d197d303da3996c648da252cc2d5b479094874a36278c92f1eb4296c204e2c7"
+  },
+  "helper": {
+    "path": "GuestOS/systemui/apply-compact-qs-patch.py",
+    "sha256": "20e53761c6fc474d46e00105bfa055c69166fd6285c1af9a37a36171a4430b81"
+  },
+  "source_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "source_files": [
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+      "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+      "after_sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+      "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+      "after_sha256": "4b4fbe920cd3cf232802fd20763120c6a9e21f3ce38050d67686d8e0f18d4bfb"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+      "before_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+      "after_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+      "before_sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d",
+      "after_sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a"
+    }
+  ],
+  "layout_contract": {
+    "pager_required_height_overrides_viewport": false,
+    "pager_content_measurement": "natural_cross_axis_height_in_outer_vertical_scroll",
+    "pager_intrinsic_height_measurement": "horizontal_pager_unbounded_cross_axis_with_natural_delegate",
+    "pager_minimum_tile_height_dp": 72,
+    "fixed_footer": true,
+    "nested_vertical_scroll": false,
+    "font_scale_clamped": false,
+    "density_overridden": false,
+    "runtime_verified": false
+  },
+  "interpretation": "This is an immutable V21 source sidecar, retained to prove the exact four-file postimages used by the failed high-DPI runtime. It is a predecessor artifact and must not be accepted as the current compact-QS contract after the pager modifier-order correction."
+}

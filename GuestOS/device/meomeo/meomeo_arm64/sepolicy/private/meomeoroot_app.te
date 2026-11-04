@@ -1,0 +1,21 @@
+type meomeo_root_app, domain;
+typeattribute meomeo_root_app coredomain;
+app_domain(meomeo_root_app)
+
+# This is a platform-signed privileged app with a product-owned domain. AOSP's
+# platform_app and priv_app domains are coredomain apps and can discover both
+# normal @SystemApi services and @SystemApi-only services. The custom domain
+# must carry that narrow framework baseline explicitly: ActivityThread needs
+# activity/activity_task, PackageManager and permissionmgr need package and
+# permission services, while WindowManagerGlobal and the hardware-backed view
+# path need window, inputflinger, input and display services. Those service
+# types are classified by AOSP as app_api_service or system_api_service, so a
+# single attribute-level lookup rule keeps the set complete as the framework
+# adds a service used by ordinary Activity/UI setup without granting arbitrary
+# binder calls or service registration.
+#
+# These are lookup-only permissions. app_domain() still supplies the regular
+# app binder boundary; the product root broker, shell transition, filesystem,
+# ptrace and property rules remain separately scoped below/in meomeorootd.te.
+allow meomeo_root_app app_api_service:service_manager find;
+allow meomeo_root_app system_api_service:service_manager find;

@@ -1,0 +1,4749 @@
+{
+  "schemaVersion": 1,
+  "catalogVersion": "2026-10-24",
+  "title": "MeoMeoPlayer Android emulator settings",
+  "groups": [
+    {
+      "id": "vm_runtime",
+      "key": "vm_runtime",
+      "title": "VM runtime",
+      "description": "Controls VM lifecycle, backend selection, and instance behavior.",
+      "settings": [
+        {
+          "id": "vm_active_instance_count",
+          "key": "vm_runtime.vm_active_instance_count",
+          "group": "vm_runtime",
+          "title": "Active VM instances",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 1,
+          "options": null,
+          "range": {
+            "min": 1,
+            "max": "host_resource_limit",
+            "step": null,
+            "unit": "VM"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "vm_runtime_backend",
+          "key": "vm_runtime.vm_runtime_backend",
+          "group": "vm_runtime",
+          "title": "Runtime backend",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "qemu_android_arm64",
+          "options": [
+            {
+              "value": "qemu_android_arm64",
+              "title": "QEMU Android arm64"
+            },
+            {
+              "value": "custom_hvf_android",
+              "title": "Custom HVF Android"
+            },
+            {
+              "value": "virtualization_framework_guest",
+              "title": "Virtualization framework guest"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "vm_boot_mode",
+          "key": "vm_runtime.vm_boot_mode",
+          "group": "vm_runtime",
+          "title": "Boot mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "quick_boot",
+          "options": [
+            {
+              "value": "cold_boot",
+              "title": "Cold boot"
+            },
+            {
+              "value": "quick_boot",
+              "title": "Quick boot"
+            },
+            {
+              "value": "restored_snapshot",
+              "title": "Restored snapshot"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "vm_pause_resume",
+          "key": "vm_runtime.vm_pause_resume",
+          "group": "vm_runtime",
+          "title": "Pause and resume",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": true,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "vm_instance_isolation",
+          "key": "vm_runtime.vm_instance_isolation",
+          "group": "vm_runtime",
+          "title": "VM instance isolation",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "strict",
+          "options": [
+            {
+              "value": "strict",
+              "title": "Strict"
+            },
+            {
+              "value": "shared_readonly_artifacts",
+              "title": "Shared read-only artifacts"
+            },
+            {
+              "value": "developer_shared_state",
+              "title": "Developer shared state"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "vm_console_mode",
+          "key": "vm_runtime.vm_console_mode",
+          "group": "vm_runtime",
+          "title": "Console mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "gui",
+          "options": [
+            {
+              "value": "gui",
+              "title": "GUI"
+            },
+            {
+              "value": "headless",
+              "title": "Headless"
+            },
+            {
+              "value": "debug_console",
+              "title": "Debug console"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "host_resources",
+      "key": "host_resources",
+      "title": "Host resources",
+      "description": "CPU, memory, scheduling, and host safety budgets.",
+      "settings": [
+        {
+          "id": "host_vcpu_count",
+          "key": "host_resources.host_vcpu_count",
+          "group": "host_resources",
+          "title": "Host vCPU count",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 4,
+          "options": null,
+          "range": {
+            "min": 1,
+            "max": "host_available_vcpu",
+            "step": null,
+            "unit": "vCPU"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "guest_memory_mib",
+          "key": "host_resources.guest_memory_mib",
+          "group": "host_resources",
+          "title": "Guest memory (MiB)",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 4096,
+          "options": null,
+          "range": {
+            "min": 2048,
+            "max": "host_memory_budget_mib",
+            "step": null,
+            "unit": "MiB"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "host_memory_budget_policy",
+          "key": "host_resources.host_memory_budget_policy",
+          "group": "host_resources",
+          "title": "Host memory budget policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "auto_free_memory_guard",
+          "options": [
+            {
+              "value": "auto_free_memory_guard",
+              "title": "Auto free-memory guard"
+            },
+            {
+              "value": "manual_budget",
+              "title": "Manual budget"
+            },
+            {
+              "value": "conservative_18gb_profile",
+              "title": "Conservative 18 GB profile"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "host_cpu_scheduler_policy",
+          "key": "host_resources.host_cpu_scheduler_policy",
+          "group": "host_resources",
+          "title": "CPU scheduling policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "balanced",
+          "options": [
+            {
+              "value": "balanced",
+              "title": "Balanced"
+            },
+            {
+              "value": "performance_while_focused",
+              "title": "Performance while focused"
+            },
+            {
+              "value": "background_efficiency",
+              "title": "Background efficiency"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "guest_memory_ballooning",
+          "key": "host_resources.guest_memory_ballooning",
+          "group": "host_resources",
+          "title": "Guest memory ballooning",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": true,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "host_power_policy",
+          "key": "host_resources.host_power_policy",
+          "group": "host_resources",
+          "title": "Host power policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "balanced",
+          "options": [
+            {
+              "value": "balanced",
+              "title": "Balanced"
+            },
+            {
+              "value": "plugged_performance",
+              "title": "Plugged performance"
+            },
+            {
+              "value": "battery_efficiency",
+              "title": "Battery efficiency"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "host_free_memory_guard",
+          "key": "host_resources.host_free_memory_guard",
+          "group": "host_resources",
+          "title": "Free-memory guard",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "auto_os_aware",
+          "options": [
+            {
+              "value": "auto_os_aware",
+              "title": "Automatic, OS-aware"
+            },
+            {
+              "value": "warn_then_pause_new_vm",
+              "title": "Warn, then pause new VMs"
+            },
+            {
+              "value": "never_start_if_low",
+              "title": "Never start when memory is low"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "android_image_model",
+      "key": "android_image_model",
+      "title": "Android system",
+      "description": "Properties reported by the MeoMeo Android system managed by MeoMeoPlayer.",
+      "settings": [
+        {
+          "id": "guest_abi",
+          "key": "android_image_model.guest_abi",
+          "group": "android_image_model",
+          "title": "Guest ABI",
+          "description": "Read-only value reported by the current MeoMeo Android system. The system release manages this property.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "guest_page_size",
+          "key": "android_image_model.guest_page_size",
+          "group": "android_image_model",
+          "title": "Guest page size",
+          "description": "Read-only value reported by the current MeoMeo Android system. The system release manages this property.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "security_patch_level",
+          "key": "android_image_model.security_patch_level",
+          "group": "android_image_model",
+          "title": "Security patch level",
+          "description": "Read-only value reported by the current MeoMeo Android system. The system release manages this property.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "string",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "kernel_variant",
+          "key": "android_image_model.kernel_variant",
+          "group": "android_image_model",
+          "title": "Kernel variant",
+          "description": "Read-only value reported by the current MeoMeo Android system. The system release manages this property.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": false,
+          "notes": "Reporting this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "root_image_flavor",
+          "key": "android_image_model.root_image_flavor",
+          "group": "android_image_model",
+          "title": "Root image flavor",
+          "description": "Read-only value reported by the current MeoMeo Android system. The system release manages this property.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": false,
+          "notes": "Reporting this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "selinux_policy_source",
+          "key": "android_image_model.selinux_policy_source",
+          "group": "android_image_model",
+          "title": "SELinux policy source",
+          "description": "Read-only value reported by the current MeoMeo Android system. The system release manages this property.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": false,
+          "notes": "Reporting this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "verified_boot_state",
+          "key": "android_image_model.verified_boot_state",
+          "group": "android_image_model",
+          "title": "Verified Boot state",
+          "description": "Read-only value reported by the current MeoMeo Android system. The system release manages this property.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        }
+      ]
+    },
+    {
+      "id": "device_model_profile",
+      "key": "device_model_profile",
+      "title": "Device model profile",
+      "description": "Simulated device labels, display settings, and per-app compatibility mapping.",
+      "settings": [
+        {
+          "id": "model_preset",
+          "key": "device_model_profile.model_preset",
+          "group": "device_model_profile",
+          "title": "Model preset",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "custom_profile",
+          "options": [
+            {
+              "value": "pixel_8_api35_like",
+              "title": "Pixel 8, API 35-like"
+            },
+            {
+              "value": "pixel_7a_api34_like",
+              "title": "Pixel 7a, API 34-like"
+            },
+            {
+              "value": "galaxy_s23_api34_like",
+              "title": "Galaxy S23, API 34-like"
+            },
+            {
+              "value": "xiaomi_13_api33_like",
+              "title": "Xiaomi 13, API 33-like"
+            },
+            {
+              "value": "generic_tablet_api35",
+              "title": "Generic tablet, API 35"
+            },
+            {
+              "value": "custom_profile",
+              "title": "Custom profile"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "device_profile_origin",
+          "key": "device_model_profile.device_profile_origin",
+          "group": "device_model_profile",
+          "title": "Device profile origin",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "synthetic_profile",
+          "options": [
+            {
+              "value": "synthetic_profile",
+              "title": "Synthetic profile"
+            },
+            {
+              "value": "image_derived",
+              "title": "Image-derived"
+            },
+            {
+              "value": "actual_oem_image",
+              "title": "Actual OEM image"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "manufacturer_label",
+          "key": "device_model_profile.manufacturer_label",
+          "group": "device_model_profile",
+          "title": "Manufacturer label",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "Generic",
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "brand_label",
+          "key": "device_model_profile.brand_label",
+          "group": "device_model_profile",
+          "title": "Brand label",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "generic",
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "model_label",
+          "key": "device_model_profile.model_label",
+          "group": "device_model_profile",
+          "title": "Model label",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "Custom Android (simulated)",
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "screen_profile",
+          "key": "device_model_profile.screen_profile",
+          "group": "device_model_profile",
+          "title": "Screen profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "custom_derived",
+          "options": [
+            {
+              "value": "phone_20_9",
+              "title": "Phone 20:9"
+            },
+            {
+              "value": "phone_19_9",
+              "title": "Phone 19:9"
+            },
+            {
+              "value": "tablet_16_10",
+              "title": "Tablet 16:10"
+            },
+            {
+              "value": "custom_derived",
+              "title": "Custom-derived"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "device_nickname",
+          "key": "device_model_profile.device_nickname",
+          "group": "device_model_profile",
+          "title": "Device nickname",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "LienQuan-Dev",
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "profile_consistency_check",
+          "key": "device_model_profile.profile_consistency_check",
+          "group": "device_model_profile",
+          "title": "Profile consistency check",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": true,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "per_app_compatibility_profile",
+          "key": "device_model_profile.per_app_compatibility_profile",
+          "group": "device_model_profile",
+          "title": "Per-app compatibility profile",
+          "description": "Maps an observed package to a versioned simulated compatibility profile. Trust fields remain read-only observations.",
+          "default": {
+            "mode": "inherit_global",
+            "rules": []
+          },
+          "options": [
+            {
+              "value": "inherit_global",
+              "title": "Inherit global"
+            },
+            {
+              "value": "versioned_per_package",
+              "title": "Versioned per package"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "object",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "effective_app_device_profile",
+          "key": "device_model_profile.effective_app_device_profile",
+          "group": "device_model_profile",
+          "title": "Effective app device profile",
+          "description": "Read-only diagnostic of the effective package profile, source, precedence, and observed values.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "object",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        }
+      ]
+    },
+    {
+      "id": "identity_telephony",
+      "key": "identity_telephony",
+      "title": "Identity and telephony",
+      "description": "IdentityBundleSpec inputs, logical modem records, SIM profiles, links, and provider observations.",
+      "settings": [
+        {
+          "id": "identity_telephony_bundle",
+          "key": "identity_telephony.identity_telephony_bundle",
+          "group": "identity_telephony",
+          "title": "Identity and telephony bundle",
+          "description": "Accepts editable IdentityBundleSpec input. The compiler emits a read-only IdentityBundle graph and descriptor. Identity aliases, provider identifiers, and trust results are not stock Android or Play Integrity claims.",
+          "default": {
+            "identity_epoch": 1,
+            "identity_provider": "virtual_backend",
+            "slot_subscription_mode": "single_sim",
+            "model_ref": {
+              "profile_id": "custom_profile",
+              "source": "device_model_profile"
+            },
+            "hardware": {
+              "serial": null,
+              "serial_aliases": [],
+              "hardware_identity_epoch": 1,
+              "source_status": "virtual"
+            },
+            "logical_modems": [
+              {
+                "modem_id": "modem0",
+                "imei": null,
+                "ui_alias": "IMEI1",
+                "imeisv": null,
+                "meid": null,
+                "tac_evidence": null,
+                "radio_firmware_version": null,
+                "radio_capabilities": {
+                  "gsm": false,
+                  "lte": false,
+                  "five_g": false,
+                  "cdma": false,
+                  "voice": false,
+                  "sms": false,
+                  "ims": false
+                },
+                "identity_provenance": "unknown"
+              }
+            ],
+            "sim_slots": [
+              {
+                "slot_id": "slot0",
+                "modem_ref": "modem0",
+                "port_index": null,
+                "inserted": false,
+                "uicc_profile_ref": null,
+                "subscription_ref": null,
+                "slot_state": "empty",
+                "slot_index": 0
+              }
+            ],
+            "sim_profiles": [],
+            "links": [
+              {
+                "link_id": "wifi0",
+                "interface_kind": "wifi",
+                "guest_mac": null,
+                "randomization_policy": "stable_instance",
+                "host_mac_exposure": "never"
+              },
+              {
+                "link_id": "bluetooth0",
+                "interface_kind": "bluetooth",
+                "guest_mac": null,
+                "randomization_policy": "stable_instance",
+                "host_mac_exposure": "never"
+              }
+            ],
+            "app_scope_policy": {
+              "android_id_scope": "signing_key_user_device",
+              "android_id_reset_policy": "android_framework_semantics",
+              "gaid_policy": "provider_observation",
+              "app_set_id_policy": "provider_observation",
+              "gsf_android_id_policy": "provider_observation",
+              "app_sdk_id_policy": "provider_observation"
+            },
+            "provenance": [],
+            "field_input_policies": {
+              "hardware.serial": {
+                "mode": "generated_virtual",
+                "source_ref": "identity_seed_ref",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "logical_modems[0].imei": {
+                "mode": "generated_virtual",
+                "source_ref": "identity_seed_ref",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "logical_modems[0].imeisv": {
+                "mode": "generated_virtual",
+                "source_ref": "identity_seed_ref+image_revision",
+                "stability": "identity_epoch_and_image_revision",
+                "nullable": true
+              },
+              "logical_modems[0].meid": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "sim_slots[0].slot_state": {
+                "mode": "manual",
+                "source_ref": "identity_change_plan",
+                "stability": "identity_epoch",
+                "nullable": false
+              },
+              "sim_slots[0].subscription_ref": {
+                "mode": "read_only",
+                "source_ref": "framework_subscription_manager",
+                "stability": "framework_defined",
+                "nullable": true
+              },
+              "sim_profiles[new].iccid": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].imsi": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].msisdn": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].mcc": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].mnc": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].operator_name": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "links[0].guest_mac": {
+                "mode": "null_until_resolved",
+                "source_ref": "virtual_link_backend",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "links[0].randomization_policy": {
+                "mode": "manual",
+                "source_ref": "identity_change_plan",
+                "stability": "provider_defined",
+                "nullable": false
+              },
+              "links[1].guest_mac": {
+                "mode": "null_until_resolved",
+                "source_ref": "virtual_link_backend",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "links[1].randomization_policy": {
+                "mode": "manual",
+                "source_ref": "identity_change_plan",
+                "stability": "provider_defined",
+                "nullable": false
+              },
+              "app_scope_policy.android_id_scope": {
+                "mode": "manual",
+                "source_ref": "android_framework_settings_provider",
+                "stability": "framework_defined",
+                "nullable": false
+              },
+              "app_scope_policy.android_id_reset_policy": {
+                "mode": "manual",
+                "source_ref": "android_framework_settings_provider",
+                "stability": "framework_defined",
+                "nullable": false
+              },
+              "app_scope_policy.gaid_policy": {
+                "mode": "external_provider",
+                "source_ref": "gms_or_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              },
+              "app_scope_policy.app_set_id_policy": {
+                "mode": "external_provider",
+                "source_ref": "gms_or_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              },
+              "app_scope_policy.gsf_android_id_policy": {
+                "mode": "external_provider",
+                "source_ref": "gms_or_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              },
+              "app_scope_policy.app_sdk_id_policy": {
+                "mode": "external_provider",
+                "source_ref": "app_or_sdk_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              }
+            },
+            "lifecycle": {
+              "normal_reboot": "preserve_identity_and_app_scope",
+              "same_device_factory_reset": "keep_equipment_identity_reset_guest_userdata_scoped_ids",
+              "clone_new_device": "new_identity_epoch_and_identity_bundle",
+              "snapshot_restore_same_device": "restore_identity_and_userdata_state",
+              "identity_change": "new_identity_epoch_reboot_required"
+            }
+          },
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "object",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "external_identifier_status",
+          "key": "identity_telephony.external_identifier_status",
+          "group": "identity_telephony",
+          "title": "External identifier status",
+          "description": "Read-only observations for SSAID, GSF Android ID, GAID, App Set ID, and app SDK data, with provider, caller scope, availability, and reset evidence.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "object",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        }
+      ]
+    },
+    {
+      "id": "root_memory_access",
+      "key": "root_memory_access",
+      "title": "Root and process memory",
+      "description": "Root policy and bounded, read-only process-memory inspection in the same session.",
+      "settings": [
+        {
+          "id": "root_mode",
+          "key": "root_memory_access.root_mode",
+          "group": "root_memory_access",
+          "title": "Root mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "enabled",
+          "options": [
+            {
+              "value": "enabled",
+              "title": "Enabled"
+            },
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "adbd_privilege",
+          "key": "root_memory_access.adbd_privilege",
+          "group": "root_memory_access",
+          "title": "adbd privilege",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "root",
+          "options": [
+            {
+              "value": "root",
+              "title": "Root"
+            },
+            {
+              "value": "shell",
+              "title": "Shell"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "su_interface",
+          "key": "root_memory_access.su_interface",
+          "group": "root_memory_access",
+          "title": "su interface",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "explicit_root_service",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "explicit_root_service",
+              "title": "Explicit root service"
+            },
+            {
+              "value": "app_grant_prompt",
+              "title": "App grant prompt"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "selinux_enforcement",
+          "key": "root_memory_access.selinux_enforcement",
+          "group": "root_memory_access",
+          "title": "SELinux enforcement",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "enforcing",
+          "options": [
+            {
+              "value": "enforcing",
+              "title": "Enforcing"
+            },
+            {
+              "value": "permissive_dev_only",
+              "title": "Permissive for development"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_service_enabled",
+          "key": "root_memory_access.memory_service_enabled",
+          "group": "root_memory_access",
+          "title": "Memory service enabled",
+          "description": "Enables the proposed bounded read-only memory service for the same session as root. It does not enable writes, injection, or hooks.",
+          "default": true,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_service_domain",
+          "key": "root_memory_access.memory_service_domain",
+          "group": "root_memory_access",
+          "title": "Memory service domain",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "dedicated_memory_reader_domain",
+          "options": [
+            {
+              "value": "dedicated_memory_reader_domain",
+              "title": "Dedicated memory-reader domain"
+            },
+            {
+              "value": "root_shell_domain",
+              "title": "Root shell domain"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_target_process_selection",
+          "key": "root_memory_access.memory_target_process_selection",
+          "group": "root_memory_access",
+          "title": "Target process selection",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "package_name",
+          "options": [
+            {
+              "value": "package_name",
+              "title": "Package name"
+            },
+            {
+              "value": "pid",
+              "title": "PID"
+            },
+            {
+              "value": "foreground_pid",
+              "title": "Foreground PID"
+            },
+            {
+              "value": "uid",
+              "title": "UID"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_read_method",
+          "key": "root_memory_access.memory_read_method",
+          "group": "root_memory_access",
+          "title": "Memory read method",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "fallback_both",
+          "options": [
+            {
+              "value": "process_vm_readv",
+              "title": "process_vm_readv"
+            },
+            {
+              "value": "proc_pid_mem",
+              "title": "proc/<pid>/mem"
+            },
+            {
+              "value": "fallback_both",
+              "title": "Fallback: both"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_region_filter",
+          "key": "root_memory_access.memory_region_filter",
+          "group": "root_memory_access",
+          "title": "Memory region filter",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "readable_private",
+          "options": [
+            {
+              "value": "readable_private",
+              "title": "Readable private"
+            },
+            {
+              "value": "readable_all_mapped",
+              "title": "Readable all mapped"
+            },
+            {
+              "value": "heap_stack_modules_only",
+              "title": "Heap, stack, and modules only"
+            },
+            {
+              "value": "custom_maps_filter",
+              "title": "Custom maps filter"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_scan_budget",
+          "key": "root_memory_access.memory_scan_budget",
+          "group": "root_memory_access",
+          "title": "Memory scan budget",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 256,
+          "options": null,
+          "range": {
+            "min": 64,
+            "max": 2048,
+            "step": null,
+            "unit": "MiB"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_scan_rate_limit",
+          "key": "root_memory_access.memory_scan_rate_limit",
+          "group": "root_memory_access",
+          "title": "Memory scan rate limit",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 8,
+          "options": null,
+          "range": {
+            "min": 1,
+            "max": 64,
+            "step": null,
+            "unit": "MiB/s"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_scan_time_slice",
+          "key": "root_memory_access.memory_scan_time_slice",
+          "group": "root_memory_access",
+          "title": "Memory scan time slice",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 50,
+          "options": null,
+          "range": {
+            "min": 10,
+            "max": 1000,
+            "step": null,
+            "unit": "ms"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_scan_backpressure_policy",
+          "key": "root_memory_access.memory_scan_backpressure_policy",
+          "group": "root_memory_access",
+          "title": "Scan backpressure policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "yield_to_game",
+          "options": [
+            {
+              "value": "yield_to_game",
+              "title": "Yield to game"
+            },
+            {
+              "value": "pause_scan_on_overrun",
+              "title": "Pause scan on overrun"
+            },
+            {
+              "value": "bounded_queue",
+              "title": "Bounded queue"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_chunk_size",
+          "key": "root_memory_access.memory_chunk_size",
+          "group": "root_memory_access",
+          "title": "Memory chunk size",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "256KiB",
+          "options": [
+            {
+              "value": "64KiB",
+              "title": "64 KiB"
+            },
+            {
+              "value": "256KiB",
+              "title": "256 KiB"
+            },
+            {
+              "value": "1MiB",
+              "title": "1 MiB"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_partial_read_policy",
+          "key": "root_memory_access.memory_partial_read_policy",
+          "group": "root_memory_access",
+          "title": "Partial read policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "report_and_continue",
+          "options": [
+            {
+              "value": "report_and_continue",
+              "title": "Report and continue"
+            },
+            {
+              "value": "fail_region",
+              "title": "Fail region"
+            },
+            {
+              "value": "zero_fill_for_export",
+              "title": "Zero-fill for export"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_consistency_policy",
+          "key": "root_memory_access.memory_consistency_policy",
+          "group": "root_memory_access",
+          "title": "Memory consistency policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "double_sample_same_region",
+          "options": [
+            {
+              "value": "best_effort",
+              "title": "Best effort"
+            },
+            {
+              "value": "double_sample_same_region",
+              "title": "Double-sample same region"
+            },
+            {
+              "value": "stop_on_maps_change",
+              "title": "Stop when maps change"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_watch_interval",
+          "key": "root_memory_access.memory_watch_interval",
+          "group": "root_memory_access",
+          "title": "Memory watch interval",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 250,
+          "options": null,
+          "range": {
+            "min": 50,
+            "max": 10000,
+            "step": null,
+            "unit": "ms"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_watch_target_limit",
+          "key": "root_memory_access.memory_watch_target_limit",
+          "group": "root_memory_access",
+          "title": "Memory watch target limit",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 256,
+          "options": null,
+          "range": {
+            "min": 1,
+            "max": 10000,
+            "step": null,
+            "unit": "targets"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_dump_format",
+          "key": "root_memory_access.memory_dump_format",
+          "group": "root_memory_access",
+          "title": "Memory dump format",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "raw_with_manifest",
+          "options": [
+            {
+              "value": "raw_with_manifest",
+              "title": "Raw with manifest"
+            },
+            {
+              "value": "raw_only",
+              "title": "Raw only"
+            },
+            {
+              "value": "compressed_zstd",
+              "title": "Compressed Zstd"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "memory_write_or_injection",
+          "key": "root_memory_access.memory_write_or_injection",
+          "group": "root_memory_access",
+          "title": "Memory writes or injection",
+          "description": "Blocked by design. This setting exposes no process-memory writes, code injection, hooks, or anti-cheat bypass.",
+          "default": "blocked",
+          "options": [
+            {
+              "value": "blocked",
+              "title": "Blocked"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "unavailable",
+          "applyPhase": "runtime",
+          "implementationBasis": "blocked_by_product_policy",
+          "editorEnabled": false,
+          "notes": "Unavailable by design. Writes, injection, automation, and trust spoofing are not exposed."
+        }
+      ]
+    },
+    {
+      "id": "play_integrity_status",
+      "key": "play_integrity_status",
+      "title": "Play Integrity and trust status",
+      "description": "Read-only Google, licensing, attestation, DRM, and game-acceptance observations.",
+      "settings": [
+        {
+          "id": "gms_distribution_mode",
+          "key": "play_integrity_status.gms_distribution_mode",
+          "group": "play_integrity_status",
+          "title": "GMS distribution mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": null,
+          "options": [
+            {
+              "value": "licensed_google_play",
+              "title": "Licensed Google Play"
+            },
+            {
+              "value": "google_apis_developer_image",
+              "title": "Google APIs developer image"
+            },
+            {
+              "value": "aosp_no_gms",
+              "title": "AOSP without GMS"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "play_integrity_probe",
+          "key": "play_integrity_status.play_integrity_probe",
+          "group": "play_integrity_status",
+          "title": "Play Integrity probe",
+          "description": "Requests a standard read-only API probe when the selected image and provider support it. It does not change the verdict.",
+          "default": "standard_api_read_only",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "standard_api_read_only",
+              "title": "Standard API, read-only"
+            },
+            {
+              "value": "classic_api_read_only",
+              "title": "Classic API, read-only"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "integrity_verdict_capture",
+          "key": "play_integrity_status.integrity_verdict_capture",
+          "group": "play_integrity_status",
+          "title": "Integrity verdict capture",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "object",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "device_recognition_verdict",
+          "key": "play_integrity_status.device_recognition_verdict",
+          "group": "play_integrity_status",
+          "title": "Device recognition verdict",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "MEETS_DEVICE_INTEGRITY",
+              "title": "Meets device integrity"
+            },
+            {
+              "value": "MEETS_BASIC_INTEGRITY",
+              "title": "Meets basic integrity"
+            },
+            {
+              "value": "MEETS_VIRTUAL_INTEGRITY",
+              "title": "Meets virtual integrity"
+            },
+            {
+              "value": "blank",
+              "title": "Blank"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "app_recognition_verdict",
+          "key": "play_integrity_status.app_recognition_verdict",
+          "group": "play_integrity_status",
+          "title": "App recognition verdict",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "PLAY_RECOGNIZED",
+              "title": "Play recognized"
+            },
+            {
+              "value": "UNRECOGNIZED_VERSION",
+              "title": "Unrecognized version"
+            },
+            {
+              "value": "UNEVALUATED",
+              "title": "Unevaluated"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "app_license_verdict",
+          "key": "play_integrity_status.app_license_verdict",
+          "group": "play_integrity_status",
+          "title": "App license verdict",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "LICENSED",
+              "title": "Licensed"
+            },
+            {
+              "value": "UNLICENSED",
+              "title": "Unlicensed"
+            },
+            {
+              "value": "UNEVALUATED",
+              "title": "Unevaluated"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "play_protect_certification",
+          "key": "play_integrity_status.play_protect_certification",
+          "group": "play_integrity_status",
+          "title": "Play Protect certification",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "certified",
+              "title": "Certified"
+            },
+            {
+              "value": "not_certified",
+              "title": "Not certified"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "hardware_key_attestation_status",
+          "key": "play_integrity_status.hardware_key_attestation_status",
+          "group": "play_integrity_status",
+          "title": "Hardware key attestation status",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "verified",
+              "title": "Verified"
+            },
+            {
+              "value": "unavailable",
+              "title": "Unavailable"
+            },
+            {
+              "value": "failed",
+              "title": "Failed"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "widevine_security_level",
+          "key": "play_integrity_status.widevine_security_level",
+          "group": "play_integrity_status",
+          "title": "Widevine security level",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "L1",
+              "title": "L1"
+            },
+            {
+              "value": "L3",
+              "title": "L3"
+            },
+            {
+              "value": "unavailable",
+              "title": "Unavailable"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "garena_lienquan_acceptance",
+          "key": "play_integrity_status.garena_lienquan_acceptance",
+          "group": "play_integrity_status",
+          "title": "Garena Liên Quân acceptance",
+          "description": "Read-only local observation. A local probe cannot certify Garena or server-side acceptance.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "accepted",
+              "title": "Accepted"
+            },
+            {
+              "value": "rejected",
+              "title": "Rejected"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        }
+      ]
+    },
+    {
+      "id": "graphics_rendering",
+      "key": "graphics_rendering",
+      "title": "Graphics and frame pacing",
+      "description": "GPU backend, GLES/Vulkan path, shader cache, scaling, and FPS observations.",
+      "settings": [
+        {
+          "id": "graphics_backend",
+          "key": "graphics_rendering.graphics_backend",
+          "group": "graphics_rendering",
+          "title": "Graphics backend",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "title": "Auto"
+            },
+            {
+              "value": "gfxstream",
+              "title": "gfxstream"
+            },
+            {
+              "value": "angle_moltenvk",
+              "title": "ANGLE + MoltenVK"
+            },
+            {
+              "value": "swiftshader",
+              "title": "SwiftShader"
+            },
+            {
+              "value": "software_fallback",
+              "title": "Software fallback"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "gles_api_level",
+          "key": "graphics_rendering.gles_api_level",
+          "group": "graphics_rendering",
+          "title": "GLES API level",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "3.2",
+          "options": [
+            {
+              "value": "3.0",
+              "title": "3.0"
+            },
+            {
+              "value": "3.1",
+              "title": "3.1"
+            },
+            {
+              "value": "3.2",
+              "title": "3.2"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "vulkan_path",
+          "key": "graphics_rendering.vulkan_path",
+          "group": "graphics_rendering",
+          "title": "Vulkan path",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "auto",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "gfxstream_vulkan",
+              "title": "gfxstream Vulkan"
+            },
+            {
+              "value": "moltenvk_host",
+              "title": "MoltenVK host"
+            },
+            {
+              "value": "auto",
+              "title": "Auto"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "render_scale",
+          "key": "graphics_rendering.render_scale",
+          "group": "graphics_rendering",
+          "title": "Render scale",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 1,
+          "options": null,
+          "range": {
+            "min": 0.5,
+            "max": 2,
+            "step": "coarse_supported_values",
+            "unit": "multiplier"
+          },
+          "mutability": "editable",
+          "valueType": "number",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "shader_cache_policy",
+          "key": "graphics_rendering.shader_cache_policy",
+          "group": "graphics_rendering",
+          "title": "Shader cache policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "persistent",
+          "options": [
+            {
+              "value": "persistent",
+              "title": "Persistent"
+            },
+            {
+              "value": "session_only",
+              "title": "Session only"
+            },
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "frame_pacing_target",
+          "key": "graphics_rendering.frame_pacing_target",
+          "group": "graphics_rendering",
+          "title": "Frame pacing target",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 60,
+          "options": [
+            {
+              "value": 30,
+              "title": "30"
+            },
+            {
+              "value": 60,
+              "title": "60"
+            },
+            {
+              "value": 90,
+              "title": "90"
+            },
+            {
+              "value": 120,
+              "title": "120"
+            },
+            {
+              "value": 144,
+              "title": "144"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "game_reported_fps_status",
+          "key": "graphics_rendering.game_reported_fps_status",
+          "group": "graphics_rendering",
+          "title": "Game-reported FPS status",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "object",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "force_fps_unlock",
+          "key": "graphics_rendering.force_fps_unlock",
+          "group": "graphics_rendering",
+          "title": "Force FPS unlock",
+          "description": "Blocked by design. The game's advertised FPS remains a read-only observation.",
+          "default": "blocked",
+          "options": [
+            {
+              "value": "blocked",
+              "title": "Blocked"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "unavailable",
+          "applyPhase": "runtime",
+          "implementationBasis": "blocked_by_product_policy",
+          "editorEnabled": false,
+          "notes": "Unavailable by design. Writes, injection, automation, and trust spoofing are not exposed."
+        }
+      ]
+    },
+    {
+      "id": "display_window",
+      "key": "display_window",
+      "title": "Display and window",
+      "description": "Guest resolution, density, orientation, and macOS window presentation.",
+      "settings": [
+        {
+          "id": "guest_resolution",
+          "key": "display_window.guest_resolution",
+          "group": "display_window",
+          "title": "Guest resolution",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": {
+            "width": 1600,
+            "height": 900
+          },
+          "options": [
+            {
+              "value": "1280x720",
+              "title": "1280x720"
+            },
+            {
+              "value": "1600x900",
+              "title": "1600x900"
+            },
+            {
+              "value": "1920x1080",
+              "title": "1920x1080"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "object",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "guest_dpi",
+          "key": "display_window.guest_dpi",
+          "group": "display_window",
+          "title": "Guest DPI",
+          "description": "Android pixel density. Applies when the device next starts.",
+          "default": 240,
+          "options": null,
+          "range": {
+            "min": 72,
+            "max": 640,
+            "step": null,
+            "unit": "dpi"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "The typed Display setting applies this value at Android startup. High density reduces logical screen space; guest layouts must reflow or scroll."
+        },
+        {
+          "id": "guest_orientation",
+          "key": "display_window.guest_orientation",
+          "group": "display_window",
+          "title": "Guest orientation",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "landscape",
+          "options": [
+            {
+              "value": "landscape",
+              "title": "Landscape"
+            },
+            {
+              "value": "portrait",
+              "title": "Portrait"
+            },
+            {
+              "value": "auto",
+              "title": "Auto"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "window_mode",
+          "key": "display_window.window_mode",
+          "group": "display_window",
+          "title": "Window mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "windowed",
+          "options": [
+            {
+              "value": "windowed",
+              "title": "Windowed"
+            },
+            {
+              "value": "fullscreen",
+              "title": "Fullscreen"
+            },
+            {
+              "value": "borderless_fullscreen",
+              "title": "Borderless fullscreen"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "retina_scale",
+          "key": "display_window.retina_scale",
+          "group": "display_window",
+          "title": "Retina scale",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "match_host",
+          "options": [
+            {
+              "value": "1x",
+              "title": "1x"
+            },
+            {
+              "value": "2x",
+              "title": "2x"
+            },
+            {
+              "value": "match_host",
+              "title": "Match host"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "controls_mapping",
+      "key": "controls_mapping",
+      "title": "MOBA input mapping",
+      "description": "Human press/release, aim cancellation, multi-touch, pointer capture, and gamepad mapping.",
+      "settings": [
+        {
+          "id": "mapping_profile",
+          "key": "controls_mapping.mapping_profile",
+          "group": "controls_mapping",
+          "title": "Mapping profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "lienquan_vn_default",
+          "options": [
+            {
+              "value": "lienquan_vn_default",
+              "title": "Liên Quân VN default"
+            },
+            {
+              "value": "generic_moba",
+              "title": "Generic MOBA"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "left_stick_mapping",
+          "key": "controls_mapping.left_stick_mapping",
+          "group": "controls_mapping",
+          "title": "Left-stick mapping",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": {
+            "preset_id": "lienquan_vn_default",
+            "source": "proposed_mapping_asset",
+            "revision": "unimplemented"
+          },
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "object",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "right_stick_aim_mapping",
+          "key": "controls_mapping.right_stick_aim_mapping",
+          "group": "controls_mapping",
+          "title": "Right-stick aim mapping",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": {
+            "preset_id": "lienquan_vn_default",
+            "source": "proposed_mapping_asset",
+            "revision": "unimplemented"
+          },
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "object",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "press_release_semantics",
+          "key": "controls_mapping.press_release_semantics",
+          "group": "controls_mapping",
+          "title": "Press/release behavior",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "hybrid",
+          "options": [
+            {
+              "value": "touch_down_up",
+              "title": "Touch down/up"
+            },
+            {
+              "value": "key_hold",
+              "title": "Key hold"
+            },
+            {
+              "value": "hybrid",
+              "title": "Hybrid"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "cancel_aim_gesture",
+          "key": "controls_mapping.cancel_aim_gesture",
+          "group": "controls_mapping",
+          "title": "Cancel-aim gesture",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "right_click",
+          "options": [
+            {
+              "value": "right_click",
+              "title": "Right click"
+            },
+            {
+              "value": "escape",
+              "title": "Escape"
+            },
+            {
+              "value": "secondary_touch",
+              "title": "Secondary touch"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "multi_touch_slot_limit",
+          "key": "controls_mapping.multi_touch_slot_limit",
+          "group": "controls_mapping",
+          "title": "Multi-touch slot limit",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 10,
+          "options": null,
+          "range": {
+            "min": 2,
+            "max": 10,
+            "step": null,
+            "unit": "simultaneous pointers"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "mouse_capture_mode",
+          "key": "controls_mapping.mouse_capture_mode",
+          "group": "controls_mapping",
+          "title": "Mouse capture mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "relative_locked",
+          "options": [
+            {
+              "value": "absolute",
+              "title": "Absolute"
+            },
+            {
+              "value": "relative_locked",
+              "title": "Relative, locked"
+            },
+            {
+              "value": "pass_through",
+              "title": "Pass-through"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "gamepad_profile",
+          "key": "controls_mapping.gamepad_profile",
+          "group": "controls_mapping",
+          "title": "Gamepad profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "none",
+          "options": [
+            {
+              "value": "none",
+              "title": "None"
+            },
+            {
+              "value": "xbox_layout",
+              "title": "Xbox layout"
+            },
+            {
+              "value": "dualsense_layout",
+              "title": "DualSense layout"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "input_latency_overlay",
+          "key": "controls_mapping.input_latency_overlay",
+          "group": "controls_mapping",
+          "title": "Input latency overlay",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": false,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "automation_macro_engine",
+          "key": "controls_mapping.automation_macro_engine",
+          "group": "controls_mapping",
+          "title": "Autonomous gameplay",
+          "description": "Gameplay decisions are not implemented. Record or write input sequences in Macros.",
+          "default": "blocked",
+          "options": [
+            {
+              "value": "blocked",
+              "title": "Not implemented"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "unavailable",
+          "applyPhase": "runtime",
+          "implementationBasis": "autonomous_decision_logic_not_implemented",
+          "editorEnabled": false,
+          "notes": "The editor accepts AppleScript-like syntax for the Android input DSL."
+        },
+        {
+          "id": "input_macro_playback",
+          "key": "controls_mapping.input_macro_playback",
+          "group": "controls_mapping",
+          "title": "Input macros",
+          "description": "Record or write input sequences, then run them from Macros in a running device.",
+          "default": "available",
+          "options": [
+            {
+              "value": "available",
+              "title": "Available"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "implemented",
+          "applyPhase": "runtime",
+          "implementationBasis": "macro_manager_authenticated_input_playback",
+          "editorEnabled": false,
+          "notes": "The editor accepts AppleScript-like syntax for the Android input DSL."
+        }
+      ]
+    },
+    {
+      "id": "storage_snapshots",
+      "key": "storage_snapshots",
+      "title": "Storage and snapshots",
+      "description": "Guest disk, shared folders, clone behavior, snapshots, backups, and write durability.",
+      "settings": [
+        {
+          "id": "data_disk_capacity",
+          "key": "storage_snapshots.data_disk_capacity",
+          "group": "storage_snapshots",
+          "title": "Data disk capacity",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 64,
+          "options": null,
+          "range": {
+            "min": 32,
+            "max": 256,
+            "step": null,
+            "unit": "GiB"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "storage_backend",
+          "key": "storage_snapshots.storage_backend",
+          "group": "storage_snapshots",
+          "title": "Storage backend",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "sparse_apfs",
+          "options": [
+            {
+              "value": "sparse_apfs",
+              "title": "Sparse APFS"
+            },
+            {
+              "value": "raw_apfs",
+              "title": "Raw APFS"
+            },
+            {
+              "value": "external_volume",
+              "title": "External volume"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "shared_folder_mode",
+          "key": "storage_snapshots.shared_folder_mode",
+          "group": "storage_snapshots",
+          "title": "Shared-folder mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "read_only",
+          "options": [
+            {
+              "value": "off",
+              "title": "Off"
+            },
+            {
+              "value": "read_only",
+              "title": "Read-only"
+            },
+            {
+              "value": "read_write",
+              "title": "Read-write"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "snapshot_mode",
+          "key": "storage_snapshots.snapshot_mode",
+          "group": "storage_snapshots",
+          "title": "Snapshot mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "quick_boot",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "quick_boot",
+              "title": "Quick boot"
+            },
+            {
+              "value": "full_vm_state",
+              "title": "Full VM state"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "clone_strategy",
+          "key": "storage_snapshots.clone_strategy",
+          "group": "storage_snapshots",
+          "title": "Clone strategy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "copy_on_write",
+          "options": [
+            {
+              "value": "copy_on_write",
+              "title": "Copy-on-write"
+            },
+            {
+              "value": "full_copy",
+              "title": "Full copy"
+            },
+            {
+              "value": "export_import",
+              "title": "Export/import"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "backup_schedule",
+          "key": "storage_snapshots.backup_schedule",
+          "group": "storage_snapshots",
+          "title": "Backup schedule",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "manual",
+          "options": [
+            {
+              "value": "manual",
+              "title": "Manual"
+            },
+            {
+              "value": "daily",
+              "title": "Daily"
+            },
+            {
+              "value": "weekly",
+              "title": "Weekly"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "fsync_policy",
+          "key": "storage_snapshots.fsync_policy",
+          "group": "storage_snapshots",
+          "title": "Fsync policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "safe",
+          "options": [
+            {
+              "value": "safe",
+              "title": "Safe"
+            },
+            {
+              "value": "balanced",
+              "title": "Balanced"
+            },
+            {
+              "value": "performance",
+              "title": "Performance"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "networking",
+      "key": "networking",
+      "title": "Networking",
+      "description": "Guest networking, DNS, IPv6, latency/throttle profiles, and developer proxy controls.",
+      "settings": [
+        {
+          "id": "network_mode",
+          "key": "networking.network_mode",
+          "group": "networking",
+          "title": "Network mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "nat",
+          "options": [
+            {
+              "value": "nat",
+              "title": "NAT"
+            },
+            {
+              "value": "bridged",
+              "title": "Bridged"
+            },
+            {
+              "value": "host_only",
+              "title": "Host-only"
+            },
+            {
+              "value": "offline",
+              "title": "Offline"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "dns_mode",
+          "key": "networking.dns_mode",
+          "group": "networking",
+          "title": "DNS mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "host_resolved",
+          "options": [
+            {
+              "value": "host_resolved",
+              "title": "Host-resolved"
+            },
+            {
+              "value": "custom_servers",
+              "title": "Custom servers"
+            },
+            {
+              "value": "guest_default",
+              "title": "Guest default"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "ipv6_mode",
+          "key": "networking.ipv6_mode",
+          "group": "networking",
+          "title": "IPv6 mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "title": "Auto"
+            },
+            {
+              "value": "enabled",
+              "title": "Enabled"
+            },
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "network_throttle_profile",
+          "key": "networking.network_throttle_profile",
+          "group": "networking",
+          "title": "Network throttle profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "full",
+          "options": [
+            {
+              "value": "full",
+              "title": "Full"
+            },
+            {
+              "value": "lte",
+              "title": "LTE"
+            },
+            {
+              "value": "3g",
+              "title": "3G"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "network_latency_profile",
+          "key": "networking.network_latency_profile",
+          "group": "networking",
+          "title": "Network latency profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "none",
+          "options": [
+            {
+              "value": "none",
+              "title": "None"
+            },
+            {
+              "value": "lte_like",
+              "title": "LTE-like"
+            },
+            {
+              "value": "3g_like",
+              "title": "3G-like"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "instance_interconnect",
+          "key": "networking.instance_interconnect",
+          "group": "networking",
+          "title": "Instance interconnect",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "isolated",
+          "options": [
+            {
+              "value": "isolated",
+              "title": "Isolated"
+            },
+            {
+              "value": "shared_virtual_wifi",
+              "title": "Shared virtual Wi-Fi"
+            },
+            {
+              "value": "explicit_port_forward",
+              "title": "Explicit port forward"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "developer_http_proxy",
+          "key": "networking.developer_http_proxy",
+          "group": "networking",
+          "title": "Developer HTTP proxy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "off",
+          "options": [
+            {
+              "value": "off",
+              "title": "Off"
+            },
+            {
+              "value": "host_proxy",
+              "title": "Host proxy"
+            },
+            {
+              "value": "custom_proxy",
+              "title": "Custom proxy"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "proxy_ca_installation",
+          "key": "networking.proxy_ca_installation",
+          "group": "networking",
+          "title": "Proxy CA installation",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "blocked_by_default",
+          "options": [
+            {
+              "value": "blocked_by_default",
+              "title": "Blocked by default"
+            },
+            {
+              "value": "explicit_dev_only",
+              "title": "Explicit for development"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "audio_camera",
+      "key": "audio_camera",
+      "title": "Audio and camera",
+      "description": "Guest audio routes, latency, microphone, camera source, and media resolution.",
+      "settings": [
+        {
+          "id": "audio_output_route",
+          "key": "audio_camera.audio_output_route",
+          "group": "audio_camera",
+          "title": "Audio output route",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "host_default",
+          "options": [
+            {
+              "value": "host_default",
+              "title": "Host default"
+            },
+            {
+              "value": "headphones",
+              "title": "Headphones"
+            },
+            {
+              "value": "custom_device",
+              "title": "Custom device"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "audio_input_route",
+          "key": "audio_camera.audio_input_route",
+          "group": "audio_camera",
+          "title": "Audio input route",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "host_default_microphone",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "host_default_microphone",
+              "title": "Host default microphone"
+            },
+            {
+              "value": "custom_device",
+              "title": "Custom device"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "audio_sample_rate",
+          "key": "audio_camera.audio_sample_rate",
+          "group": "audio_camera",
+          "title": "Audio sample rate",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 48000,
+          "options": [
+            {
+              "value": 44100,
+              "title": "44100"
+            },
+            {
+              "value": 48000,
+              "title": "48000"
+            },
+            {
+              "value": 96000,
+              "title": "96000"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "audio_latency_profile",
+          "key": "audio_camera.audio_latency_profile",
+          "group": "audio_camera",
+          "title": "Audio latency profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "balanced",
+          "options": [
+            {
+              "value": "low",
+              "title": "Low"
+            },
+            {
+              "value": "balanced",
+              "title": "Balanced"
+            },
+            {
+              "value": "compatibility",
+              "title": "Compatibility"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "guest_output_volume",
+          "key": "audio_camera.guest_output_volume",
+          "group": "audio_camera",
+          "title": "Guest output volume",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 80,
+          "options": null,
+          "range": {
+            "min": 0,
+            "max": 100,
+            "step": null,
+            "unit": "percent"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "host_input_gain",
+          "key": "audio_camera.host_input_gain",
+          "group": "audio_camera",
+          "title": "Host input gain",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": 50,
+          "options": null,
+          "range": {
+            "min": 0,
+            "max": 100,
+            "step": null,
+            "unit": "percent"
+          },
+          "mutability": "editable",
+          "valueType": "integer",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "camera_source",
+          "key": "audio_camera.camera_source",
+          "group": "audio_camera",
+          "title": "Camera source",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "host_webcam",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "host_webcam",
+              "title": "Host webcam"
+            },
+            {
+              "value": "video_file",
+              "title": "Video file"
+            },
+            {
+              "value": "virtual_camera",
+              "title": "Virtual camera"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "camera_resolution",
+          "key": "audio_camera.camera_resolution",
+          "group": "audio_camera",
+          "title": "Camera resolution",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "720p",
+          "options": [
+            {
+              "value": "720p",
+              "title": "720p"
+            },
+            {
+              "value": "1080p",
+              "title": "1080p"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "sensors_location",
+      "key": "sensors_location",
+      "title": "Sensors and location",
+      "description": "Location, route input, motion profiles, sensor rates, and manual gestures.",
+      "settings": [
+        {
+          "id": "location_mode",
+          "key": "sensors_location.location_mode",
+          "group": "sensors_location",
+          "title": "Location mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "disabled",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "fixed",
+              "title": "Fixed"
+            },
+            {
+              "value": "route_replay",
+              "title": "Route replay"
+            },
+            {
+              "value": "host_location",
+              "title": "Host location"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "fixed_location",
+          "key": "sensors_location.fixed_location",
+          "group": "sensors_location",
+          "title": "Fixed location",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "object",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "route_replay_source",
+          "key": "sensors_location.route_replay_source",
+          "group": "sensors_location",
+          "title": "Route replay source",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "accelerometer_profile",
+          "key": "sensors_location.accelerometer_profile",
+          "group": "sensors_location",
+          "title": "Accelerometer profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "phone_default",
+          "options": [
+            {
+              "value": "none",
+              "title": "None"
+            },
+            {
+              "value": "phone_default",
+              "title": "Phone default"
+            },
+            {
+              "value": "custom_sensor_model",
+              "title": "Custom sensor model"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "gyroscope_profile",
+          "key": "sensors_location.gyroscope_profile",
+          "group": "sensors_location",
+          "title": "Gyroscope profile",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "phone_default",
+          "options": [
+            {
+              "value": "none",
+              "title": "None"
+            },
+            {
+              "value": "phone_default",
+              "title": "Phone default"
+            },
+            {
+              "value": "custom_sensor_model",
+              "title": "Custom sensor model"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "profile_compiler",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "sensor_event_rate",
+          "key": "sensors_location.sensor_event_rate",
+          "group": "sensors_location",
+          "title": "Sensor event rate",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "game",
+          "options": [
+            {
+              "value": "low",
+              "title": "Low"
+            },
+            {
+              "value": "game",
+              "title": "Game"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "manual_shake_action",
+          "key": "sensors_location.manual_shake_action",
+          "group": "sensors_location",
+          "title": "Manual shake action",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "host_gesture",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "host_gesture",
+              "title": "Host gesture"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "ime_accessibility",
+      "key": "ime_accessibility",
+      "title": "Locale, IME, and accessibility",
+      "description": "Guest locale, timezone, text input, clipboard, accessibility, and font/audio settings.",
+      "settings": [
+        {
+          "id": "guest_locale",
+          "key": "ime_accessibility.guest_locale",
+          "group": "ime_accessibility",
+          "title": "Guest locale",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "vi-VN",
+          "options": [
+            {
+              "value": "vi-VN",
+              "title": "vi-VN"
+            },
+            {
+              "value": "en-US",
+              "title": "en-US"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "guest_timezone",
+          "key": "ime_accessibility.guest_timezone",
+          "group": "ime_accessibility",
+          "title": "Guest timezone",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "Asia/Ho_Chi_Minh",
+          "options": [
+            {
+              "value": "Asia/Ho_Chi_Minh",
+              "title": "Asia/Ho_Chi_Minh"
+            },
+            {
+              "value": "host_timezone",
+              "title": "Host timezone"
+            },
+            {
+              "value": "UTC",
+              "title": "UTC"
+            },
+            {
+              "value": "custom",
+              "title": "Custom"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "ime_mode",
+          "key": "ime_accessibility.ime_mode",
+          "group": "ime_accessibility",
+          "title": "IME mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "android_ime",
+          "options": [
+            {
+              "value": "android_ime",
+              "title": "Android IME"
+            },
+            {
+              "value": "host_text_input",
+              "title": "Host text input"
+            },
+            {
+              "value": "passthrough",
+              "title": "Pass-through"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "vietnamese_input_method",
+          "key": "ime_accessibility.vietnamese_input_method",
+          "group": "ime_accessibility",
+          "title": "Vietnamese input method",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "telex",
+          "options": [
+            {
+              "value": "none",
+              "title": "None"
+            },
+            {
+              "value": "telex",
+              "title": "Telex"
+            },
+            {
+              "value": "vni",
+              "title": "VNI"
+            },
+            {
+              "value": "auto",
+              "title": "Auto"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "clipboard_sharing",
+          "key": "ime_accessibility.clipboard_sharing",
+          "group": "ime_accessibility",
+          "title": "Clipboard sharing",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "two_way",
+          "options": [
+            {
+              "value": "off",
+              "title": "Off"
+            },
+            {
+              "value": "host_to_guest",
+              "title": "Host to guest"
+            },
+            {
+              "value": "two_way",
+              "title": "Two-way"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "accessibility_services_mode",
+          "key": "ime_accessibility.accessibility_services_mode",
+          "group": "ime_accessibility",
+          "title": "Accessibility services mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "manual_permission",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "manual_permission",
+              "title": "Manual permission"
+            },
+            {
+              "value": "dev_test_only",
+              "title": "For development tests only"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "font_scale",
+          "key": "ime_accessibility.font_scale",
+          "group": "ime_accessibility",
+          "title": "Font scale",
+          "description": "Applied to Android when this device starts; MeoMeoPlayer reads the value back before the device is reported ready.",
+          "default": 1,
+          "options": null,
+          "range": {
+            "min": 0.85,
+            "max": 2.0,
+            "step": "coarse_supported_values",
+            "unit": "scale"
+          },
+          "mutability": "editable",
+          "valueType": "number",
+          "applicationCapability": "implemented",
+          "applyPhase": "startup",
+          "implementationBasis": "DeviceConfiguration.fontScale_privateADB_startup_readback",
+          "editorEnabled": true,
+          "notes": "The saved value is applied without silent clamping. Startup fails with an actionable error if Android does not report the requested value."
+        },
+        {
+          "id": "talkback_audio",
+          "key": "ime_accessibility.talkback_audio",
+          "group": "ime_accessibility",
+          "title": "TalkBack audio",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": false,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "adb_debug_logs",
+      "key": "adb_debug_logs",
+      "title": "ADB, logs, and profiling",
+      "description": "ADB transport, log buffers, Perfetto, bugreports, and port forwarding.",
+      "settings": [
+        {
+          "id": "adb_enabled",
+          "key": "adb_debug_logs.adb_enabled",
+          "group": "adb_debug_logs",
+          "title": "ADB enabled",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": true,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "adb_transport_auth",
+          "key": "adb_debug_logs.adb_transport_auth",
+          "group": "adb_debug_logs",
+          "title": "ADB transport authentication",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "required",
+          "options": [
+            {
+              "value": "required",
+              "title": "Required"
+            },
+            {
+              "value": "disabled_dev_only",
+              "title": "Disabled for development"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "adb_root_status",
+          "key": "adb_debug_logs.adb_root_status",
+          "group": "adb_debug_logs",
+          "title": "ADB root status",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "available",
+              "title": "Available"
+            },
+            {
+              "value": "unavailable",
+              "title": "Unavailable"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "guest_sdk_adb_or_runtime_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "logcat_buffer_size",
+          "key": "adb_debug_logs.logcat_buffer_size",
+          "group": "adb_debug_logs",
+          "title": "Logcat buffer size",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "16MiB",
+          "options": [
+            {
+              "value": "1MiB",
+              "title": "1 MiB"
+            },
+            {
+              "value": "4MiB",
+              "title": "4 MiB"
+            },
+            {
+              "value": "16MiB",
+              "title": "16 MiB"
+            },
+            {
+              "value": "64MiB",
+              "title": "64 MiB"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "service_restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "log_verbosity",
+          "key": "adb_debug_logs.log_verbosity",
+          "group": "adb_debug_logs",
+          "title": "Log verbosity",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "info",
+          "options": [
+            {
+              "value": "error",
+              "title": "Error"
+            },
+            {
+              "value": "warn",
+              "title": "Warn"
+            },
+            {
+              "value": "info",
+              "title": "Info"
+            },
+            {
+              "value": "debug",
+              "title": "Debug"
+            },
+            {
+              "value": "trace",
+              "title": "Trace"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "perfetto_trace_mode",
+          "key": "adb_debug_logs.perfetto_trace_mode",
+          "group": "adb_debug_logs",
+          "title": "Perfetto trace mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "off",
+          "options": [
+            {
+              "value": "off",
+              "title": "Off"
+            },
+            {
+              "value": "on_demand",
+              "title": "On demand"
+            },
+            {
+              "value": "continuous",
+              "title": "Continuous"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "bugreport_export",
+          "key": "adb_debug_logs.bugreport_export",
+          "group": "adb_debug_logs",
+          "title": "Bugreport export",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "manual",
+          "options": [
+            {
+              "value": "manual",
+              "title": "Manual"
+            },
+            {
+              "value": "auto_on_crash",
+              "title": "Auto on crash"
+            },
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "port_forwarding",
+          "key": "adb_debug_logs.port_forwarding",
+          "group": "adb_debug_logs",
+          "title": "Port forwarding",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "adb_only",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "adb_only",
+              "title": "ADB only"
+            },
+            {
+              "value": "explicit_allowlist",
+              "title": "Explicit allowlist"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "security_isolation",
+      "key": "security_isolation",
+      "title": "Isolation and data protection",
+      "description": "Host file access, shared folders, encryption, verified boot, and privileged service boundaries.",
+      "settings": [
+        {
+          "id": "host_file_access_scope",
+          "key": "security_isolation.host_file_access_scope",
+          "group": "security_isolation",
+          "title": "Host file access",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "user_selected_paths",
+          "options": [
+            {
+              "value": "app_data_only",
+              "title": "App data only"
+            },
+            {
+              "value": "selected_user_dirs",
+              "title": "Selected user directories"
+            },
+            {
+              "value": "user_selected_paths",
+              "title": "User-selected paths"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "clipboard_isolation",
+          "key": "security_isolation.clipboard_isolation",
+          "group": "security_isolation",
+          "title": "Clipboard isolation",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "per_instance",
+          "options": [
+            {
+              "value": "per_instance",
+              "title": "Per-instance"
+            },
+            {
+              "value": "shared",
+              "title": "Shared"
+            },
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "guest_shared_folder_mount",
+          "key": "security_isolation.guest_shared_folder_mount",
+          "group": "security_isolation",
+          "title": "Guest shared-folder mount",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "read_only",
+          "options": [
+            {
+              "value": "none",
+              "title": "None"
+            },
+            {
+              "value": "read_only",
+              "title": "Read-only"
+            },
+            {
+              "value": "read_write",
+              "title": "Read-write"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "guest_data_encryption",
+          "key": "security_isolation.guest_data_encryption",
+          "group": "security_isolation",
+          "title": "Guest data encryption",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "file_based_encryption",
+          "options": [
+            {
+              "value": "file_based_encryption",
+              "title": "File-based encryption"
+            },
+            {
+              "value": "host_volume_only",
+              "title": "Host volume only"
+            },
+            {
+              "value": "disabled_dev_only",
+              "title": "Disabled for development"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "verified_boot_policy",
+          "key": "security_isolation.verified_boot_policy",
+          "group": "security_isolation",
+          "title": "Verified Boot policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "developer_warning",
+          "options": [
+            {
+              "value": "enforce",
+              "title": "Enforce"
+            },
+            {
+              "value": "developer_warning",
+              "title": "Developer warning"
+            },
+            {
+              "value": "disabled_dev_only",
+              "title": "Disabled for development"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "privileged_service_capabilities",
+          "key": "security_isolation.privileged_service_capabilities",
+          "group": "security_isolation",
+          "title": "Privileged service capabilities",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "minimal_read_only",
+          "options": [
+            {
+              "value": "minimal_read_only",
+              "title": "Minimal read-only"
+            },
+            {
+              "value": "broad_root_dev_only",
+              "title": "Broad root for development"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "host_app_sandbox_mode",
+          "key": "security_isolation.host_app_sandbox_mode",
+          "group": "security_isolation",
+          "title": "Host app sandbox mode",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "sandboxed_user_selected",
+          "options": [
+            {
+              "value": "sandboxed_user_selected",
+              "title": "Sandboxed, user-selected"
+            },
+            {
+              "value": "developer_unsandboxed_with_warning",
+              "title": "Developer unsandboxed with warning"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "game_profiles_diagnostics",
+      "key": "game_profiles_diagnostics",
+      "title": "Game profile and diagnostics",
+      "description": "Liên Quân target profile, orientation, overlays, traces, network stats, and recording.",
+      "settings": [
+        {
+          "id": "game_profile_name",
+          "key": "game_profiles_diagnostics.game_profile_name",
+          "group": "game_profiles_diagnostics",
+          "title": "Game profile name",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "Lien Quan Mobile VN",
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "game_package_target",
+          "key": "game_profiles_diagnostics.game_package_target",
+          "group": "game_profiles_diagnostics",
+          "title": "Game package target",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "game_orientation_lock",
+          "key": "game_profiles_diagnostics.game_orientation_lock",
+          "group": "game_profiles_diagnostics",
+          "title": "Game orientation lock",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "landscape",
+          "options": [
+            {
+              "value": "landscape",
+              "title": "Landscape"
+            },
+            {
+              "value": "portrait",
+              "title": "Portrait"
+            },
+            {
+              "value": "auto",
+              "title": "Auto"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "guest_configuration_or_custom_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "fps_overlay",
+          "key": "game_profiles_diagnostics.fps_overlay",
+          "group": "game_profiles_diagnostics",
+          "title": "FPS overlay",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": true,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "frame_time_capture",
+          "key": "game_profiles_diagnostics.frame_time_capture",
+          "group": "game_profiles_diagnostics",
+          "title": "Frame time capture",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "session",
+          "options": [
+            {
+              "value": "off",
+              "title": "Off"
+            },
+            {
+              "value": "session",
+              "title": "Session"
+            },
+            {
+              "value": "continuous",
+              "title": "Continuous"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "input_event_trace",
+          "key": "game_profiles_diagnostics.input_event_trace",
+          "group": "game_profiles_diagnostics",
+          "title": "Input event trace",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "session",
+          "options": [
+            {
+              "value": "off",
+              "title": "Off"
+            },
+            {
+              "value": "session",
+              "title": "Session"
+            },
+            {
+              "value": "continuous",
+              "title": "Continuous"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "network_stats_overlay",
+          "key": "game_profiles_diagnostics.network_stats_overlay",
+          "group": "game_profiles_diagnostics",
+          "title": "Network stats overlay",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": false,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "screen_recording",
+          "key": "game_profiles_diagnostics.screen_recording",
+          "group": "game_profiles_diagnostics",
+          "title": "Screen recording",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "manual",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "manual",
+              "title": "Manual"
+            },
+            {
+              "value": "continuous",
+              "title": "Continuous"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "updates_rollback",
+      "key": "updates_rollback",
+      "title": "Updates and rollback",
+      "description": "Runtime and image update channels, compatibility revisions, rollback, and smoke tests.",
+      "settings": [
+        {
+          "id": "update_channel",
+          "key": "updates_rollback.update_channel",
+          "group": "updates_rollback",
+          "title": "Update channel",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "stable",
+          "options": [
+            {
+              "value": "stable",
+              "title": "Stable"
+            },
+            {
+              "value": "preview",
+              "title": "Preview"
+            },
+            {
+              "value": "pinned",
+              "title": "Pinned"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "runtime_update_policy",
+          "key": "updates_rollback.runtime_update_policy",
+          "group": "updates_rollback",
+          "title": "Runtime update policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "notify",
+          "options": [
+            {
+              "value": "manual",
+              "title": "Manual"
+            },
+            {
+              "value": "notify",
+              "title": "Notify"
+            },
+            {
+              "value": "auto_when_idle",
+              "title": "Auto when idle"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "image_update_policy",
+          "key": "updates_rollback.image_update_policy",
+          "group": "updates_rollback",
+          "title": "Image update policy",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "notify",
+          "options": [
+            {
+              "value": "manual",
+              "title": "Manual"
+            },
+            {
+              "value": "notify",
+              "title": "Notify"
+            },
+            {
+              "value": "auto_when_idle",
+              "title": "Auto when idle"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "image_rebuild",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "rollback_slot",
+          "key": "updates_rollback.rollback_slot",
+          "group": "updates_rollback",
+          "title": "Rollback slot",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "last_known_good",
+          "options": [
+            {
+              "value": "none",
+              "title": "None"
+            },
+            {
+              "value": "last_known_good",
+              "title": "Last known good"
+            },
+            {
+              "value": "retained_versions",
+              "title": "Retained versions"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "restart",
+          "implementationBasis": "custom_guest_image_and_boot_pipeline",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "compatibility_profile_version",
+          "key": "updates_rollback.compatibility_profile_version",
+          "group": "updates_rollback",
+          "title": "Compatibility profile version",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "lqm-vn-unbenchmarked",
+          "options": null,
+          "range": null,
+          "mutability": "editable",
+          "valueType": "string",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "post_update_smoke_test",
+          "key": "updates_rollback.post_update_smoke_test",
+          "group": "updates_rollback",
+          "title": "Post-update smoke test",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "quick",
+          "options": [
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            },
+            {
+              "value": "quick",
+              "title": "Quick"
+            },
+            {
+              "value": "full",
+              "title": "Full"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_tooling_or_custom_guest_service",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    },
+    {
+      "id": "mac_integration",
+      "key": "mac_integration",
+      "title": "macOS integration",
+      "description": "Virtualization, input, media permissions, notifications, Finder transfer, and hotkeys.",
+      "settings": [
+        {
+          "id": "virtualization_entitlement_status",
+          "key": "mac_integration.virtualization_entitlement_status",
+          "group": "mac_integration",
+          "title": "Virtualization entitlement status",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "granted",
+              "title": "Granted"
+            },
+            {
+              "value": "missing",
+              "title": "Missing"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "host_input_permission",
+          "key": "mac_integration.host_input_permission",
+          "group": "mac_integration",
+          "title": "Host input permission",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": "unknown",
+          "options": [
+            {
+              "value": "granted",
+              "title": "Granted"
+            },
+            {
+              "value": "missing",
+              "title": "Missing"
+            },
+            {
+              "value": "unknown",
+              "title": "Unknown"
+            }
+          ],
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "enum",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "camera_mic_permission_status",
+          "key": "mac_integration.camera_mic_permission_status",
+          "group": "mac_integration",
+          "title": "Camera and microphone permission status",
+          "description": "Read-only observation from the guest, platform, or external provider. Unknown or unavailable is valid.",
+          "default": null,
+          "options": null,
+          "range": null,
+          "mutability": "readOnly",
+          "valueType": "object",
+          "applicationCapability": "providerObservation",
+          "applyPhase": "readonly",
+          "implementationBasis": "external_provider_or_platform_observation",
+          "editorEnabled": false,
+          "notes": "Read-only status. Do not edit it or treat it as proof of trust."
+        },
+        {
+          "id": "mac_notifications",
+          "key": "mac_integration.mac_notifications",
+          "group": "mac_integration",
+          "title": "macOS notifications",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": true,
+          "options": [
+            {
+              "value": true,
+              "title": "Enabled"
+            },
+            {
+              "value": false,
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "boolean",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "drag_drop_files",
+          "key": "mac_integration.drag_drop_files",
+          "group": "mac_integration",
+          "title": "Drag-and-drop files",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "read_only",
+          "options": [
+            {
+              "value": "off",
+              "title": "Off"
+            },
+            {
+              "value": "read_only",
+              "title": "Read-only"
+            },
+            {
+              "value": "read_write",
+              "title": "Read-write"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        },
+        {
+          "id": "native_hotkey_scope",
+          "key": "mac_integration.native_hotkey_scope",
+          "group": "mac_integration",
+          "title": "Native hotkey scope",
+          "description": "Stored in the device configuration. This version cannot apply it to Android.",
+          "default": "app_only",
+          "options": [
+            {
+              "value": "app_only",
+              "title": "App only"
+            },
+            {
+              "value": "global_with_permission",
+              "title": "Global, with permission"
+            },
+            {
+              "value": "disabled",
+              "title": "Disabled"
+            }
+          ],
+          "range": null,
+          "mutability": "editable",
+          "valueType": "enum",
+          "applicationCapability": "configOnly",
+          "applyPhase": "runtime",
+          "implementationBasis": "host_control_plane_or_configuration_model",
+          "editorEnabled": true,
+          "notes": "Applying this value requires the matching host, guest image, service, or provider integration."
+        }
+      ]
+    }
+  ]
+}

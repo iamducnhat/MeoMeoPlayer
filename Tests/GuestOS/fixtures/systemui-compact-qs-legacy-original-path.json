@@ -1,0 +1,43 @@
+{
+  "aosp_tag": "android-16.0.0_r4",
+  "layout_contract": {
+    "fixed_footer": true,
+    "font_scale_clamped": false,
+    "interaction_target_floor_dp": 48,
+    "nested_vertical_scroll": false,
+    "pager_clips_to_viewport": true,
+    "pager_content_measurement": "unbounded_vertical_wrap_content",
+    "pager_minimum_tile_height_dp": 72,
+    "renderer_changed": false,
+    "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement"
+  },
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+    "sha256": "eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a"
+  },
+  "runtime_verified": false,
+  "schema": "meomeoplayer.android16-systemui-compact-qs-patch.v1",
+  "source_files": [
+    {
+      "after_sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc",
+      "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+      "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+    },
+    {
+      "after_sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393",
+      "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+      "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+    }
+  ],
+  "source_inventory_roles": {
+    "checkout_report": "systemui-compact-qs-patch-report",
+    "exported_report": "systemui-compact-qs-patch-report-export",
+    "helper": "systemui-compact-qs-patch-script",
+    "patch": "systemui-compact-qs-patch"
+  },
+  "source_project": "frameworks/base",
+  "source_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "status": "already_applied"
+}

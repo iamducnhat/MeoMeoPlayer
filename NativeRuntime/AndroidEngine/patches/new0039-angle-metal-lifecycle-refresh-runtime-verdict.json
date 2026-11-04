@@ -1,0 +1,620 @@
+{
+  "schema": "meomeoplayer.gpu0039-angle-metal-lifecycle-refresh-runtime-verdict.v1",
+  "candidate": "new0039-angle-metal-lifecycle-refresh-20261022",
+  "release_id": "meomeo-final44-gpu0039-angle-metal-lifecycle-refresh-candidate-20261022",
+  "generated_at_utc": "2026-10-22T13:50:57.761497Z",
+  "scope": {
+    "purpose": "Bounded runtime QA for the GPU0039 ANGLE Metal retained-attachment generation refresh.",
+    "runtime_owned_by": "parent",
+    "host_gpu_required": true,
+    "software_rendering_fallback": false,
+    "production_install_or_rollout": false,
+    "vm_adb_gui_by_this_receipt_task": false,
+    "diagnostic_interpretation": "The native diagnostic cases passed on the parent-owned host-GPU fixture; this receipt does not turn the host window presentation limitation into a pass."
+  },
+  "candidate_build": {
+    "build_receipt": {
+      "role": "candidate build receipt",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/build-new0039-angle-metal-lifecycle-refresh-build-receipt.json",
+      "bytes": 17735,
+      "sha256": "dd1995e0c1e2a7534fc0481ac7e5f58d2853b9d314bdb5733613504b83ab6b27"
+    },
+    "delta_receipt": {
+      "role": "candidate source/package delta",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/build-new0039-angle-metal-lifecycle-refresh-delta.json",
+      "bytes": 7206,
+      "sha256": "6731b2c6a60239eb791ead27d50b72eb08d8da634bcf263618729f7186cd085d"
+    },
+    "source_git_head": "901e32aa9923b05c3a2af846f8a28fc79c93d0be",
+    "source_patch_sha256": "630da39fa8af08265624c21b5646ab3aa8d9d9b39ad3458d17a37110722515ae",
+    "source_patch_bytes": 15057,
+    "repair_candidate_summary": "Generation-based refresh at the draw boundary plus diagnostic guard safety. RenderTargetMtl increments a scalar generation when its native view/storage changes; FramebufferMtl compares snapshots, re-resolves changed retained targets, rebuilds the render-pass descriptor, and ends the stale encoder only when the descriptor changes. The inherited identity callbacks return before weak-reference/Metal inspection when their guard is disabled.",
+    "build": {
+      "command": "ninja -C /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/source/angle/out/arm64-metal -j3 libGLESv2.dylib",
+      "exit_code": 0,
+      "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+      "architecture": "arm64"
+    },
+    "policy": {
+      "angle_glesv2_only_runtime_artifact_changed": true,
+      "host_gpu_required": true,
+      "software_rendering_fallback": false,
+      "guest_preserved": true,
+      "default_diagnostic_enabled": false,
+      "production_cpu_copy": false,
+      "readback_added": false,
+      "gl_finish_or_wait_added": false,
+      "installation_performed": false,
+      "production_rollout_accepted": false
+    },
+    "offline_gates": {
+      "system_verify": "files_verified",
+      "source_codesign_verified": true,
+      "package_codesign_verified": true,
+      "source_dlopen_rtld_now_local": true,
+      "package_dlopen_rtld_now_local": true,
+      "exported_abi_identical": true
+    }
+  },
+  "runtime_fixture": {
+    "fixture_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022",
+    "fixture_receipt": {
+      "role": "sealed fixture preparation receipt",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/gpu0039-angle-metal-lifecycle-refresh-fixture-receipt.json",
+      "bytes": 17399,
+      "sha256": "432bcd156da4fac2b4957692708a977c8d33c1f3e7d59db5a2a4b24727837257"
+    },
+    "parent_handoff": {
+      "role": "parent runtime handoff",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/gpu0039-parent-handoff.json",
+      "bytes": 2917,
+      "sha256": "ee5caf52ac19f450c21d07abbe517f1c6ca317f01094cffdcb74f40a363261eb"
+    },
+    "display_name": "MeoMeo Shader QA 39",
+    "instance_id": "DF3D5C54-8275-4110-8C5D-D7F131F3C866",
+    "graphics": "host",
+    "root_enabled": true,
+    "display": {
+      "width": 1600,
+      "height": 900,
+      "dpi": 240,
+      "max_fps": 60
+    },
+    "system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "system_manifest_sha256": "88e7cdf247740131912e7f1761015943f98d82e75b3f743659e42fcb6b4d1e13",
+    "launch_owner": "parent"
+  },
+  "artifact_hash_validation": {
+    "angle_source": {
+      "role": "candidate source ANGLE Metal library",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+      "bytes": 13497632,
+      "sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685"
+    },
+    "angle_package": {
+      "role": "candidate package ANGLE Metal library",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/package-final44-gpu0039-angle-metal-lifecycle-refresh-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "bytes": 13497632,
+      "sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685"
+    },
+    "angle_sealed_fixture": {
+      "role": "sealed fixture ANGLE runtime library",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/Systems/MeoMeoAndroid.meomeosystem/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "bytes": 13497632,
+      "sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685"
+    },
+    "angle_equal_source_package_fixture": true,
+    "gfxstream_backend_package": {
+      "role": "candidate package host GPU backend",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/package-final44-gpu0039-angle-metal-lifecycle-refresh-20261022/emulator/lib64/libgfxstream_backend.dylib",
+      "bytes": 16689872,
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b"
+    },
+    "gfxstream_backend_sealed_fixture": {
+      "role": "sealed fixture gfxstream host backend",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/Systems/MeoMeoAndroid.meomeosystem/emulator/lib64/libgfxstream_backend.dylib",
+      "bytes": 16689872,
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b"
+    },
+    "gfxstream_backend_equal_package_fixture": true,
+    "gfxstream_backend_source_artifact": {
+      "available": false,
+      "reason": "This candidate build emits the host backend in the package; no separate source-tree backend dylib was produced for an independent source hash."
+    },
+    "system_manifest_package": {
+      "role": "candidate package system manifest",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/package-final44-gpu0039-angle-metal-lifecycle-refresh-20261022/system.json",
+      "bytes": 63155,
+      "sha256": "88e7cdf247740131912e7f1761015943f98d82e75b3f743659e42fcb6b4d1e13"
+    },
+    "system_manifest_sealed_fixture": {
+      "role": "sealed fixture system manifest",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/Systems/MeoMeoAndroid.meomeosystem/system.json",
+      "bytes": 63155,
+      "sha256": "88e7cdf247740131912e7f1761015943f98d82e75b3f743659e42fcb6b4d1e13"
+    },
+    "system_manifest_equal_package_fixture": true,
+    "expected_angle_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "expected_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b"
+  },
+  "runtime_cases": {
+    "radius51_pass": {
+      "result": "pass",
+      "filter": "HostGpuGanesh/BlurDiagnosticTest.radius51_colorSource/Kawase",
+      "test_pid": "3100",
+      "binding_stable": true,
+      "native_binary_sha256": "f456ba5be16f50228f64467615ef7547c2a763ac8386ee6caf1cc2049706dfb9",
+      "xml_summary": {
+        "tests": 1,
+        "failures": 0,
+        "disabled": 0,
+        "errors": 0,
+        "skipped": 0,
+        "time_seconds": 1.433,
+        "timestamp": "2026-10-22T20:42:45.730",
+        "name": "AllTests",
+        "testcases": [
+          {
+            "name": "radius51_colorSource/Kawase",
+            "time": "1.432",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          }
+        ]
+      },
+      "software_rendering_requested": false,
+      "exit_code": 0,
+      "xml_pull_exit": 0,
+      "probe_pid_still_present": false,
+      "guest_probe_removed": true,
+      "session_identity": {
+        "stable": true,
+        "before_utc": "2026-10-22T13:42:44.982926+00:00",
+        "after_utc": "2026-10-22T13:42:48.878407+00:00",
+        "boot_id": "5971b4ef-c65c-42da-bfe1-a27a87b7fc80",
+        "session": {
+          "adbSerial": "emulator-5556",
+          "adbServerPort": 5042,
+          "consolePort": 5556,
+          "deviceID": "DF3D5C54-8275-4110-8C5D-D7F131F3C866",
+          "epoch": "1971CD4E-93A7-4930-949C-7109EC9E9081",
+          "grpcPort": 8555,
+          "processID": 42109,
+          "startedAt": 814369314.353217,
+          "surfaceServiceName": "dev.meomeoplayer.surface.netsim-3b0e68e7-8d6a-4026-8971-2e19a13119c6"
+        },
+        "identity_fields_equal": {
+          "adbSerial": true,
+          "adbServerPort": true,
+          "consolePort": true,
+          "deviceID": true,
+          "epoch": true,
+          "grpcPort": true,
+          "processID": true,
+          "startedAt": true,
+          "surfaceServiceName": true
+        },
+        "qemu_host_gpu": false,
+        "qemu_vsync_rate": false,
+        "display": "1600x900"
+      },
+      "evidence": [
+        {
+          "role": "radius51 session binding before",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-radius51-lifecycle-repair-retry/binding-before.json",
+          "bytes": 1278,
+          "sha256": "1f5e91fc30b628ed47ce744f5ad0d8fdf53e4b573e166f29bfeb2ee8c8e53908"
+        },
+        {
+          "role": "radius51 session binding after",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-radius51-lifecycle-repair-retry/binding-after.json",
+          "bytes": 1278,
+          "sha256": "bd536540a5a588140abbf81cbb4aa9a7efb89be848044c609a8c09f250b76b03"
+        },
+        {
+          "role": "radius51 runtime verdict",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-radius51-lifecycle-repair-retry/binding-verdict.json",
+          "bytes": 985,
+          "sha256": "227c462c1cf4d292361a72a906e5ab27bdccddd3cfb91a5e31b21dada2cee447"
+        },
+        {
+          "role": "radius51 XML test result",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-radius51-lifecycle-repair-retry/result.xml",
+          "bytes": 663,
+          "sha256": "2989faf5c5258f8b5b32d89e5f64022f3c9e4d49a6cf183b99f8734caef28189"
+        },
+        {
+          "role": "radius51 test stdout",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-radius51-lifecycle-repair-retry/stdout.txt",
+          "bytes": 1110,
+          "sha256": "098bc24b21bd75641d0d0b346b5eb861818b4c1ea4092f6bbfe1a8556db75ed6"
+        },
+        {
+          "role": "radius51 renderer log",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-radius51-lifecycle-repair-retry/pid-logcat.txt",
+          "bytes": 3836,
+          "sha256": "1044bacc6464271aaa6ade53eee716ffdf8792ac266d17e08e8bb19e48a71eaa"
+        }
+      ]
+    },
+    "strict_eight_pass": {
+      "result": "pass",
+      "filter": "HostGpuGanesh/BlurDiagnosticTest.*",
+      "test_pid": "4867",
+      "binding_stable": true,
+      "native_binary_sha256": "f456ba5be16f50228f64467615ef7547c2a763ac8386ee6caf1cc2049706dfb9",
+      "xml_summary": {
+        "tests": 8,
+        "failures": 0,
+        "disabled": 0,
+        "errors": 0,
+        "skipped": 0,
+        "time_seconds": 0.468,
+        "timestamp": "2026-10-22T20:43:51.012",
+        "name": "AllTests",
+        "testcases": [
+          {
+            "name": "radius6_colorSource/Kawase",
+            "time": "0.091",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          },
+          {
+            "name": "radius6_colorSource/KawaseDualFilterV2",
+            "time": "0.056",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          },
+          {
+            "name": "radius51_colorSource/Kawase",
+            "time": "0.034",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          },
+          {
+            "name": "radius51_colorSource/KawaseDualFilterV2",
+            "time": "0.046",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          },
+          {
+            "name": "radius6_graphicBufferSource/Kawase",
+            "time": "0.058",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          },
+          {
+            "name": "radius6_graphicBufferSource/KawaseDualFilterV2",
+            "time": "0.057",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          },
+          {
+            "name": "radius51_graphicBufferSource/Kawase",
+            "time": "0.06",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          },
+          {
+            "name": "radius51_graphicBufferSource/KawaseDualFilterV2",
+            "time": "0.061",
+            "status": "run",
+            "result": "completed",
+            "classname": "HostGpuGanesh/BlurDiagnosticTest"
+          }
+        ]
+      },
+      "software_rendering_requested": false,
+      "exit_code": 0,
+      "xml_pull_exit": 0,
+      "probe_pid_still_present": false,
+      "guest_probe_removed": true,
+      "session_identity": {
+        "stable": true,
+        "before_utc": "2026-10-22T13:43:50.363290+00:00",
+        "after_utc": "2026-10-22T13:43:53.159867+00:00",
+        "boot_id": "5971b4ef-c65c-42da-bfe1-a27a87b7fc80",
+        "session": {
+          "adbSerial": "emulator-5556",
+          "adbServerPort": 5042,
+          "consolePort": 5556,
+          "deviceID": "DF3D5C54-8275-4110-8C5D-D7F131F3C866",
+          "epoch": "1971CD4E-93A7-4930-949C-7109EC9E9081",
+          "grpcPort": 8555,
+          "processID": 42109,
+          "startedAt": 814369314.353217,
+          "surfaceServiceName": "dev.meomeoplayer.surface.netsim-3b0e68e7-8d6a-4026-8971-2e19a13119c6"
+        },
+        "identity_fields_equal": {
+          "adbSerial": true,
+          "adbServerPort": true,
+          "consolePort": true,
+          "deviceID": true,
+          "epoch": true,
+          "grpcPort": true,
+          "processID": true,
+          "startedAt": true,
+          "surfaceServiceName": true
+        },
+        "qemu_host_gpu": false,
+        "qemu_vsync_rate": false,
+        "display": "1600x900"
+      },
+      "evidence": [
+        {
+          "role": "strict-eight session binding before",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/binding-before.json",
+          "bytes": 1278,
+          "sha256": "8206db801a61756b47368f1972711ef9579b4d1dd1e0b4fc1c07e889a1084879"
+        },
+        {
+          "role": "strict-eight session binding after",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/binding-after.json",
+          "bytes": 1278,
+          "sha256": "7fc05438a9c7cd99dd170af6f84cf82d77274962cd69048c80543f52e4ca2c3f"
+        },
+        {
+          "role": "strict-eight runtime verdict",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/binding-verdict.json",
+          "bytes": 960,
+          "sha256": "0a6b9bce9ab5beb5e772272431d0d6f07352c83bd433453fc6659d4bc42ebb26"
+        },
+        {
+          "role": "strict-eight XML test result",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/result.xml",
+          "bytes": 2894,
+          "sha256": "1e1e0fc25399f0c247587053269e5d7aaf2a92a05ede146043ef1be902e94581"
+        },
+        {
+          "role": "strict-eight test stdout",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/stdout.txt",
+          "bytes": 7282,
+          "sha256": "63c866de432e9a2017d4b6172189684608820d27e294c0df98f517d21d09fb84"
+        },
+        {
+          "role": "strict-eight renderer log",
+          "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair/pid-logcat.txt",
+          "bytes": 26014,
+          "sha256": "e90f8fa2c641d50f8b3e9f371c763fa55a38813a55b10497ea6887567efc6326"
+        }
+      ]
+    }
+  },
+  "host_gpu_evidence": {
+    "renderer": "ANGLE Metal on Apple M3 Pro",
+    "angle_git_hash": "901e32aa9923",
+    "render_engine": "SkiaGL Backend (Ganesh)",
+    "software_rendering_requested": false,
+    "native_test_processes": {
+      "radius51": 3100,
+      "strict_eight": 4867
+    },
+    "parent_engine_process": 42109,
+    "renderer_log_evidence": "Both pid-logcat files report Android Emulator OpenGL ES Translator (ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Version 27.0, Build 26A428))."
+  },
+  "iosurface_guest_visual_results": {
+    "interpretation": "Separate authenticated IOSurfaceDisplayTransport lease snapshots succeeded. These are guest pixel results; they do not prove the macOS host window presented a frame.",
+    "quick_settings": {
+      "image": {
+        "role": "image",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-normal-blur-ui/quick-settings.png",
+        "bytes": 255253,
+        "sha256": "7c9241859a121dc72299f6dc8cd29002e29ba47ecae8fc3dd628d88845ec96e1",
+        "format": "PNG",
+        "width": 1600,
+        "height": 900,
+        "mean_rgb_64x64": [
+          164.442,
+          167.332,
+          180.775
+        ],
+        "black_fraction_64x64": 0.0
+      },
+      "guest_visual_observation": "Normal Quick Settings blur rendered in the guest screenshot; no blur setting was changed.",
+      "source_receipt": {
+        "role": "guest Quick Settings UI hierarchy",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-normal-blur-ui/quick-settings.xml",
+        "bytes": 78103,
+        "sha256": "3296de41d625d1e869d27648caf46d8565188520fb61ec1299c70a30107c0d0c"
+      }
+    },
+    "incoming_shade": {
+      "receipt": {
+        "role": "authenticated IOSurface snapshot receipt",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-normal-blur-ui/native-incoming-shade-receipt.txt",
+        "bytes": 789,
+        "sha256": "6ab157bea46868363bf7d7121741b5388f7495f05c69016b901fcd5c9307b3ee"
+      },
+      "image": {
+        "role": "image",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-normal-blur-ui/native-incoming-shade.png",
+        "bytes": 1525502,
+        "sha256": "af8fb706d48603a9611a7a7f31005d23e89bbb8c3d87d23e6b3a97b508f2341d",
+        "format": "PNG",
+        "width": 1600,
+        "height": 900,
+        "mean_rgb_64x64": [
+          39.663,
+          38.899,
+          40.517
+        ],
+        "black_fraction_64x64": 0.082031
+      },
+      "sequence": 112,
+      "transport": "separate authenticated IOSurfaceDisplayTransport lease",
+      "engine_pid_fence": 42109,
+      "visual_scope": "Incoming-shade/Home transition frame, not the full Quick Settings surface."
+    },
+    "volume_over_shade_3": {
+      "receipt": {
+        "role": "authenticated IOSurface snapshot receipt",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-normal-blur-ui/native-volume-over-shade-3-receipt.txt",
+        "bytes": 793,
+        "sha256": "438b856a841bebf92a41db7be689f3f87ab4fd50bb244891cf43158917e1e18f"
+      },
+      "image": {
+        "role": "image",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-normal-blur-ui/native-volume-over-shade-3.png",
+        "bytes": 302421,
+        "sha256": "cd256da8f6723918bee380ae66275ecabb8fe3de8650b77476625c90f2597bcf",
+        "format": "PNG",
+        "width": 1600,
+        "height": 900,
+        "mean_rgb_64x64": [
+          165.427,
+          168.343,
+          181.913
+        ],
+        "black_fraction_64x64": 0.0
+      },
+      "sequence": 151,
+      "transport": "separate authenticated IOSurfaceDisplayTransport lease",
+      "engine_pid_fence": 42109,
+      "guest_visual_observation": "Parent observed full Quick Settings plus volume panel with normal blur.",
+      "input_events": 3,
+      "production_render_loop_changed": false,
+      "cpu_copy_for_snapshot": "diagnostic snapshot only; production pixel copy remains zero"
+    }
+  },
+  "host_presentation_result": {
+    "accepted": false,
+    "native_macos_presentation_pass": false,
+    "full_stability_pass": false,
+    "capture_attempt": {
+      "image": {
+        "role": "image",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-normal-blur-ui/actual-player-quick-settings.jpeg",
+        "bytes": 83369,
+        "sha256": "2834ed03609a784a09a81ea9b2e50ca3e094b03442d92b207d2db9d9ffadf0d6",
+        "format": "JPEG",
+        "width": 1992,
+        "height": 1300,
+        "mean_rgb_64x64": [
+          6.929,
+          6.776,
+          6.674
+        ],
+        "black_fraction_64x64": 0.841797
+      },
+      "parent_observation": "Actual player window capture was black while occluded; presented frame count for that capture attempt was zero.",
+      "occluded": true,
+      "presented": 0,
+      "authenticated_surface_cli": "Timed out while idle during the initial capture attempt; separate authenticated IOSurface snapshots later succeeded under input."
+    },
+    "latest_raw_metrics_snapshot": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/Metrics/metal-metrics.json",
+      "snapshot_sha256": "7d1b75af3fd0a23ae40efa6515582a02028bf7c7292e5b25445f32fc3505b685",
+      "presentationVisibility": "occluded",
+      "windowVisible": true,
+      "windowOcclusionVisible": false,
+      "visibleRectEmpty": false,
+      "actualUploadMode": "iosurface",
+      "requestedUploadMode": "shared",
+      "cpuPixelBytesCopied": 0,
+      "displayUploadBytes": 0,
+      "stagingBytes": 0,
+      "drawAttempts": 131,
+      "drawSkippedForVisibility": 102,
+      "submitted": 26,
+      "presented": 17,
+      "presentedCallbackCount": 26,
+      "presentedTimeZeroCount": 9,
+      "errors": 0,
+      "received": 117
+    },
+    "interpretation": "Do not use the raw metrics snapshot as a host-window acceptance result. The lease/snapshot path is evidenced separately above, while the macOS window presentation remains unaccepted."
+  },
+  "surface_and_metal_metrics": {
+    "metal_metrics": {
+      "evidence": {
+        "role": "latest Metal presentation metrics snapshot",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/Metrics/metal-metrics.json",
+        "bytes": 1002,
+        "sha256": "7d1b75af3fd0a23ae40efa6515582a02028bf7c7292e5b25445f32fc3505b685"
+      },
+      "snapshot": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/Metrics/metal-metrics.json",
+        "snapshot_sha256": "7d1b75af3fd0a23ae40efa6515582a02028bf7c7292e5b25445f32fc3505b685",
+        "presentationVisibility": "occluded",
+        "windowVisible": true,
+        "windowOcclusionVisible": false,
+        "visibleRectEmpty": false,
+        "actualUploadMode": "iosurface",
+        "requestedUploadMode": "shared",
+        "cpuPixelBytesCopied": 0,
+        "displayUploadBytes": 0,
+        "stagingBytes": 0,
+        "drawAttempts": 131,
+        "drawSkippedForVisibility": 102,
+        "submitted": 26,
+        "presented": 17,
+        "presentedCallbackCount": 26,
+        "presentedTimeZeroCount": 9,
+        "errors": 0,
+        "received": 117
+      }
+    },
+    "surface_metrics": {
+      "evidence": {
+        "role": "latest authenticated surface metrics snapshot",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/Metrics/surface-metrics.json",
+        "bytes": 2678,
+        "sha256": "d252aa0dc99d1f898dafb5d2edad4e8db81e2c74c225c807d769f07aa68a2d47"
+      },
+      "requests": 4484,
+      "frames": 153,
+      "acknowledgements": 151,
+      "acknowledgement_failures": 0,
+      "timeouts": 1038,
+      "no_frame": 3292,
+      "errors": 0,
+      "request_latency_p50_ms": 106.0144166694954,
+      "request_latency_p95_ms": 119.13308333896566,
+      "expected_server_pid": 42109
+    }
+  },
+  "separate_startup_failure": {
+    "excluded_from_gpu_case_counts": true,
+    "result_state": "startup_storage_failure_before_native_test",
+    "native_case_started": false,
+    "engine_session_created": false,
+    "observed_available_MB": 6051.67,
+    "required_MB": 7372.8,
+    "harness_interrupted_while_waiting": true,
+    "gpu_result": null,
+    "retry_free_GiB": 9.585079193115234,
+    "evidence": {
+      "role": "pre-test storage failure clarification",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-radius51-lifecycle-repair/startup-failure-clarification.json",
+      "bytes": 368,
+      "sha256": "566436353c620c6c098919440c68bbe0350e25655476295b3f4d77f99b29a169"
+    },
+    "interpretation": "This was a storage gate before engine creation, not a GPU correctness failure and not part of the passing radius51/strict-eight runs."
+  },
+  "overall_verdict": {
+    "native_gpu_case_pass": true,
+    "radius51_cases_passed": 1,
+    "strict_eight_cases_passed": 8,
+    "native_gpu_case_failures": 0,
+    "native_gpu_case_errors": 0,
+    "native_gpu_case_skips": 0,
+    "host_gpu_used": true,
+    "software_fallback_used": false,
+    "presentation_acceptance": "not_passed",
+    "production_acceptance": "not_claimed"
+  },
+  "limitations": [
+    "The bounded native GPU diagnostic cases passed, but this receipt does not claim 240 FPS or full application stability.",
+    "The macOS host window capture was black/occluded for the attempted presentation check; the host presentation acceptance gate remains open.",
+    "The authenticated IOSurface lease produced valid guest Quick Settings and volume-over-shade snapshots, which is a separate transport result from host-window presentation.",
+    "The first radius51 launch attempt failed before engine creation because available storage was below the startup requirement; it is recorded separately and excluded from correctness counts."
+  ]
+}

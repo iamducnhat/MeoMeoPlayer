@@ -1,0 +1,59 @@
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
+@@ -63,6 +63,7 @@
+ import androidx.compose.runtime.snapshotFlow
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clipToBounds
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.approachLayout
+@@ -831,6 +832,7 @@
+                     Column(
+                         modifier =
+                             Modifier.fillMaxSize()
++                                .clipToBounds()
+                                 .onPlaced { coordinates ->
+                                     val positionOnScreen = coordinates.positionOnScreen()
+                                     val left = positionOnScreen.x
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt
+@@ -23,6 +23,7 @@
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.requiredHeight
++import androidx.compose.foundation.layout.requiredHeightIn
+ import androidx.compose.foundation.layout.wrapContentWidth
+ import androidx.compose.foundation.pager.HorizontalPager
+ import androidx.compose.foundation.pager.PagerState
+@@ -34,6 +35,7 @@
+ import androidx.compose.runtime.snapshotFlow
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clipToBounds
+ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+ import androidx.compose.ui.input.nestedscroll.nestedScroll
+ import androidx.compose.ui.res.integerResource
+@@ -129,7 +131,10 @@
+             HorizontalPager(
+                 state = pagerState,
+                 modifier =
+-                    Modifier.sysuiResTag("qs_pager")
++                    Modifier
++                        .requiredHeightIn(min = Dimensions.TileMinimumHeight)
++                        .clipToBounds()
++                        .sysuiResTag("qs_pager")
+                         .padding(horizontal = { -contentPaddingValue.roundToPx() })
+                         .nestedScroll(nestedScrollConnection),
+                 contentPadding = contentPadding,
+@@ -160,6 +165,10 @@
+ }
+ 
+ private object Dimensions {
++    // Keep one complete expressive tile row in the outer QS scroll content.
++    // This is a minimum only; the AOSP outer vertical scroll remains the sole
++    // owner of vertical overflow and the 48dp interaction target is preserved.
++    val TileMinimumHeight = 72.dp
+     val FooterHeight = 48.dp
+     val InterPageSpacing = 16.dp
+ }

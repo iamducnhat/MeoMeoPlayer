@@ -1,0 +1,400 @@
+name: Build MeoMeoPlayer Android guest
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Maximum AOSP build parallelism (the script still caps it to runner CPUs)"
+        required: true
+        default: "4"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+          - "6"
+          - "8"
+          - "12"
+          - "16"
+      upload_images:
+        description: "Opt in to uploading an image set (allowed for AOSP-only/development; never with GMS)"
+        required: true
+        default: false
+        type: boolean
+      require_gms:
+        description: "Use the external signed Play Store/GMS/GSF bundle (false means explicit engineering-only build)"
+        required: true
+        default: true
+        type: boolean
+      aosp_only:
+        description: "Build the installable Google-free AOSP-only distribution (mutually exclusive with require_gms)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+# A persistent AOSP checkout is a single-writer resource. Keep this group
+# stable across branches and manual runs; queued runs do not cancel an active
+# build and therefore cannot corrupt the same checkout.
+concurrency:
+  group: meomeoplayer-aosp-single-writer
+  cancel-in-progress: false
+
+jobs:
+  build-android-guest:
+    runs-on:
+      - self-hosted
+      - Linux
+      - X64
+      - custommeomeoplayer-aosp
+    timeout-minutes: 720
+
+    steps:
+      - name: Check out project definition
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          # The safe default AOSP root is under the workspace. Do not let
+          # checkout clean remove it between manual runs; a configured
+          # persistent root can live outside the workspace.
+          clean: false
+
+      - name: Resolve persistent AOSP root
+        id: resolve-root
+        shell: bash
+        env:
+          REPOSITORY_AOSP_ROOT: ${{ vars.MEOMEOPLAYER_AOSP_ROOT }}
+          REQUESTED_JOBS: ${{ inputs.jobs }}
+          UPLOAD_IMAGES: ${{ inputs.upload_images }}
+          REQUIRE_GMS: ${{ inputs.require_gms }}
+          AOSP_ONLY: ${{ inputs.aosp_only }}
+        run: |
+          set -Eeuo pipefail
+
+          case "$REQUESTED_JOBS" in
+            1|2|3|4|6|8|12|16) ;;
+            *)
+              echo "jobs input must be one of 1, 2, 3, 4, 6, 8, 12 or 16" >&2
+              exit 1
+              ;;
+          esac
+          case "$UPLOAD_IMAGES" in
+            true|false) ;;
+            *)
+              echo "upload_images input must be true or false" >&2
+              exit 1
+              ;;
+          esac
+          case "$REQUIRE_GMS" in
+            true|false) ;;
+            *)
+              echo "require_gms input must be true or false" >&2
+              exit 1
+              ;;
+          esac
+          case "$AOSP_ONLY" in
+            true|false) ;;
+            *)
+              echo "aosp_only input must be true or false" >&2
+              exit 1
+              ;;
+          esac
+          if [[ "$AOSP_ONLY" == true && "$REQUIRE_GMS" == true ]]; then
+            echo "aosp_only and require_gms are mutually exclusive; Google inputs cannot be used by an AOSP-only build." >&2
+            exit 1
+          fi
+          if [[ "$UPLOAD_IMAGES" == true && "$REQUIRE_GMS" == true ]]; then
+            echo "Refusing to stage or upload guest images from a Google-enabled build; Google packages must remain operator-provided and outside GitHub artifacts." >&2
+            exit 1
+          fi
+
+          aosp_root="${REPOSITORY_AOSP_ROOT:-${ANDROID_GUEST_AOSP_ROOT:-${GITHUB_WORKSPACE}/.aosp-android-16}}"
+          case "$aosp_root" in
+            /*) ;;
+            *)
+              echo "MEOMEOPLAYER_AOSP_ROOT must be an absolute path" >&2
+              exit 1
+              ;;
+          esac
+          [[ "$aosp_root" != "/" ]] || {
+            echo "refusing to use / as the AOSP root" >&2
+            exit 1
+          }
+
+          run_temp="${RUNNER_TEMP:?RUNNER_TEMP is required on a GitHub Actions runner}"
+          case "$run_temp" in
+            /*) ;;
+            *)
+              echo "RUNNER_TEMP must be an absolute path" >&2
+              exit 1
+              ;;
+          esac
+          run_token="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          evidence_dir="${run_temp}/meomeoplayer-guest-evidence-${run_token}"
+          image_dir="${run_temp}/meomeoplayer-guest-images-${run_token}"
+          if [[ -e "$evidence_dir" || -e "$image_dir" ]]; then
+            echo "refusing to reuse a run-scoped temporary path" >&2
+            exit 1
+          fi
+          mkdir -p "$evidence_dir"
+
+          product_out="${aosp_root}/out/target/product/emu64a"
+          if [[ "$AOSP_ONLY" == true ]]; then
+            distribution_mode="aosp-only"
+          elif [[ "$REQUIRE_GMS" == true ]]; then
+            distribution_mode="google"
+          else
+            distribution_mode="development-without-google"
+          fi
+
+          {
+            printf 'workflow=%s\n' "$GITHUB_WORKFLOW"
+            printf 'run_id=%s\n' "$GITHUB_RUN_ID"
+            printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+            printf 'ref=%s\n' "$GITHUB_REF"
+            printf 'aosp_root=%s\n' "$aosp_root"
+            printf 'product_out=%s\n' "$product_out"
+            printf 'requested_jobs=%s\n' "$REQUESTED_JOBS"
+            printf 'upload_images=%s\n' "$UPLOAD_IMAGES"
+            printf 'require_gms=%s\n' "$REQUIRE_GMS"
+            printf 'aosp_only=%s\n' "$AOSP_ONLY"
+            printf 'distribution_mode=%s\n' "$distribution_mode"
+            printf 'evidence_dir=%s\n' "$evidence_dir"
+            printf 'image_dir=%s\n' "$image_dir"
+          } > "${evidence_dir}/build-context.txt"
+
+          {
+            printf 'AOSP_ROOT=%s\n' "$aosp_root"
+            printf 'PRODUCT_OUT=%s\n' "$product_out"
+            printf 'EVIDENCE_DIR=%s\n' "$evidence_dir"
+            printf 'IMAGE_DIR=%s\n' "$image_dir"
+          } >> "$GITHUB_ENV"
+          {
+            printf 'aosp_root=%s\n' "$aosp_root"
+            printf 'product_out=%s\n' "$product_out"
+            printf 'evidence_dir=%s\n' "$evidence_dir"
+            printf 'image_dir=%s\n' "$image_dir"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build pinned AOSP guest
+        id: build
+        shell: bash
+        env:
+          AOSP_ROOT: ${{ steps.resolve-root.outputs.aosp_root }}
+          EVIDENCE_DIR: ${{ steps.resolve-root.outputs.evidence_dir }}
+          REQUESTED_JOBS: ${{ inputs.jobs }}
+          UPLOAD_IMAGES: ${{ inputs.upload_images }}
+          REQUIRE_GMS: ${{ inputs.require_gms }}
+          AOSP_ONLY: ${{ inputs.aosp_only }}
+          # Optional path on the self-hosted Linux runner. The repository
+          # never stores or uploads these APKs; the build script verifies the
+          # fixed Store/GMS/GSF roles and their signing lineages in place.
+          MEOMEOPLAYER_GMS_BUNDLE: ${{ vars.MEOMEOPLAYER_GMS_BUNDLE }}
+        run: |
+          set -Eeuo pipefail
+
+          requested_jobs="$REQUESTED_JOBS"
+          if ! [[ "$requested_jobs" =~ ^[1-9][0-9]*$ ]] || ((requested_jobs > 16)); then
+            echo "jobs input must be an integer from 1 through 16" >&2
+            exit 1
+          fi
+          case "$UPLOAD_IMAGES" in
+            true|false) ;;
+            *)
+              echo "upload_images input must be true or false" >&2
+              exit 1
+              ;;
+          esac
+          case "$REQUIRE_GMS" in
+            true|false) ;;
+            *)
+              echo "require_gms input must be true or false" >&2
+              exit 1
+              ;;
+          esac
+          case "$AOSP_ONLY" in
+            true|false) ;;
+            *)
+              echo "aosp_only input must be true or false" >&2
+              exit 1
+              ;;
+          esac
+          if [[ "$AOSP_ONLY" == true && "$REQUIRE_GMS" == true ]]; then
+            echo "aosp_only and require_gms are mutually exclusive." >&2
+            exit 1
+          fi
+
+          log_file="${EVIDENCE_DIR}/build-android-guest.log"
+          mkdir -p "$EVIDENCE_DIR"
+          build_args=(
+            --aosp-root "$AOSP_ROOT"
+            --jobs "$requested_jobs"
+          )
+          if [[ "$AOSP_ONLY" == true ]]; then
+            # This is the installable Google-free distribution contract. Do
+            # not pass a bundle path or reuse a prior Google input implicitly.
+            build_args+=(--aosp-only)
+          elif [[ "$REQUIRE_GMS" == true ]]; then
+            build_args+=(--require-gms)
+          else
+            # The script requires Google by default. This input is the explicit
+            # opt-in for a root-only engineering build, never an implicit
+            # Store-capable profile or a second runtime image.
+            build_args+=(--development-without-google)
+          fi
+          set -o pipefail
+          "${GITHUB_WORKSPACE}/Scripts/build-android-guest.sh" "${build_args[@]}" \
+            2>&1 | tee "$log_file"
+
+      - name: Collect run context and console log
+        if: ${{ always() }}
+        shell: bash
+        env:
+          EVIDENCE_DIR: ${{ steps.resolve-root.outputs.evidence_dir }}
+          REQUIRE_GMS: ${{ inputs.require_gms }}
+        run: |
+          set -Eeuo pipefail
+
+          evidence_dir="${EVIDENCE_DIR:-${RUNNER_TEMP}/meomeoplayer-guest-evidence-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}}"
+          mkdir -p "$evidence_dir"
+          if [[ ! -f "${evidence_dir}/build-android-guest.log" ]]; then
+            printf '%s\n' 'Build step did not produce a console log.' \
+              > "${evidence_dir}/build-android-guest.log"
+          fi
+
+      - name: Collect successful guest provenance
+        if: ${{ steps.build.outcome == 'success' }}
+        shell: bash
+        env:
+          AOSP_ROOT: ${{ steps.resolve-root.outputs.aosp_root }}
+          PRODUCT_OUT: ${{ steps.resolve-root.outputs.product_out }}
+          EVIDENCE_DIR: ${{ steps.resolve-root.outputs.evidence_dir }}
+        run: |
+          set -Eeuo pipefail
+
+          evidence_dir="${EVIDENCE_DIR:?the run evidence directory was not resolved}"
+          product_out="${PRODUCT_OUT:?the product output directory was not resolved}"
+          [[ -d "$product_out" ]] || {
+            echo "product output directory is missing after a successful build: $product_out" >&2
+            exit 1
+          }
+
+          # Copy only the reviewable provenance/evidence files. Never upload
+          # the AOSP checkout, its .repo metadata, or arbitrary workspace data.
+          for filename in \
+              meomeoplayer-provenance.txt \
+              meomeoplayer-manifest.lock.xml \
+              meomeoplayer-source.sha256 \
+              meomeoplayer-artifacts.sha256 \
+              meomeoplayer-emulator-inputs.sha256; do
+            [[ -f "${product_out}/${filename}" ]] || {
+              echo "successful build did not produce ${filename}" >&2
+              exit 1
+            }
+            cp -- "${product_out}/${filename}" "${evidence_dir}/${filename}"
+          done
+
+          staged_gms="${AOSP_ROOT}/device/meomeo/meomeo_arm64/gms/meomeoplayer-gms-provenance.json"
+          if [[ "$REQUIRE_GMS" == true && -f "$staged_gms" ]]; then
+            cp -- "$staged_gms" "${evidence_dir}/meomeoplayer-gms-provenance.json"
+          fi
+
+      - name: Upload build evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: meomeoplayer-guest-build-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meomeoplayer-guest-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stage opt-in image artifacts
+        id: stage-images
+        if: ${{ steps.build.outcome == 'success' }}
+        shell: bash
+        env:
+          PRODUCT_OUT: ${{ steps.resolve-root.outputs.product_out }}
+          IMAGE_DIR: ${{ steps.resolve-root.outputs.image_dir }}
+          UPLOAD_IMAGES: ${{ inputs.upload_images }}
+          REQUIRE_GMS: ${{ inputs.require_gms }}
+          AOSP_ONLY: ${{ inputs.aosp_only }}
+        run: |
+          set -Eeuo pipefail
+
+          if [[ "$UPLOAD_IMAGES" == true && "$REQUIRE_GMS" == true ]]; then
+            echo "Refusing to stage guest images from a Google-enabled build." >&2
+            exit 1
+          fi
+          if [[ "$AOSP_ONLY" == true && "$REQUIRE_GMS" == true ]]; then
+            echo "Refusing an image stage with mutually exclusive aosp_only and require_gms inputs." >&2
+            exit 1
+          fi
+
+          case "$UPLOAD_IMAGES" in
+            false)
+              printf 'enabled=false\n' >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            true) ;;
+            *)
+              echo "upload_images input must be true or false" >&2
+              exit 1
+              ;;
+          esac
+
+          product_out="${PRODUCT_OUT:?the product output directory was not resolved}"
+          image_dir="${IMAGE_DIR:?the run image directory was not resolved}"
+          [[ -d "$product_out" ]] || {
+            echo "product output directory is missing after a successful build: $product_out" >&2
+            exit 1
+          }
+          mkdir -p "$image_dir"
+
+          # This list is intentionally explicit and matches the build script's
+          # artifact hash inventory. A missing optional QEMU variant is simply
+          # absent; no other product-output files are exposed.
+          for filename in \
+              boot.img \
+              ramdisk.img \
+              ramdisk-qemu.img \
+              system.img \
+              system-qemu.img \
+              vendor.img \
+              vendor-qemu.img \
+              product.img \
+              userdata.img \
+              super.img \
+              vbmeta.img \
+              kernel-ranchu \
+              sdk-repo-linux-system-images.zip; do
+            if [[ -f "${product_out}/${filename}" ]]; then
+              cp -- "${product_out}/${filename}" "${image_dir}/${filename}"
+            fi
+          done
+
+          # Keep the canonical emu_img_zip staging tree alongside the image
+          # roles. It contains boot inputs that cannot be reconstructed from
+          # raw images (VerifiedBootParams, advancedFeatures, encryption key,
+          # kernel command line, build.prop, NOTICE and data/).
+          if [[ -d "${product_out}/emulator" ]]; then
+            cp -a -- "${product_out}/emulator" "${image_dir}/emulator"
+          fi
+
+          if ! compgen -G "${image_dir}/*" > /dev/null; then
+            echo "upload_images was enabled but no known image artifact exists" >&2
+            exit 1
+          fi
+          printf 'enabled=true\n' >> "$GITHUB_OUTPUT"
+
+      - name: Upload opt-in image artifacts
+        if: ${{ always() && steps.stage-images.outcome == 'success' && steps.stage-images.outputs.enabled == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: meomeoplayer-guest-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meomeoplayer-guest-images-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 3

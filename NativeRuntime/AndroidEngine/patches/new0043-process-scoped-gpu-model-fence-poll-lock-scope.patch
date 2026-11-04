@@ -1,0 +1,749 @@
+--- a/host/include/gfxstream/host/guest_gpu_identity.h
++++ b/host/include/gfxstream/host/guest_gpu_identity.h
+@@ -1,15 +1,19 @@
+ // Copyright (C) 2026 MeoMeoPlayer contributors
+ //
+-// Shared helper for the gfxstream GLES identity boundary.  The candidate
+-// patch adds this private header next to the host include surface; it does not
+-// export a new runtime symbol.
++// Candidate-only process-scoped GLES identity selector for GPU0043.
++// This file is intentionally staged outside the product source tree until
++// the parent review and native build gates are complete.
+ 
+ #pragma once
+ 
+ #include <cstddef>
+ #include <cstdint>
+ #include <cstdio>
++#include <limits>
++#include <optional>
+ #include <string>
++#include <string_view>
++#include <vector>
+ 
+ #include "gfxstream/system/System.h"
+ 
+@@ -17,8 +21,16 @@
+ 
+ constexpr size_t kRendererMaximumBytes = 255;
+ constexpr size_t kVendorMaximumBytes = 128;
++constexpr size_t kProcessNameMaximumBytes = 255;
++constexpr size_t kTargetPackageMaximumNameBytes = 255;
++constexpr size_t kTargetPackagesMaximumCount = 32;
++constexpr size_t kTargetPackagesMaximumBytes = 4096;
++constexpr std::string_view kIdentityScopeValue = "android-package-list";
+ 
+-namespace {
++enum class Label {
++    Renderer,
++    Vendor,
++};
+ 
+ struct Overrides {
+     std::string renderer;
+@@ -27,21 +39,43 @@
+     bool vendorEnabled = false;
+ };
+ 
+-}  // namespace
++struct Registry {
++    Overrides custom;
++    std::vector<std::string> targetPackages;
++};
+ 
+-enum class Label {
+-    Renderer,
+-    Vendor,
++struct ProcessIdentity {
++    uint64_t puid = 0;
++    std::string rawName;
++    std::string packageName;
+ };
+ 
++struct Selection {
++    bool custom = false;
++    Overrides values;
++};
++
++struct SelectionLatch {
++    bool latched = false;
++    Overrides selected;
++
++    void reset() {
++        latched = false;
++        selected = {};
++    }
++
++    const Overrides& latch(const Registry& registry,
++                            uint64_t puid,
++                            std::string_view processName);
++};
++
+ static inline bool isContinuationByte(uint8_t byte) {
+     return (byte & 0xc0u) == 0x80u;
+ }
+ 
+-// GL identity labels are UTF-8 strings.  Keep printable Unicode, but reject
++// GL identity labels are UTF-8 strings. Keep printable Unicode, but reject
+ // C0/C1 controls, DEL, Unicode line separators, malformed sequences, and
+-// values outside the scalar range.  The byte caps are part of the environment
+-// contract and are intentionally checked before the value reaches snprintf.
++// values outside the scalar range.
+ static inline bool isPrintableUTF8(const std::string& value, size_t maximumBytes) {
+     if (value.empty() || value.size() > maximumBytes) {
+         return false;
+@@ -108,17 +142,225 @@
+     return result;
+ }
+ 
+-static inline Overrides readFromEnvironment() {
+-    return fromValues(
++static inline bool isNameChar(char value) {
++    return (value >= 'a' && value <= 'z') ||
++           (value >= 'A' && value <= 'Z') ||
++           (value >= '0' && value <= '9') ||
++           value == '_';
++}
++
++static inline bool isNameSegment(std::string_view value, bool requireLetterFirst = false) {
++    if (value.empty()) {
++        return false;
++    }
++    const char first = value.front();
++    const bool letterFirst =
++            (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z');
++    if (requireLetterFirst ? !letterFirst : !isNameChar(first)) {
++        return false;
++    }
++    for (char current : value) {
++        if (!isNameChar(current)) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// The guest process name is treated as an Android process identifier. The
++// base package is matched exactly; an optional single ":service" suffix is
++// allowed and is removed only for matching.
++static inline bool isValidBasePackage(std::string_view value) {
++    if (value.empty() || value.size() > kTargetPackageMaximumNameBytes) {
++        return false;
++    }
++
++    const size_t firstSeparator = value.find('.');
++    if (firstSeparator == std::string_view::npos ||
++        !isNameSegment(value.substr(0, firstSeparator), true)) {
++        return false;
++    }
++
++    size_t start = firstSeparator + 1;
++    while (start <= value.size()) {
++        const size_t end = value.find('.', start);
++        const size_t length = end == std::string_view::npos ? value.size() - start
++                                                             : end - start;
++        if (!isNameSegment(value.substr(start, length))) {
++            return false;
++        }
++        if (end == std::string_view::npos) {
++            return true;
++        }
++        start = end + 1;
++    }
++    return false;
++}
++
++static inline bool isValidProcessName(std::string_view value) {
++    if (value.empty() || value.size() > kProcessNameMaximumBytes) {
++        return false;
++    }
++
++    const size_t separator = value.find(':');
++    const std::string_view base =
++        separator == std::string_view::npos ? value : value.substr(0, separator);
++    if (!isValidBasePackage(base)) {
++        return false;
++    }
++    if (separator == std::string_view::npos) {
++        return true;
++    }
++
++    const std::string_view suffix = value.substr(separator + 1);
++    return !suffix.empty() && suffix.find(':') == std::string_view::npos &&
++           isNameSegment(suffix);
++}
++
++// The wire parser only validates the bounded NUL-terminated transport value.
++// Android also reports non-package render clients such as system_server and
++// surfaceflinger. Package grammar is applied later by parseProcessIdentity so
++// those names remain available for RenderThreadInfo diagnostics but cannot
++// select a package-scoped profile.
++static inline std::optional<std::string> parseWireProcessName(
++        const char* value, size_t valueSize) {
++    if (!value || valueSize < 2 || valueSize > kProcessNameMaximumBytes + 1 ||
++        value[valueSize - 1] != '\0') {
++        return std::nullopt;
++    }
++
++    for (size_t index = 0; index + 1 < valueSize; ++index) {
++        if (value[index] == '\0') {
++            return std::nullopt;
++        }
++    }
++
++    std::string name(value, valueSize - 1);
++    if (!isPrintableUTF8(name, kProcessNameMaximumBytes)) {
++        return std::nullopt;
++    }
++    return name;
++}
++
++static inline std::optional<ProcessIdentity> parseProcessIdentity(
++        uint64_t puid, std::string_view processName) {
++    if (puid == 0 || puid == std::numeric_limits<uint64_t>::max() ||
++        !isValidProcessName(processName)) {
++        return std::nullopt;
++    }
++
++    const size_t separator = processName.find(':');
++    const std::string_view packageName =
++        separator == std::string_view::npos ? processName : processName.substr(0, separator);
++
++    ProcessIdentity identity;
++    identity.puid = puid;
++    identity.rawName = std::string(processName);
++    identity.packageName = std::string(packageName);
++    return identity;
++}
++
++static inline std::vector<std::string> parseTargetPackages(
++        const std::string& encodedTargets) {
++    std::vector<std::string> targets;
++    if (encodedTargets.empty()) {
++        return targets;
++    }
++    if (encodedTargets.size() > kTargetPackagesMaximumBytes) {
++        return {};
++    }
++
++    std::string_view previous;
++    size_t start = 0;
++    while (start <= encodedTargets.size()) {
++        if (targets.size() >= kTargetPackagesMaximumCount) {
++            return {};
++        }
++        const size_t end = encodedTargets.find(':', start);
++        const size_t length = end == std::string::npos ? encodedTargets.size() - start
++                                                        : end - start;
++        const std::string_view target(encodedTargets.data() + start, length);
++        if (!isValidBasePackage(target) ||
++            (!previous.empty() && target <= previous)) {
++            return {};
++        }
++        targets.emplace_back(target);
++        previous = targets.back();
++        if (end == std::string::npos) {
++            break;
++        }
++        start = end + 1;
++    }
++    return targets;
++}
++
++static inline Registry registryFromValues(
++        const std::string& renderer,
++        const std::string& vendor,
++        const std::string& encodedTargets,
++        std::string_view identityScope = kIdentityScopeValue) {
++    Registry registry;
++    registry.custom = fromValues(renderer, vendor);
++    if (identityScope == kIdentityScopeValue) {
++        registry.targetPackages = parseTargetPackages(encodedTargets);
++    }
++    return registry;
++}
++
++static inline Registry registryFromEnvironment() {
++    return registryFromValues(
+         gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_GUEST_GPU_RENDERER"),
+-        gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_GUEST_GPU_VENDOR"));
++        gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_GUEST_GPU_VENDOR"),
++        gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_GUEST_GPU_TARGET_PACKAGES"),
++        gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_GUEST_GPU_IDENTITY_SCOPE"));
+ }
+ 
++// Compatibility helper for the GPU0041 isolated contract probe. Production
++// GPU0043 code must use registryFromEnvironment and selectForProcess.
+ static inline const Overrides& snapshot() {
+-    static const Overrides overrides = readFromEnvironment();
++    static const Overrides overrides = fromValues(
++        gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_GUEST_GPU_RENDERER"),
++        gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_GUEST_GPU_VENDOR"));
+     return overrides;
+ }
+ 
++static inline const Registry& registrySnapshot() {
++    static const Registry registry = registryFromEnvironment();
++    return registry;
++}
++
++static inline Selection selectForProcess(const Registry& registry,
++                                         uint64_t puid,
++                                         std::string_view processName) {
++    Selection result;
++    const auto identity = parseProcessIdentity(puid, processName);
++    if (!identity.has_value()) {
++        return result;
++    }
++
++    for (const std::string& target : registry.targetPackages) {
++        if (target == identity->packageName) {
++            result.values = registry.custom;
++            result.custom = result.values.rendererEnabled || result.values.vendorEnabled;
++            return result;
++        }
++    }
++    return result;
++}
++
++inline const Overrides& SelectionLatch::latch(const Registry& registry,
++                                              uint64_t puid,
++                                              std::string_view processName) {
++    if (!latched) {
++        latched = true;
++        const Selection selection = selectForProcess(registry, puid, processName);
++        if (selection.custom) {
++            selected = selection.values;
++        }
++    }
++    return selected;
++}
++
+ static inline void apply(Label label, std::string& value, const Overrides& overrides) {
+     if (label == Label::Renderer && overrides.rendererEnabled) {
+         value = overrides.renderer;
+@@ -128,8 +370,7 @@
+ }
+ 
+ // This is the exact negative-length / NUL-terminated response contract used
+-// by rcGetGLString.  Keeping it here lets the candidate probe exercise the
+-// helper that production code calls, rather than a copy of its behavior.
++// by rcGetGLString.
+ static inline int copyForGLQuery(const std::string& value, void* buffer, int bufferSize) {
+     const int nextBufferSize = static_cast<int>(value.size()) + 1;
+     if (!buffer || nextBufferSize > bufferSize) {
+--- a/host/render_control.cpp
++++ b/host/render_control.cpp
+@@ -267,7 +267,42 @@
+ static const char kHWCColorTransform[] = "ANDROID_EMU_hwc_color_transform";
+ 
+ static constexpr const uint64_t kInvalidPUID = std::numeric_limits<uint64_t>::max();
++
++struct GpuIdentityQueryState {
++    bool puidKnown = false;
++    uint64_t puid = 0;
++    guest_gpu_identity::SelectionLatch selection;
++};
++
++static thread_local GpuIdentityQueryState sGpuIdentityQueryState;
++
++static void resetGpuIdentityQueryState() {
++    sGpuIdentityQueryState = {};
++
++    // rcSetPuid marks a new render-control connection. Clear the old
++    // metadata before the connection's first query so a missing metadata
++    // message cannot inherit the previous guest process name.
++    if (RenderThreadInfo* tInfo = RenderThreadInfo::get()) {
++        tInfo->m_processName.reset();
++    }
++}
++
++static const guest_gpu_identity::Overrides& gpuIdentityForCurrentQuery() {
++    if (!sGpuIdentityQueryState.selection.latched) {
++        RenderThreadInfo* tInfo = RenderThreadInfo::get();
++        const std::string_view processName =
++                tInfo && tInfo->m_processName.has_value()
++                ? std::string_view(*tInfo->m_processName)
++                : std::string_view();
++        sGpuIdentityQueryState.selection.latch(
++                guest_gpu_identity::registrySnapshot(),
++                sGpuIdentityQueryState.puidKnown ? sGpuIdentityQueryState.puid : 0,
++                processName);
++    }
+ 
++    return sGpuIdentityQueryState.selection.selected;
++}
++
+ static void rcTriggerWait(uint64_t glsync_ptr,
+                           uint64_t thread_ptr,
+                           uint64_t timeline);
+@@ -443,12 +478,17 @@
+     // Keep this override deliberately at the host-side GL query boundary.
+     // The guest's two-query protocol still receives the same length and
+     // buffer contract, while all capability and version queries retain the
+-    // real Host GPU values.
+-    const auto& gpuIdentity = guest_gpu_identity::snapshot();
+-    if (name == GL_RENDERER) {
+-        guest_gpu_identity::apply(guest_gpu_identity::Label::Renderer, glStr, gpuIdentity);
+-    } else if (name == GL_VENDOR) {
+-        guest_gpu_identity::apply(guest_gpu_identity::Label::Vendor, glStr, gpuIdentity);
++    // real Host GPU values. The selection is latched on the first identity
++    // query for this render-control connection.
++    if (name == GL_RENDERER || name == GL_VENDOR) {
++        const auto& gpuIdentity = gpuIdentityForCurrentQuery();
++        if (name == GL_RENDERER) {
++            guest_gpu_identity::apply(
++                    guest_gpu_identity::Label::Renderer, glStr, gpuIdentity);
++        } else {
++            guest_gpu_identity::apply(
++                    guest_gpu_identity::Label::Vendor, glStr, gpuIdentity);
++        }
+     }
+ 
+     const gfxstream::host::FeatureSet& features = fb->getFeatures();
+@@ -1230,13 +1270,24 @@
+ }
+ 
+ static void rcSetPuid(uint64_t puid) {
++    // A process-pipe connection can reuse the host decoder thread. Reset only
++    // the TLS selection state; RenderThreadInfo remains the ABI-stable source
++    // of the guest PUID and process name.
++    resetGpuIdentityQueryState();
++
+     if (puid == kInvalidPUID) {
++        // Keep the TLS PUID fence false. The RenderThreadInfo PUID may still
++        // contain a previous connection's value when the decoder thread is
++        // reused, so it must not be used for profile selection.
+         // The host process pipe implementation (GLProcessPipe) has been updated
+         // to not generate a unique pipe id when running with virtio gpu and
+         // instead send -1 to the guest. Ignore those requests as the PUID will
+         // instead be the virtio gpu context id.
+         return;
+     }
++
++    sGpuIdentityQueryState.puidKnown = true;
++    sGpuIdentityQueryState.puid = puid;
+ 
+     RenderThreadInfo *tInfo = RenderThreadInfo::get();
+     tInfo->m_puid = puid;
+@@ -1639,14 +1690,26 @@
+ }
+ 
+ static void rcSetProcessMetadata(char* key, RenderControlByte* valuePtr, uint32_t valueSize) {
+-    RenderThreadInfo* tInfo = RenderThreadInfo::get();
+-    if (strcmp(key, "process_name") == 0) {
+-        // We know this is a c formatted string
+-        tInfo->m_processName = std::string((char*) valuePtr);
++    if (!key || strcmp(key, "process_name") != 0) {
++        return;
++    }
+ 
+-        GFXSTREAM_TRACE_NAME_TRACK(GFXSTREAM_TRACE_TRACK_FOR_CURRENT_THREAD(),
+-                                   *tInfo->m_processName);
++    RenderThreadInfo* tInfo = RenderThreadInfo::get();
++    if (!tInfo) {
++        return;
+     }
++
++    const auto processName = guest_gpu_identity::parseWireProcessName(
++            reinterpret_cast<const char*>(valuePtr), valueSize);
++    if (!processName.has_value()) {
++        // Invalid metadata must never inherit an earlier process identity.
++        tInfo->m_processName.reset();
++        return;
++    }
++
++    tInfo->m_processName = *processName;
++    GFXSTREAM_TRACE_NAME_TRACK(GFXSTREAM_TRACE_TRACK_FOR_CURRENT_THREAD(),
++                               *tInfo->m_processName);
+ }
+ 
+ static int rcGetHostExtensionsString(uint32_t bufferSize, void* buffer) {
+--- a/host/meomeo_iosurface_capture.cpp
++++ b/host/meomeo_iosurface_capture.cpp
+@@ -16,6 +16,7 @@
+ 
+ #include <CoreFoundation/CoreFoundation.h>
+ 
++#include <algorithm>
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+@@ -622,6 +623,10 @@
+                 work.metadata.slot = static_cast<uint32_t>(slotIndex);
+                 work.metadata.generation = slot.generation;
+                 work.metadata.sequence = m_nextSequence.fetch_add(1, std::memory_order_relaxed);
++                // Keep the active sequence on the slot while the fence is
++                // pending so completion/recycle checks can reject stale work
++                // after the EGL call returns.
++                slot.sequence = work.metadata.sequence;
+                 work.metadata.request_id = work.event.request_id;
+                 work.abandonRequested = slot.abandonRequested;
+                 m_pendingRequest.valid = false;
+@@ -1162,62 +1167,112 @@
+         }
+     }
+ 
++    bool slotOwnsFenceLocked(const PendingFence& fence) const {
++        if (fence.slot >= m_slots.size() ||
++            fence.metadata.slot != static_cast<uint32_t>(fence.slot)) {
++            return false;
++        }
++        const Slot& slot = m_slots[fence.slot];
++        return slot.generation == fence.metadata.generation &&
++               slot.sequence == fence.metadata.sequence &&
++               (slot.state == SlotState::Producing ||
++                slot.state == SlotState::Quarantined);
++    }
++
+     void pollFences() {
++        // Snapshot fence identities under m_mutex, then wait without holding it.
++        // eglClientWaitSyncKHR(timeout=0) can still enter the translator's
++        // graphics-driver/ANGLE locks; keeping the transport mutex held here
++        // stalls submit, ACK/ABANDON handling, and peer liveness.
++        struct FenceIdentity {
++            size_t slot = 0;
++            uint64_t generation = 0;
++            uint64_t sequence = 0;
++            EGLSyncKHR fence = EGL_NO_SYNC_KHR;
++        };
++
++        std::vector<FenceIdentity> pending;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            pending.reserve(m_fences.size());
++            for (const PendingFence& fence : m_fences) {
++                if (fence.waitFailed || fence.fence == EGL_NO_SYNC_KHR ||
++                    fence.slot >= m_slots.size() || !slotOwnsFenceLocked(fence)) {
++                    continue;
++                }
++                pending.push_back({fence.slot, fence.metadata.generation,
++                                   fence.metadata.sequence, fence.fence});
++            }
++        }
++
+         std::vector<PendingFence> ready;
+-        const auto now = std::chrono::steady_clock::now();
+-        {
+-            std::lock_guard<std::mutex> lock(m_mutex);
+-            for (auto it = m_fences.begin(); it != m_fences.end();) {
+-                if (it->waitFailed) {
+-                    // GL_WAIT_FAILED cannot establish GPU completion.  Keep
+-                    // the sync and its IOSurface quarantined, but do not call
+-                    // through the translator every 2 ms forever; a missing
+-                    // current context or a permanently invalid handle would
+-                    // otherwise produce an unbounded error stream.
+-                    ++it;
+-                    continue;
+-                }
+-                const EGLint result = s_egl.eglClientWaitSyncKHR(
+-                    m_display, it->fence, 0, static_cast<EGLTimeKHR>(0));
+-                if (result == EGL_CONDITION_SATISFIED_KHR) {
+-                    ready.push_back(*it);
+-                    it = m_fences.erase(it);
+-                    continue;
+-                }
+-                if (result == EGL_FALSE || now >= it->deadline) {
+-                    // Reply once so the host request cannot remain blocked,
+-                    // but retain the fence and its slot.  Until EGL confirms
+-                    // completion, recycling the IOSurface could race ANGLE's
+-                    // GPU write.  The slot is therefore quarantined and will
+-                    // only return to Free after a later signalled poll.
+-                    if (!it->noFrameReplied) {
+-                        PendingFence& fence = *it;
+-                        fence.noFrameReplied = true;
+-                        if (result == EGL_FALSE) {
+-                            fence.waitFailed = true;
+-                            ++m_fenceFailures;
+-                            GFXSTREAM_WARNING(
+-                                "EGL IOSurface fence wait failed; slot %zu is quarantined "
+-                                "until transport teardown",
+-                                fence.slot);
+-                        }
+-                        if (now >= it->deadline) {
+-                            ++m_fenceTimeouts;
+-                        }
+-                        if (fence.event.kind != MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT) {
+-                            m_fairness.normalCompleted();
+-                        }
+-                        m_slots[fence.slot].state = SlotState::Quarantined;
+-                        const mm_surface_server_event_t event = fence.event;
+-                        // The transport call is made below, outside the lock.
+-                        // A copy is kept in the local list only for this reply.
+-                        fence.event.reply_port = MACH_PORT_NULL;
+-                        m_quarantinedReplies.push_back(event);
++        for (const FenceIdentity& identity : pending) {
++            // Do not start another driver wait after teardown has begun.  A
++            // stop racing the snapshot may already have moved this entry into
++            // quarantine; the retained handle will be finalized after join.
++            if (m_stopping.load(std::memory_order_acquire)) {
++                break;
++            }
++            // The EGL call is deliberately outside m_mutex.  The worker thread
++            // remains the only thread that waits on or destroys these syncs.
++            const EGLint result = s_egl.eglClientWaitSyncKHR(
++                m_display, identity.fence, 0, static_cast<EGLTimeKHR>(0));
++            const auto completionNow = std::chrono::steady_clock::now();
++
++            std::lock_guard<std::mutex> lock(m_mutex);
++            auto it = std::find_if(
++                m_fences.begin(), m_fences.end(),
++                [&identity](const PendingFence& fence) {
++                    return fence.slot == identity.slot &&
++                           fence.metadata.generation == identity.generation &&
++                           fence.metadata.sequence == identity.sequence &&
++                           fence.fence == identity.fence;
++                });
++            if (it == m_fences.end() || !slotOwnsFenceLocked(*it)) {
++                // stopWorker() may have moved the entry into its quarantine
++                // list while this worker was outside the lock.  A changed
++                // generation/sequence likewise means this wait cannot touch a
++                // recycled slot or destroy a fence it no longer owns.
++                continue;
++            }
++
++            if (result == EGL_CONDITION_SATISFIED_KHR) {
++                // Transfer ownership while the identity is protected.  No
++                // deque iterator survives the unlock; publish() receives the
++                // worker-owned value below.
++                ready.push_back(std::move(*it));
++                m_fences.erase(it);
++                continue;
++            }
++
++            if (result == EGL_FALSE || completionNow >= it->deadline) {
++                // Keep the fence and its slot quarantined until a later
++                // signalled poll or teardown.  Only a proven signalled result
++                // may permit recycle/destruction.
++                if (!it->noFrameReplied) {
++                    PendingFence& fence = *it;
++                    fence.noFrameReplied = true;
++                    if (result == EGL_FALSE) {
++                        fence.waitFailed = true;
++                        ++m_fenceFailures;
++                        GFXSTREAM_WARNING(
++                            "EGL IOSurface fence wait failed; slot %zu is quarantined "
++                            "until transport teardown",
++                            fence.slot);
+                     }
+-                    ++it;
+-                    continue;
+-                }
+-                ++it;
++                    if (completionNow >= it->deadline) {
++                        ++m_fenceTimeouts;
++                    }
++                    if (fence.event.kind != MM_SURFACE_SERVER_EVENT_REQUEST_CURRENT) {
++                        m_fairness.normalCompleted();
++                    }
++                    m_slots[fence.slot].state = SlotState::Quarantined;
++                    const mm_surface_server_event_t event = fence.event;
++                    // The transport call runs after this lock scope.  The
++                    // copied event has no reply right in the retained fence.
++                    fence.event.reply_port = MACH_PORT_NULL;
++                    m_quarantinedReplies.push_back(event);
++                }
+             }
+         }
+ 
+@@ -1251,6 +1306,33 @@
+     }
+ 
+     void publish(PendingFence& fence) {
++        // pollFences moved this entry out of m_fences only after validating its
++        // identity.  Revalidate before destroying the sync and before touching
++        // the IOSurface because a concurrent stop/quarantine path may have
++        // changed ownership while the worker was outside m_mutex.
++        bool staleCompletion = false;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            staleCompletion = !slotOwnsFenceLocked(fence);
++            if (!staleCompletion) {
++                fence.abandonRequested =
++                    fence.abandonRequested || m_slots[fence.slot].abandonRequested;
++            }
++        }
++        if (staleCompletion) {
++            GFXSTREAM_WARNING(
++                "Dropping stale IOSurface fence completion for slot %zu", fence.slot);
++            replyNoFrame(fence.event);
++            // The completion result was EGL_CONDITION_SATISFIED_KHR, so this
++            // worker-owned sync can be destroyed even though its slot identity
++            // is no longer current.
++            if (fence.fence != EGL_NO_SYNC_KHR) {
++                s_egl.eglDestroySyncKHR(m_display, fence.fence);
++                fence.fence = EGL_NO_SYNC_KHR;
++            }
++            return;
++        }
++
+         if (fence.fence != EGL_NO_SYNC_KHR) {
+             s_egl.eglDestroySyncKHR(m_display, fence.fence);
+             fence.fence = EGL_NO_SYNC_KHR;
+@@ -1265,15 +1347,51 @@
+                 replyNoFrame(fence.event);
+             }
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            releaseSlotLocked(m_slots[fence.slot]);
++            if (slotOwnsFenceLocked(fence)) {
++                releaseSlotLocked(m_slots[fence.slot]);
++            }
+             return;
+         }
+ 
+-        mach_port_t surfacePort = IOSurfaceCreateMachPort(m_slots[fence.slot].surface);
++        IOSurfaceRef surface = nullptr;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            if (!slotOwnsFenceLocked(fence)) {
++                staleCompletion = true;
++            } else {
++                surface = m_slots[fence.slot].surface;
++                if (surface != nullptr) {
++                    CFRetain(surface);
++                }
++            }
++        }
++        if (staleCompletion || surface == nullptr) {
++            GFXSTREAM_WARNING(
++                "Dropping IOSurface fence completion without an owned surface for slot %zu",
++                fence.slot);
++            replyNoFrame(fence.event);
++            if (surface != nullptr) {
++                CFRelease(surface);
++            } else if (!staleCompletion) {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                if (slotOwnsFenceLocked(fence)) {
++                    releaseSlotLocked(m_slots[fence.slot]);
++                }
++            }
++            return;
++        }
++
++        // Retaining the CoreFoundation surface across the unlocked Mach-port
++        // conversion makes the surface lifetime explicit even if a future
++        // release path is added concurrently.
++        mach_port_t surfacePort = IOSurfaceCreateMachPort(surface);
++        CFRelease(surface);
+         if (surfacePort == MACH_PORT_NULL) {
+             replyNoFrame(fence.event);
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            releaseSlotLocked(m_slots[fence.slot]);
++            if (slotOwnsFenceLocked(fence)) {
++                releaseSlotLocked(m_slots[fence.slot]);
++            }
+             return;
+         }
+ 
+@@ -1301,6 +1419,11 @@
+         uint64_t residentBytes = 0;
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
++            if (!slotOwnsFenceLocked(fence)) {
++                // The reply path consumed the event, but an ownership change
++                // means this completion must not mutate a newer slot owner.
++                return;
++            }
+             Slot& slot = m_slots[fence.slot];
+             if (result == MM_SURFACE_RESULT_OK) {
+                 slot.state = SlotState::Leased;

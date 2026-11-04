@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Observed telemetry — never an editable configuration patch",
+  "type": "object",
+  "properties": {
+    "android_image_model": {
+      "type": "object",
+      "properties": {
+        "guest_abi": {
+          "enum": [
+            "arm64-v8a",
+            "unknown",
+            "incompatible"
+          ],
+          "title": "ABI guest thực tế",
+          "description": "Hiển thị ABI image thật.",
+          "default": "arm64-v8a",
+          "x-setting-id": "guest_abi",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "guest_page_size": {
+          "anyOf": [
+            {
+              "enum": [
+                "4KiB",
+                "16KiB",
+                "unknown"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Page size guest thực tế",
+          "description": "Hiển thị page size kernel/image.",
+          "default": null,
+          "x-setting-id": "guest_page_size",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "security_patch_level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Android security patch level",
+          "description": "Hiển thị patch level của image.",
+          "default": null,
+          "x-setting-id": "security_patch_level",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "verified_boot_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "green",
+                "yellow",
+                "orange",
+                "red",
+                "unknown"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Verified Boot state",
+          "description": "Hiển thị boot state thật.",
+          "default": null,
+          "x-setting-id": "verified_boot_state",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "device_model_profile": {
+      "type": "object",
+      "properties": {
+        "device_profile_origin": {
+          "enum": [
+            "synthetic_profile",
+            "image_derived",
+            "actual_oem_image",
+            "unknown"
+          ],
+          "title": "Nguồn profile",
+          "description": "Cho biết profile mô phỏng hay image-derived.",
+          "default": "synthetic_profile",
+          "x-setting-id": "device_profile_origin",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "effective_app_device_profile": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Device profile hiệu lực theo app",
+          "description": "Hiển thị profile và giá trị device hiệu lực sau khi resolve package mapping.",
+          "default": null,
+          "x-setting-id": "effective_app_device_profile",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "identity_telephony": {
+      "type": "object",
+      "properties": {
+        "external_identifier_status": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trạng thái identifier từ provider bên ngoài",
+          "description": "Báo cáo SSAID, GSF Android ID, App Set ID, GAID/Advertising ID và app SDK/FID theo provider/scope; phân biệt giá trị read-only với IdentityBundle hardware.",
+          "default": null,
+          "x-setting-id": "external_identifier_status",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "play_integrity_status": {
+      "type": "object",
+      "properties": {
+        "integrity_verdict_capture": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Payload verdict xác minh",
+          "description": "Hiển thị payload sau server/probe verify.",
+          "default": null,
+          "x-setting-id": "integrity_verdict_capture",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "device_recognition_verdict": {
+          "enum": [
+            "MEETS_DEVICE_INTEGRITY",
+            "MEETS_BASIC_INTEGRITY",
+            "MEETS_VIRTUAL_INTEGRITY",
+            "blank",
+            "unknown"
+          ],
+          "title": "Device recognition verdict",
+          "description": "Hiển thị label Google trả về.",
+          "default": "unknown",
+          "x-setting-id": "device_recognition_verdict",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "app_recognition_verdict": {
+          "enum": [
+            "PLAY_RECOGNIZED",
+            "UNRECOGNIZED_VERSION",
+            "UNEVALUATED",
+            "unknown"
+          ],
+          "title": "App recognition verdict",
+          "description": "Hiển thị app có được Play nhận diện.",
+          "default": "unknown",
+          "x-setting-id": "app_recognition_verdict",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "app_license_verdict": {
+          "enum": [
+            "LICENSED",
+            "UNLICENSED",
+            "UNEVALUATED",
+            "unknown"
+          ],
+          "title": "App license verdict",
+          "description": "Hiển thị entitlement từ Google.",
+          "default": "unknown",
+          "x-setting-id": "app_license_verdict",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "play_protect_certification": {
+          "enum": [
+            "certified",
+            "not_certified",
+            "unknown"
+          ],
+          "title": "Play Protect certification",
+          "description": "Hiển thị certification quan sát được.",
+          "default": "unknown",
+          "x-setting-id": "play_protect_certification",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "hardware_key_attestation_status": {
+          "enum": [
+            "verified",
+            "unavailable",
+            "failed",
+            "unknown"
+          ],
+          "title": "Hardware key attestation",
+          "description": "Hiển thị chain/security level nếu query thật.",
+          "default": "unknown",
+          "x-setting-id": "hardware_key_attestation_status",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "widevine_security_level": {
+          "enum": [
+            "L1",
+            "L3",
+            "unavailable",
+            "unknown"
+          ],
+          "title": "Widevine security level",
+          "description": "Hiển thị DRM level nếu query/license trả về.",
+          "default": "unknown",
+          "x-setting-id": "widevine_security_level",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "garena_lienquan_acceptance": {
+          "enum": [
+            "accepted",
+            "rejected",
+            "unknown"
+          ],
+          "title": "Garena Liên Quân acceptance",
+          "description": "Ghi nhận kết quả publisher/session thực tế.",
+          "default": "unknown",
+          "x-setting-id": "garena_lienquan_acceptance",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "graphics_rendering": {
+      "type": "object",
+      "properties": {
+        "game_reported_fps_status": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "FPS game báo cáo",
+          "description": "Hiển thị FPS game/overlay báo cáo.",
+          "default": null,
+          "x-setting-id": "game_reported_fps_status",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "adb_debug_logs": {
+      "type": "object",
+      "properties": {
+        "adb_root_status": {
+          "enum": [
+            "available",
+            "unavailable",
+            "unknown"
+          ],
+          "title": "ADB root status",
+          "description": "Kết quả adb root thật.",
+          "default": "unknown",
+          "x-setting-id": "adb_root_status",
+          "x-apply-phase": "readonly",
+          "x-support-status": "proposed_implementable",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "mac_integration": {
+      "type": "object",
+      "properties": {
+        "virtualization_entitlement_status": {
+          "enum": [
+            "granted",
+            "missing",
+            "unknown"
+          ],
+          "title": "Virtualization entitlement",
+          "description": "Hiển thị entitlement thật.",
+          "default": "unknown",
+          "x-setting-id": "virtualization_entitlement_status",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "host_input_permission": {
+          "enum": [
+            "granted",
+            "missing",
+            "unknown"
+          ],
+          "title": "Host input permission",
+          "description": "Hiển thị quyền mouse/global hotkey.",
+          "default": "unknown",
+          "x-setting-id": "host_input_permission",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        },
+        "camera_mic_permission_status": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": true,
+              "x-object-contract": "Detailed fields and semantic rules are in structure records and identity-bundle.schema.json; not all objects are fully closed schemas yet."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Camera/mic permission",
+          "description": "Hiển thị quyền media host.",
+          "default": null,
+          "x-setting-id": "camera_mic_permission_status",
+          "x-apply-phase": "readonly",
+          "x-support-status": "external_dependency",
+          "x-semantic-constraints": [],
+          "readOnly": true
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "required": [],
+  "additionalProperties": false,
+  "readOnly": true,
+  "x-status": "design_only"
+}

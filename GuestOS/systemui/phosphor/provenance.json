@@ -1,0 +1,256 @@
+{
+  "entries": [
+    {
+      "phosphor": "gear-bold.svg",
+      "resource": "ic_settings.xml",
+      "source_sha256": "b70f71ce6d08d59ee13575d7278737ff6dc2011adb5d126c9090641bc783fdd2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/gear-bold.svg",
+      "vector_sha256": "4aea7d4259190a9826ae03ec8092867230fdd171490d2bfe05631986f58a79c9"
+    },
+    {
+      "phosphor": "gear-bold.svg",
+      "resource": "ic_settings_24dp.xml",
+      "source_sha256": "b70f71ce6d08d59ee13575d7278737ff6dc2011adb5d126c9090641bc783fdd2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/gear-bold.svg",
+      "vector_sha256": "4aea7d4259190a9826ae03ec8092867230fdd171490d2bfe05631986f58a79c9"
+    },
+    {
+      "phosphor": "gear-bold.svg",
+      "resource": "ic_qs_footer_settings.xml",
+      "source_sha256": "b70f71ce6d08d59ee13575d7278737ff6dc2011adb5d126c9090641bc783fdd2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/gear-bold.svg",
+      "vector_sha256": "4aea7d4259190a9826ae03ec8092867230fdd171490d2bfe05631986f58a79c9"
+    },
+    {
+      "phosphor": "power-bold.svg",
+      "resource": "ic_qs_footer_power.xml",
+      "source_sha256": "7abd3ef7de1a44aab43d98b395013ae91058a969bb6ced2a31642815ffa571b2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/power-bold.svg",
+      "vector_sha256": "cb7d7a7723239ddce0dc59cd1eff9a0e6eedf5ba0b8f3f8fb45c25bf56d57e01"
+    },
+    {
+      "phosphor": "info-bold.svg",
+      "resource": "ic_qs_footer_info.xml",
+      "source_sha256": "b8241eb546c8764cda301e10c63fc2a9c52c36d75a568832ef7244cb10d15d9b",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/info-bold.svg",
+      "vector_sha256": "f312d538ed6d07dd341d358230ed9fed010a2e8fa51593a9143aae2d972f6c32"
+    },
+    {
+      "phosphor": "plus-bold.svg",
+      "resource": "ic_qs_plus.xml",
+      "source_sha256": "3d20a4b2e00657baeb922bed94f13fbfa288968b738991d047dd252cb64005d8",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/plus-bold.svg",
+      "vector_sha256": "d2348aae8d7131085187cd679b194731ed81fac0d0c55f70150066d3f5dcdadf"
+    },
+    {
+      "phosphor": "minus-bold.svg",
+      "resource": "ic_qs_minus.xml",
+      "source_sha256": "f9be4875a49d6bc9931891127335a396beacb420c7076e068abd9e1505348396",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/minus-bold.svg",
+      "vector_sha256": "e597ab2b140b0d91594a506460e06cf30da7c54884ad5651b443bf3dff03f64c"
+    },
+    {
+      "phosphor": "plus-bold.svg",
+      "resource": "ic_add.xml",
+      "source_sha256": "3d20a4b2e00657baeb922bed94f13fbfa288968b738991d047dd252cb64005d8",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/plus-bold.svg",
+      "vector_sha256": "d2348aae8d7131085187cd679b194731ed81fac0d0c55f70150066d3f5dcdadf"
+    },
+    {
+      "phosphor": "minus-bold.svg",
+      "resource": "ic_remove.xml",
+      "source_sha256": "f9be4875a49d6bc9931891127335a396beacb420c7076e068abd9e1505348396",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/minus-bold.svg",
+      "vector_sha256": "e597ab2b140b0d91594a506460e06cf30da7c54884ad5651b443bf3dff03f64c"
+    },
+    {
+      "phosphor": "x-bold.svg",
+      "resource": "ic_close.xml",
+      "source_sha256": "d540487912a267d83c495954b24ca07981002fda05ee2ea0b492d8fc188d1c3e",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/x-bold.svg",
+      "vector_sha256": "735ba04978ef425427f69257974b9163f104ccd04cb62fe910fa7835257ff907"
+    },
+    {
+      "phosphor": "check-bold.svg",
+      "resource": "ic_check.xml",
+      "source_sha256": "d0ca4e324ff5bb3a1a3bacb9f7580359b8e03cc6862a614d5ed14458db64bedf",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/check-bold.svg",
+      "vector_sha256": "c0070c182c46c28879147fedd45d71f6a6f6bbe8c8938639e0f454d4d99e3307"
+    },
+    {
+      "phosphor": "arrow-left-bold.svg",
+      "resource": "ic_arrow_back.xml",
+      "source_sha256": "7588792d7824e7c5337bca7b5de96ad0685ddea0a5732dfb62701d163a076563",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/arrow-left-bold.svg",
+      "vector_sha256": "67f5efe6f2c39e9da78409a89066028840823dd8d73f3047ce7fc8e891b217e0"
+    },
+    {
+      "phosphor": "arrow-right-bold.svg",
+      "resource": "ic_arrow_forward.xml",
+      "source_sha256": "aa0f883acecf63d9140ad7cd51910fa4b723671c400772a3c621c9cc16b1687b",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/arrow-right-bold.svg",
+      "vector_sha256": "49eb8699559b7a88cf24fb1d51fa5e266e7d624f823e9c5e42bef645ece7a5d8"
+    },
+    {
+      "phosphor": "dots-three-vertical-bold.svg",
+      "resource": "ic_more_vert.xml",
+      "source_sha256": "4bb50d6e3099a6599b8800303a2f457954ad557213554761df79ee61b5aa7b9a",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/dots-three-vertical-bold.svg",
+      "vector_sha256": "c9e98332e66e2bd2d68a16255f06a3595278a34ed4ab2324d194b6322d4116c8"
+    },
+    {
+      "phosphor": "list-bold.svg",
+      "resource": "ic_menu.xml",
+      "source_sha256": "eebf2179178a5d4e93097a35f6a02efec45db6a88c1fbbc027fe81a167fd910f",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/list-bold.svg",
+      "vector_sha256": "a23868eb38c8dff987967a31b3f8a9fb26f6eed3f66804d399989183daceec5f"
+    },
+    {
+      "phosphor": "speaker-high-bold.svg",
+      "resource": "ic_volume_media.xml",
+      "source_sha256": "f0fc825cb96958238882b98aea55afdb63da92c4c5c8b499c0e1068e9abb299e",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-high-bold.svg",
+      "vector_sha256": "fe4065d9ae61c064a2f483a95bae80cd8cd0bd97bbec0a26ed51e6af26be2c53"
+    },
+    {
+      "phosphor": "speaker-low-bold.svg",
+      "resource": "ic_volume_media_low.xml",
+      "source_sha256": "b60ada29bb53895a3055a266175316f6a102f99a10730afc61bff9acd5bff5eb",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-low-bold.svg",
+      "vector_sha256": "cd08ef454a4e0932d597820c24a2fbc9c4ced6ab61fe2a7c0e4172a08a000c8c"
+    },
+    {
+      "phosphor": "speaker-slash-bold.svg",
+      "resource": "ic_volume_media_mute.xml",
+      "source_sha256": "19f3d5a5a4b3012c43dbc712b9a48a81fb458ec4ba3f3a9a9565a0c6526ff315",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-slash-bold.svg",
+      "vector_sha256": "e7c6ede62bef9de7b260991e92763a074240b217f65d3d3cc523d77022ff8803"
+    },
+    {
+      "phosphor": "speaker-slash-bold.svg",
+      "resource": "ic_volume_off.xml",
+      "source_sha256": "19f3d5a5a4b3012c43dbc712b9a48a81fb458ec4ba3f3a9a9565a0c6526ff315",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-slash-bold.svg",
+      "vector_sha256": "b6379392c4f2b61c3eb9fceef5789e70ea830de23d869594ace11808094571d3"
+    },
+    {
+      "phosphor": "bell-ringing-bold.svg",
+      "resource": "ic_volume_ringer.xml",
+      "source_sha256": "caa9b41a252a756eab4f2c8042ba82f0247999ea22f3482bc10760a9116be1f7",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/bell-ringing-bold.svg",
+      "vector_sha256": "f4db98d2a71634a29a7c04fd8c9d3a737882f74c23f46e3f6e83dce878349cef"
+    },
+    {
+      "phosphor": "bell-slash-bold.svg",
+      "resource": "ic_volume_ringer_mute.xml",
+      "source_sha256": "42a3eb481b1189fddc56f95c48e406414616f8cb7084ec867e1f4fbd9d2056f2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/bell-slash-bold.svg",
+      "vector_sha256": "d5e21cdb5cd912e020a51c5bfa2267788e4236d6e0a99b98e3214e2f1a3610a5"
+    },
+    {
+      "phosphor": "vibrate-bold.svg",
+      "resource": "ic_volume_ringer_vibrate.xml",
+      "source_sha256": "9619fbc1c4ebeb7e8fd4132c44dd6ffe99386793346da30d67e7f0692782b727",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/vibrate-bold.svg",
+      "vector_sha256": "edddaf2f202f203712fc8449cc54a4fa04388faef9a7a535f62dad0e2fb1ad01"
+    },
+    {
+      "phosphor": "speaker-high-bold.svg",
+      "resource": "ic_volume_system.xml",
+      "source_sha256": "f0fc825cb96958238882b98aea55afdb63da92c4c5c8b499c0e1068e9abb299e",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-high-bold.svg",
+      "vector_sha256": "fe4065d9ae61c064a2f483a95bae80cd8cd0bd97bbec0a26ed51e6af26be2c53"
+    },
+    {
+      "phosphor": "speaker-slash-bold.svg",
+      "resource": "ic_volume_system_mute.xml",
+      "source_sha256": "19f3d5a5a4b3012c43dbc712b9a48a81fb458ec4ba3f3a9a9565a0c6526ff315",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-slash-bold.svg",
+      "vector_sha256": "e7c6ede62bef9de7b260991e92763a074240b217f65d3d3cc523d77022ff8803"
+    },
+    {
+      "phosphor": "bell-bold.svg",
+      "resource": "ic_ring_volume.xml",
+      "source_sha256": "5e63a3fb68acd80f4fe9c7478c2c9f8b175999b4da6393a45195211e6504fd1b",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/bell-bold.svg",
+      "vector_sha256": "a5422ee5c485e329f712e2eae3ef62cb62cfad1c8762121ff86ed39e32e11cd0"
+    },
+    {
+      "phosphor": "bell-slash-bold.svg",
+      "resource": "ic_ring_volume_off.xml",
+      "source_sha256": "42a3eb481b1189fddc56f95c48e406414616f8cb7084ec867e1f4fbd9d2056f2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/bell-slash-bold.svg",
+      "vector_sha256": "d5e21cdb5cd912e020a51c5bfa2267788e4236d6e0a99b98e3214e2f1a3610a5"
+    },
+    {
+      "phosphor": "speaker-high-bold.svg",
+      "resource": "ic_legacy_speaker_on.xml",
+      "source_sha256": "f0fc825cb96958238882b98aea55afdb63da92c4c5c8b499c0e1068e9abb299e",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-high-bold.svg",
+      "vector_sha256": "edd3307a43bfbdfcf61d0901fed24a1138d4665b0377f7307ae767e52d640d77"
+    },
+    {
+      "phosphor": "speaker-slash-bold.svg",
+      "resource": "ic_legacy_speaker_mute.xml",
+      "source_sha256": "19f3d5a5a4b3012c43dbc712b9a48a81fb458ec4ba3f3a9a9565a0c6526ff315",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-slash-bold.svg",
+      "vector_sha256": "b6379392c4f2b61c3eb9fceef5789e70ea830de23d869594ace11808094571d3"
+    },
+    {
+      "phosphor": "vibrate-bold.svg",
+      "resource": "ic_legacy_volume_ringer_vibrate.xml",
+      "source_sha256": "9619fbc1c4ebeb7e8fd4132c44dd6ffe99386793346da30d67e7f0692782b727",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/vibrate-bold.svg",
+      "vector_sha256": "edddaf2f202f203712fc8449cc54a4fa04388faef9a7a535f62dad0e2fb1ad01"
+    },
+    {
+      "phosphor": "speaker-high-bold.svg",
+      "resource": "ic_speaker_on.xml",
+      "source_sha256": "f0fc825cb96958238882b98aea55afdb63da92c4c5c8b499c0e1068e9abb299e",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-high-bold.svg",
+      "vector_sha256": "fe4065d9ae61c064a2f483a95bae80cd8cd0bd97bbec0a26ed51e6af26be2c53"
+    },
+    {
+      "phosphor": "speaker-slash-bold.svg",
+      "resource": "ic_speaker_mute.xml",
+      "source_sha256": "19f3d5a5a4b3012c43dbc712b9a48a81fb458ec4ba3f3a9a9565a0c6526ff315",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-slash-bold.svg",
+      "vector_sha256": "e7c6ede62bef9de7b260991e92763a074240b217f65d3d3cc523d77022ff8803"
+    },
+    {
+      "phosphor": "speaker-simple-high-bold.svg",
+      "resource": "ic_speaker_rounded.xml",
+      "source_sha256": "0bd5a9ed610a9c83d966e0a6c1232ed25f8e7b9ea118be594076ab311e029ccf",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/speaker-simple-high-bold.svg",
+      "vector_sha256": "7414cc21cbc3aaaa6e6ab27b9f5d6384af8928bc4e23c23c2bf0c33e4ce5b0ee"
+    },
+    {
+      "phosphor": "alarm-bold.svg",
+      "resource": "ic_volume_alarm.xml",
+      "source_sha256": "f484e1978288e297696d8e3f8a8d917e0ea63d7769d577e56bb8c4293f036a0d",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/alarm-bold.svg",
+      "vector_sha256": "3da4f60bef50a2ba3b6aaa29e16881bf72a7e5bacafb8a4fb1d4517ce94f9f9c"
+    },
+    {
+      "phosphor": "bell-slash-bold.svg",
+      "resource": "ic_volume_alarm_mute.xml",
+      "source_sha256": "42a3eb481b1189fddc56f95c48e406414616f8cb7084ec867e1f4fbd9d2056f2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/bell-slash-bold.svg",
+      "vector_sha256": "d5e21cdb5cd912e020a51c5bfa2267788e4236d6e0a99b98e3214e2f1a3610a5"
+    },
+    {
+      "phosphor": "gear-bold.svg",
+      "resource": "ic_media_settings.xml",
+      "source_sha256": "b70f71ce6d08d59ee13575d7278737ff6dc2011adb5d126c9090641bc783fdd2",
+      "source_url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/bold/gear-bold.svg",
+      "vector_sha256": "4aea7d4259190a9826ae03ec8092867230fdd171490d2bfe05631986f58a79c9"
+    }
+  ],
+  "schema": "meomeoplayer.systemui.phosphor-vectors.v1",
+  "source": {
+    "commit": "2b75f3ad12b420c9504ef05df8d2564a28f8500e",
+    "license": "MIT",
+    "repository": "https://github.com/phosphor-icons/core",
+    "weight": "bold"
+  }
+}

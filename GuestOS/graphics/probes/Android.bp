@@ -1,0 +1,43 @@
+// Copyright 2026 The MeoMeoPlayer Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// This module is intentionally absent from every PRODUCT_PACKAGES list. A
+// Linux/AOSP builder can compile it on demand with:
+//
+//     m meomeo_colorbuffer_bind_sync_stress
+//
+// The resulting 64-bit binary is copied to the guest with ADB for a private
+// GPU validation run and can then be removed. Keeping it as an opt-in binary
+// leaves the production guest image lightweight.
+cc_binary {
+    name: "meomeo_colorbuffer_bind_sync_stress",
+    srcs: ["ColorBufferBindSyncStress.cpp"],
+    shared_libs: [
+        "libEGL",
+        "libGLESv2",
+        "libnativewindow",
+    ],
+    cflags: [
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    compile_multilib: "64",
+    stl: "libc++",
+}

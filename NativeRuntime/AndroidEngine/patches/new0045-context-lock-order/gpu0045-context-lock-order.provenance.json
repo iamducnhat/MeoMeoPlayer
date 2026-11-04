@@ -1,0 +1,45 @@
+{
+  "schema": "meomeoplayer.android-engine.gpu0045-context-lock-order-provenance.v1",
+  "candidate": "GPU0045",
+  "purpose": "Acquire EmulationGl context-structure write lock before FrameBuffer m_lock for context lifecycle operations, eliminating the observed reader/writer inversion while retaining Host GPU rendering.",
+  "source_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+  "source_root": "hardware/google/gfxstream (path supplied via --source)",
+  "files": [
+    {
+      "path": "host/frame_buffer.cpp",
+      "before_sha256": "7336a51159be3cd52e24f34448734773163517018620c735322410237cc8d119",
+      "after_sha256": "b51779fb6db6a7766cb962401eb4588d0de614e8150f46b5beb9d8588f184ed3",
+      "changed_lines": 182
+    },
+    {
+      "path": "host/gl/emulation_gl.cpp",
+      "before_sha256": "5000607f991d37c591931dee317169e4fd92385ff973d8872eca3dd74eeda240",
+      "after_sha256": "91cc09e66bc026bd08c9343247d898e1e16f83f3c730bd1f64a4dd0c0bdbf9c5",
+      "changed_lines": 28
+    },
+    {
+      "path": "host/gl/emulation_gl.h",
+      "before_sha256": "050eb680d9e9bfbc0ddf41f98dba06c8e55ceee544cc8a848cd6fa64f06a9443",
+      "after_sha256": "5547641674a7406c8b147461c2a8bbbe0f29f10d84fa72011e2a2b75762552d4",
+      "changed_lines": 18
+    }
+  ],
+  "patch": {
+    "path": "gpu0045-context-lock-order.patch",
+    "sha256": "f28f1d3e3d132fbc871f9242c395d63defc57ca19f48ad7c261113d6bb7b7642"
+  },
+  "baseline": {
+    "gpu0043_candidate": null,
+    "support_archive": null
+  },
+  "lock_graph": {
+    "writer_before": "FrameBuffer::Impl::createEmulatedEglContext -> m_lock -> m_colorBufferMapLock -> EmulationGl::createEmulatedEglContext -> mContextStructureLock(write)",
+    "writer_after": "ContextStructureWriteScope -> mContextStructureLock(write) -> m_lock -> m_colorBufferMapLock -> EmulationGl::*Locked",
+    "reader_observed": "RenderThread::main -> mContextStructureLock(read) -> GLES decoder -> FrameBuffer::Impl::readColorBuffer -> m_lock",
+    "post_worker_observed": "PostWorker::composeImpl -> FrameBuffer::Impl::findColorBuffer -> m_colorBufferMapLock",
+    "screenshot_observed": "FrameBuffer::Impl::getScreenshot -> m_lock",
+    "wait_scope": "getScreenshot unlocks m_lock before completeFuture.wait; composeWithCallback releases m_lock before compose waits its callback future",
+    "teardown_gate": "m_emulationGlOperationLock serializes pointer handoff; lifecycle writers reject after shutdown, read-side pairing remains intact, and the final context write fence drains existing readers before m_emulationGl.reset(). The proof is bounded to the four public context wrappers; other raw Impl callers retain RendererImpl.stop join-before-finalize coverage."
+  },
+  "host_gpu_policy": "No software-rendering fallback is introduced; this candidate only changes lock ordering and GL context lifecycle wrappers."
+}

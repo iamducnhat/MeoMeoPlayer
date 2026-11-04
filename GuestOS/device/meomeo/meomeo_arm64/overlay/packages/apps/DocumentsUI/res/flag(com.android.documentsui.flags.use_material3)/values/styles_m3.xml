@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:documentsuiprv="http://schemas.android.com/apk/prv/res/com.android.documentsui">
+    <style name="MeoMeoChipShape" parent="">
+        <item name="documentsuiprv:cornerFamily">rounded</item>
+        <item name="documentsuiprv:cornerSize">@dimen/search_chip_radius_m3</item>
+    </style>
+    <style name="MeoMeoCardShape" parent="">
+        <item name="documentsuiprv:cornerFamily">rounded</item>
+        <item name="documentsuiprv:cornerSize">@dimen/grid_item_radius_m3</item>
+    </style>
+    <style name="MeoMeoControlShape" parent="">
+        <item name="documentsuiprv:cornerFamily">rounded</item>
+        <item name="documentsuiprv:cornerSize">@dimen/button_corner_radius_m3</item>
+    </style>
+    <style name="SearchChipItemStyle" parent="@*com.android.documentsui:style/Widget.Material3.Chip.Filter">
+        <item name="android:textAppearance">@*com.android.documentsui:style/SearchChipTextM3</item>
+        <item name="documentsuiprv:chipBackgroundColor">@*com.android.documentsui:color/search_chip_background_color_m3</item>
+        <item name="documentsuiprv:chipStrokeColor">@*com.android.documentsui:color/search_chip_stroke_color_m3</item>
+        <item name="documentsuiprv:shapeAppearance">@style/MeoMeoChipShape</item>
+    </style>
+    <style name="ThumbnailCardViewStyle" parent="@*com.android.documentsui:style/Widget.Material3.CardView.Outlined">
+        <item name="documentsuiprv:cardBackgroundColor">?documentsuiprv:attr/colorSurfaceContainerLowest</item>
+        <item name="documentsuiprv:cardPreventCornerOverlap">false</item>
+        <item name="documentsuiprv:cardElevation">0dp</item>
+        <item name="documentsuiprv:strokeWidth">0dp</item>
+        <item name="documentsuiprv:shapeAppearance">@style/MeoMeoCardShape</item>
+    </style>
+    <style name="ListThumbnailCardViewStyle" parent="@style/ThumbnailCardViewStyle">
+        <item name="documentsuiprv:cardCornerRadius">@dimen/list_item_thumbnail_corner_radius</item>
+    </style>
+    <style name="GridThumbnailCardViewStyle" parent="@style/ThumbnailCardViewStyle" />
+    <style name="MaterialButtonM3" parent="@*com.android.documentsui:style/Widget.Material3.Button.UnelevatedButton">
+        <item name="android:textAppearance">@*com.android.documentsui:style/MaterialButtonTextAppearanceM3</item>
+        <item name="documentsuiprv:shapeAppearance">@style/MeoMeoControlShape</item>
+    </style>
+    <style name="MaterialTonalButton" parent="@*com.android.documentsui:style/Widget.Material3.Button.TonalButton">
+        <item name="android:textAppearance">@*com.android.documentsui:style/MaterialButtonTextAppearanceM3</item>
+        <item name="documentsuiprv:shapeAppearance">@style/MeoMeoControlShape</item>
+    </style>
+    <style name="MaterialOutlinedButtonM3" parent="@*com.android.documentsui:style/Widget.Material3.Button.OutlinedButton">
+        <item name="android:textAppearance">@*com.android.documentsui:style/MaterialButtonTextAppearanceM3</item>
+        <item name="documentsuiprv:shapeAppearance">@style/MeoMeoControlShape</item>
+    </style>
+</resources>

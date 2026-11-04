@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AOSP r4 intentionally overrides only landscape footer padding. -->
+    <dimen name="qs_footer_padding">14dp</dimen>
+</resources>

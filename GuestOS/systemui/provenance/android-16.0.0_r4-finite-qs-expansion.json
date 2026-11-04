@@ -1,0 +1,91 @@
+{
+  "aosp_project": "frameworks/base",
+  "aosp_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "aosp_tag": "android-16.0.0_r4",
+  "contract": {
+    "animating_away_guard_unchanged": true,
+    "collapsed_outer_shade_result": "0 when mShadeExpandedFraction <= 0 or mShadeExpandedHeight <= 0",
+    "consumer": "QuickSettingsControllerImpl.computeExpansionFraction and setExpansionHeight",
+    "doze_guard_unchanged": true,
+    "equal_height_state_recomputed": true,
+    "expanded_outer_shade_result": "1 only when maxHeight > 0, mShadeExpandedFraction > 0, mShadeExpandedHeight > 0, (mShadeExpandedFraction >= 1 or isExpandImmediate), and not mAnimatingHiddenFromCollapsed",
+    "finite_height_invariant": true,
+    "font_scale_clamped": false,
+    "hidden_animation_result": "0 before zero-length range guard",
+    "nonfinite_height_policy": "NaN or infinity uses the full zero-range max, otherwise the finite current height or min height",
+    "nonfinite_positive_range_fraction": "0",
+    "normal_range_unchanged": true,
+    "overscroll_guard_unchanged": true,
+    "positive_range_expression": "Math.min(1f, (mExpansionHeight - mMinExpansionHeight) / expansionRange)",
+    "positive_range_state_transition_unchanged": true,
+    "renderer_changed": false,
+    "zero_length_logical_qs_collapse": "collapse when the outer shade is closed or the zero-range expansion intent is absent",
+    "zero_length_logical_qs_expansion": "promote only when maxHeight > 0 and shade is fully expanded (fraction >= 1) or isExpandImmediate, with positive shade height",
+    "zero_length_range_guard": "mMaxExpansionHeight - mMinExpansionHeight <= 0"
+  },
+  "helper": {
+    "path": "GuestOS/systemui/apply-finite-qs-expansion-patch.py",
+    "sha256": "b98733f03d1ab72df71ea40932a285551a4e23f8293bc094897e700ce97741a2"
+  },
+  "limitations": [
+    "This record binds the exact r4 source revision, one-file before/after SHA-256 contract, and successor state-transition semantics.",
+    "The migration record preserves the immutable V25 patch and provenance and applies the V25 after-state to successor delta with zero fuzz.",
+    "It does not claim an AOSP compilation, booted SystemUI process, rendered Quick Settings surface, or accessibility result."
+  ],
+  "migration": {
+    "legacy_patch_path": "GuestOS/systemui/patches/android-16.0.0_r4-finite-qs-expansion-v25-legacy.patch",
+    "legacy_patch_sha256": "67d798e7646f91a1eeb25b68d1ada1b3ef09cec6d71981a6736d78ad18fa7fa6",
+    "legacy_provenance_path": "GuestOS/systemui/provenance/android-16.0.0_r4-finite-qs-expansion-v25-legacy.json",
+    "legacy_provenance_sha256": "826d352df3bc283c159433013fb8a28888da32e49478f41373cac06d4e20e308",
+    "legacy_source_after_sha256": "2d2393c8e57ba4ce43d38ed64bd644c552e1320049c6ae25f3b9e8afa58284ce",
+    "patch_sha256": "8c4142f04e31f988ac480b3f93249af3ee1ce3ce83ca9208727950d9fee849ff",
+    "predecessor_patch_path": "GuestOS/systemui/patches/android-16.0.0_r4-finite-qs-expansion-v26-legacy.patch",
+    "predecessor_patch_sha256": "f22b496179a8e617bb0ac0bf822f7e1e21db99f84f4c6d72819e4d09ccf282ff",
+    "predecessor_source_after_sha256": "d83c0d2e9df60c4d1a1dde496a19006cce6b2aea60f5ac9acdc4241bffa1da39",
+    "strict": true
+  },
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-finite-qs-expansion.patch",
+    "sha256": "e64ed77020bde5f47e9c8b5d28588209db5de1b599d6c5c2dea85e672cd34fb5"
+  },
+  "receipt_contract": {
+    "accepted_statuses": [
+      "applied",
+      "already_applied",
+      "migrated_legacy_after",
+      "migrated_v26_after"
+    ],
+    "predecessor_lineage": {
+      "helper_path": "GuestOS/systemui/apply-finite-qs-expansion-v26-legacy.py",
+      "helper_sha256": "09e453e1378fa8271978362a5733fcbbb671cd8830fe5198019fb925ab414d76",
+      "patch_path": "GuestOS/systemui/patches/android-16.0.0_r4-finite-qs-expansion-v26-legacy.patch",
+      "patch_sha256": "b21f172aeaff9266c2f2a79bed619b14578efaa8461057deb6252aef7f51ff40",
+      "provenance_path": "GuestOS/systemui/provenance/android-16.0.0_r4-finite-qs-expansion-v26-legacy.json",
+      "provenance_sha256": "f43b0d0f10fc9f0fd242619c6bbfd33a4c0faea83d66105ddd6899c1cc48044c",
+      "source_after_sha256": "d83c0d2e9df60c4d1a1dde496a19006cce6b2aea60f5ac9acdc4241bffa1da39"
+    },
+    "runtime_verified": false,
+    "schema": "meomeoplayer.android16-systemui-finite-qs-expansion-patch.v2",
+    "source_inventory_roles": {
+      "checkout_report": "systemui-finite-qs-expansion-patch-report",
+      "exported_report": "systemui-finite-qs-expansion-patch-report-export",
+      "helper": "systemui-finite-qs-expansion-patch-script",
+      "patch": "systemui-finite-qs-expansion-patch"
+    }
+  },
+  "runtime_verified": false,
+  "schema": "meomeoplayer.android16-systemui-finite-qs-expansion-provenance.v2",
+  "source_evidence": {
+    "access": "read-only source inspection",
+    "captured_utc": "2026-10-30",
+    "checkout": "/srv/meomeoplayer/aosp-android-16",
+    "gitiles_revision_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/"
+  },
+  "source_file": {
+    "after_sha256": "056d7e7d7a5c8f066875efad4b8949b4af1c8a4161ba5bb208fffec40a64cb6b",
+    "before_sha256": "05f36a630af185097361dcf1b61d59f1be7c024ee8800dac62ef36f71fb043ee",
+    "blob_sha1": "9391d2785473e75e3ecade6605043cda83bfe227",
+    "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java",
+    "source_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java"
+  }
+}

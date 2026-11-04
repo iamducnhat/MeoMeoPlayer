@@ -1,0 +1,441 @@
+{
+  "schema_version": "0.1.0",
+  "status": "design_only",
+  "title_vi": "Định danh thiết bị: cấu trúc, nguồn dữ liệu và vòng đời",
+  "scope_note_vi": "API/permission semantics bám Android; cách cấp và lưu virtual identities là thiết kế đề xuất. Không lấy định danh từ điện thoại thật của người dùng. Format/checksum không tự chứng minh allocation hoặc attestation.",
+  "rows": [
+    {
+      "id": "imei",
+      "name_vi": "IMEI1 / IMEI2",
+      "owner_structure_id": "S11",
+      "scope_vi": "Mỗi logical modem; hai nhãn UI trỏ tới logical_modems[0/1].imei.",
+      "source_vi": "IdentityBundle → virtual modem → Radio HAL/RIL → telephony.",
+      "format_vi": "15 chữ số: TAC8 + SNR6 + check digit1; kiểm Luhn và uniqueness trong registry.",
+      "editable_vi": "Manual hoặc generated virtual; lưu provenance và TAC verification status.",
+      "apply_vi": "Stage khi VM stopped, tạo revision/bundle mới, reboot trước khi coi effective.",
+      "api_surface_vi": "TelephonyManager.getImei(slotIndex) qua Binder; Android permission/caller rules vẫn áp dụng.",
+      "reboot_vi": "Giữ nguyên.",
+      "factory_reset_vi": "Giữ equipment identity khi reset cùng thiết bị.",
+      "clone_new_device_vi": "Cấp identity mới theo policy; snapshot restore cùng thiết bị giữ nguyên.",
+      "notes_vi": "IMEI không phải ICCID/IMSI; SIM tháo/lắp không mặc định đổi IMEI. Mapping logical modem, slot và active subscription phải được kiểm riêng.",
+      "source_urls": [
+        "https://www.gsma.com/get-involved/working-groups/terminal-steering-group/imei-database/",
+        "https://source.android.com/docs/core/connect/device-identifiers"
+      ]
+    },
+    {
+      "id": "imeisv",
+      "name_vi": "IMEISV và SVN",
+      "owner_structure_id": "S11",
+      "scope_vi": "Mỗi logical modem/software revision.",
+      "source_vi": "Virtual modem identity và radio software-version record.",
+      "format_vi": "16 chữ số: TAC8 + SNR6 + SVN2; không dùng digit cuối của IMEI như SVN.",
+      "editable_vi": "Có cấu hình phiên bản mô phỏng, phải nhất quán với IMEI base.",
+      "apply_vi": "Initial implementation yêu cầu stopped/reboot.",
+      "api_surface_vi": "Radio/RIL device identity và TelephonyManager.getDeviceSoftwareVersion theo version adapter.",
+      "reboot_vi": "Giữ nguyên nếu software profile không đổi.",
+      "factory_reset_vi": "Giữ nguyên software identity.",
+      "clone_new_device_vi": "IMEI base mới; SVN theo radio profile đã pin.",
+      "notes_vi": "Không có Luhn check digit kiểu IMEI15 trong IMEISV16.",
+      "source_urls": [
+        "https://open-gateway.gsma.com/docs/device-identifier/api-reference"
+      ]
+    },
+    {
+      "id": "tac",
+      "name_vi": "TAC / model allocation metadata",
+      "owner_structure_id": "S11",
+      "scope_vi": "Model/equipment type; không định danh một máy riêng.",
+      "source_vi": "TAC trong IMEI, đối chiếu dataset có nguồn nếu được cung cấp.",
+      "format_vi": "8 chữ số, giữ leading zero.",
+      "editable_vi": "Theo IMEI/manual dataset; verification là trạng thái chỉ đọc.",
+      "apply_vi": "Cùng transaction IMEI/model.",
+      "api_surface_vi": "TelephonyManager.getTypeAllocationCode khi API hỗ trợ.",
+      "reboot_vi": "Giữ theo IMEI.",
+      "factory_reset_vi": "Giữ nguyên.",
+      "clone_new_device_vi": "Theo policy model và IMEI của thiết bị mới.",
+      "notes_vi": "Generated virtual TAC phải ghi assignment_unverified; không gắn nhãn GSMA allocated chỉ vì chuỗi hợp lệ.",
+      "source_urls": [
+        "https://www.gsma.com/get-involved/working-groups/terminal-steering-group/imei-database/"
+      ]
+    },
+    {
+      "id": "meid",
+      "name_vi": "MEID legacy",
+      "owner_structure_id": "S11",
+      "scope_vi": "CDMA logical modem, nếu backend thực sự hỗ trợ.",
+      "source_vi": "Capability-gated legacy virtual radio adapter.",
+      "format_vi": "Theo profile/spec MEID được chọn; không tái dùng IMEI15.",
+      "editable_vi": "Tùy chọn, mặc định unsupported nếu không có CDMA model.",
+      "apply_vi": "Stopped/reboot và kiểm capability.",
+      "api_surface_vi": "TelephonyManager.getMeid/getDeviceId theo guest API.",
+      "reboot_vi": "Giữ nếu đã cấp.",
+      "factory_reset_vi": "Giữ equipment identity.",
+      "clone_new_device_vi": "Cấp mới nếu mode này được hỗ trợ.",
+      "notes_vi": "Không khai báo tất cả công nghệ radio chỉ để mọi getter có giá trị.",
+      "source_urls": [
+        "https://source.android.com/docs/core/connect/device-identifiers"
+      ]
+    },
+    {
+      "id": "serial",
+      "name_vi": "Build/boot serial và USB/ADB alias",
+      "owner_structure_id": "S11",
+      "scope_vi": "Thiết bị ảo; ADB endpoint/transport ID là định danh khác.",
+      "source_vi": "Stable hardware identity → boot property/framework; USB alias chỉ khi transport hỗ trợ.",
+      "format_vi": "Chuỗi theo virtual platform profile; không phải IMEI.",
+      "editable_vi": "Manual hoặc generated virtual, stable per instance.",
+      "apply_vi": "Stopped/reboot; ghi alias bindings rõ ràng.",
+      "api_surface_vi": "Build.getSerial, ro.serialno và các alias đã đăng ký; permission có thể deny getter.",
+      "reboot_vi": "Giữ nguyên.",
+      "factory_reset_vi": "Giữ nguyên khi reset cùng thiết bị.",
+      "clone_new_device_vi": "Cấp mới theo identity policy.",
+      "notes_vi": "Không lấy adb serial emulator-5554 hay UUID host làm hardware serial mặc định.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/os/Build",
+        "https://source.android.com/docs/core/connect/device-identifiers"
+      ]
+    },
+    {
+      "id": "iccid",
+      "name_vi": "ICCID của SIM/UICC profile",
+      "owner_structure_id": "S11",
+      "scope_vi": "Mỗi SIM profile, không phải modem hay slot cố định.",
+      "source_vi": "VirtualSimProfile → UICC records → Subscription/Telephony.",
+      "format_vi": "Theo issuer/UICC profile được hỗ trợ; validator giữ định dạng và leading zero.",
+      "editable_vi": "Manual hoặc generated virtual profile; không sửa subscription cache độc lập.",
+      "apply_vi": "SIM profile transaction; bản đầu dùng stopped/reboot, hot swap là capability sau.",
+      "api_surface_vi": "TelephonyManager.getSimSerialNumber/SubscriptionInfo theo permission.",
+      "reboot_vi": "Giữ theo SIM profile.",
+      "factory_reset_vi": "SIM identity giữ khi không tháo/xóa virtual SIM.",
+      "clone_new_device_vi": "SIM mới hoặc attach profile rõ ràng theo policy.",
+      "notes_vi": "slotId, ICCID và framework subscriptionId là ba khái niệm khác nhau.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/telephony/SubscriptionInfo",
+        "https://source.android.com/docs/core/connect/device-identifiers"
+      ]
+    },
+    {
+      "id": "imsi",
+      "name_vi": "IMSI của thuê bao",
+      "owner_structure_id": "S11",
+      "scope_vi": "Mỗi virtual SIM/subscriber profile.",
+      "source_vi": "Virtual UICC/subscriber profile, không phải build.prop.",
+      "format_vi": "Chuỗi decimal theo subscriber profile; MCC3 và MNC2/3 phải được parse bằng metadata, không đoán độ dài MNC.",
+      "editable_vi": "Cấu hình cùng ICCID/home operator; giữ provenance virtual.",
+      "apply_vi": "SIM profile transaction.",
+      "api_surface_vi": "TelephonyManager.getSubscriberId với đúng caller/permission/subscription.",
+      "reboot_vi": "Giữ theo subscriber profile.",
+      "factory_reset_vi": "Giữ nếu virtual SIM được giữ.",
+      "clone_new_device_vi": "Cấp profile mới hoặc policy attach có chủ ý.",
+      "notes_vi": "Giá trị local không tạo được thuê bao đã đăng ký trên mạng di động.",
+      "source_urls": [
+        "https://source.android.com/docs/core/connect/device-identifiers"
+      ]
+    },
+    {
+      "id": "msisdn",
+      "name_vi": "Số điện thoại / MSISDN",
+      "owner_structure_id": "S11",
+      "scope_vi": "Line/subscription, có thể không có giá trị.",
+      "source_vi": "VirtualSimProfile và simulated line service.",
+      "format_vi": "Chuỗi số điện thoại có metadata quốc gia; không bắt buộc giả định có số cho mọi SIM.",
+      "editable_vi": "Có thể đặt hoặc để null.",
+      "apply_vi": "SIM/subscription transaction; getter availability phụ thuộc quyền.",
+      "api_surface_vi": "API32 TelephonyManager.getLine1Number; API mới dùng adapter đúng version.",
+      "reboot_vi": "Giữ theo line profile.",
+      "factory_reset_vi": "Giữ nếu subscriber profile giữ.",
+      "clone_new_device_vi": "Theo virtual SIM mới.",
+      "notes_vi": "Hiển thị số không tự cung cấp SMS OTP hoặc khả năng gọi số đó.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/telephony/TelephonyManager"
+      ]
+    },
+    {
+      "id": "eid",
+      "name_vi": "EID của eUICC",
+      "owner_structure_id": "S11",
+      "scope_vi": "eUICC chip/model, khác ICCID của profile đã tải.",
+      "source_vi": "Virtual eUICC provider nếu được triển khai.",
+      "format_vi": "32 chữ số theo GSMA eUICC specification/profile được pin.",
+      "editable_vi": "Tùy chọn trong eUICC mode; unsupported/null nếu không có backend.",
+      "apply_vi": "Create/rebuild virtual eUICC; reboot theo capability.",
+      "api_surface_vi": "EuiccManager và UICC path với đúng permissions/API.",
+      "reboot_vi": "Giữ eUICC identity.",
+      "factory_reset_vi": "Giữ EID; việc xóa eSIM profiles là policy riêng.",
+      "clone_new_device_vi": "eUICC identity mới.",
+      "notes_vi": "Tạo chuỗi EID không triển khai tải/enable eSIM profile thực từ nhà mạng.",
+      "source_urls": [
+        "https://www.gsma.com/esim/wp-content/uploads/2023/02/SGP.02-v4.3.pdf"
+      ]
+    },
+    {
+      "id": "subscription_id",
+      "name_vi": "slotId, modemId, subscriptionId và defaults",
+      "owner_structure_id": "S11",
+      "scope_vi": "Quan hệ framework giữa slot, modem và active subscription.",
+      "source_vi": "Virtual radio/UICC topology và Android subscription store.",
+      "format_vi": "Typed graph: stable logical IDs và framework-assigned integer subscriptionId.",
+      "editable_vi": "Chọn topology/default data/SMS/voice; subscriptionId là derived/read-only.",
+      "apply_vi": "Topology ban đầu stopped/reboot; active state qua indication/callback.",
+      "api_surface_vi": "SubscriptionManager, SubscriptionInfo, createForSubscriptionId và subscription-change callbacks.",
+      "reboot_vi": "Reconcile store với UICC; không hứa integer giữ trong mọi lifecycle.",
+      "factory_reset_vi": "Store có thể tái tạo.",
+      "clone_new_device_vi": "Framework cấp subscription records cho userdata mới.",
+      "notes_vi": "Dual SIM không có nghĩa DSDA; baseline có thể dùng DSDS nếu backend hỗ trợ.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/telephony/SubscriptionManager"
+      ]
+    },
+    {
+      "id": "operator",
+      "name_vi": "SIM operator, mạng đang đăng ký và roaming",
+      "owner_structure_id": "S11",
+      "scope_vi": "Home operator theo SIM; serving operator theo modem registration.",
+      "source_vi": "Subscriber profile và live virtual radio state.",
+      "format_vi": "MCC3/MNC2-3 dạng string, operator name, country ISO, roaming boolean.",
+      "editable_vi": "Home carrier profile và simulated registration scenario có control riêng.",
+      "apply_vi": "Profile edit khác với live network-state indication.",
+      "api_surface_vi": "getSimOperator/getNetworkOperator/getSimCountryIso và service-state APIs.",
+      "reboot_vi": "Home operator giữ; registration chạy lại theo scenario.",
+      "factory_reset_vi": "Home operator theo SIM còn giữ.",
+      "clone_new_device_vi": "Theo subscriber profile mới.",
+      "notes_vi": "Không gộp timezone, locale, GPS, SIM country và serving network thành một country field.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/telephony/TelephonyManager"
+      ]
+    },
+    {
+      "id": "network_mac",
+      "name_vi": "MAC virtual Ethernet/NIC",
+      "owner_structure_id": "S16",
+      "scope_vi": "Mỗi guest network interface.",
+      "source_vi": "IdentityBundle link identity → QEMU virtual NIC/backend.",
+      "format_vi": "6 octet hex; unicast, locally administered cho địa chỉ generated virtual.",
+      "editable_vi": "Manual hoặc stable generated per instance/interface.",
+      "apply_vi": "Stopped/reconfigure link theo backend; reject collision trong cùng virtual L2.",
+      "api_surface_vi": "Guest netlink/interface state; không mặc định là WifiInfo MAC.",
+      "reboot_vi": "Giữ persistent link identity.",
+      "factory_reset_vi": "Theo device/network policy.",
+      "clone_new_device_vi": "Link identity mới.",
+      "notes_vi": "NAT/bridge transport và Android Wi-Fi model là các lớp riêng.",
+      "source_urls": [
+        "https://www.qemu.org/docs/master/system/devices/net.html"
+      ]
+    },
+    {
+      "id": "wifi_mac",
+      "name_vi": "Wi-Fi base MAC và randomized MAC",
+      "owner_structure_id": "S12",
+      "scope_vi": "Guest Wi-Fi interface và mỗi network profile.",
+      "source_vi": "Virtual Wi-Fi backend/framework; randomized effective address do policy Android.",
+      "format_vi": "MAC6; app-visible value có thể bị redacted.",
+      "editable_vi": "Cấu hình base guest identity và randomization policy; quan sát effective value riêng.",
+      "apply_vi": "Theo adapter/network reconnect; không coi host Wi-Fi MAC là guest value.",
+      "api_surface_vi": "WifiInfo và Android Wi-Fi service, có permission/location redaction.",
+      "reboot_vi": "Base giữ; randomized address theo platform/network policy.",
+      "factory_reset_vi": "Saved network/randomization state có thể reset.",
+      "clone_new_device_vi": "Base mới và fresh network state.",
+      "notes_vi": "Nếu chưa có Wi-Fi HAL/model thì không quảng cáo Wi-Fi capability chỉ vì có NAT.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/net/wifi/WifiInfo"
+      ]
+    },
+    {
+      "id": "bluetooth_mac",
+      "name_vi": "Địa chỉ Bluetooth adapter",
+      "owner_structure_id": "S12",
+      "scope_vi": "Virtual/forwarded Bluetooth controller.",
+      "source_vi": "Controller/backend được chọn, không lấy MAC host NIC.",
+      "format_vi": "MAC6 hoặc unavailable/redacted theo API.",
+      "editable_vi": "Virtual backend có thể có identity policy; passthrough phải theo controller capability.",
+      "apply_vi": "Adapter restart/reboot tùy backend.",
+      "api_surface_vi": "BluetoothAdapter.getAddress và permission theo API32.",
+      "reboot_vi": "Giữ theo controller policy.",
+      "factory_reset_vi": "Theo controller identity, pairing data là state riêng.",
+      "clone_new_device_vi": "Controller identity riêng nếu backend hỗ trợ.",
+      "notes_vi": "Không hứa Bluetooth hoạt động đầy đủ khi mới chỉ có trường địa chỉ trong profile.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/bluetooth/BluetoothAdapter"
+      ]
+    },
+    {
+      "id": "android_id",
+      "name_vi": "Android ID / SSAID",
+      "owner_structure_id": "S12",
+      "scope_vi": "Từ Android8+: app signing key + Android user + device.",
+      "source_vi": "Guest SettingsProvider/platform user state.",
+      "format_vi": "64-bit number biểu diễn dạng hex; không phải IMEI hoặc GSF ID.",
+      "editable_vi": "Chính sách scope/reset; effective value theo caller. Mọi custom override nếu thêm phải có scope đầy đủ và được ghi provenance.",
+      "apply_vi": "Theo framework/user lifecycle; không set một chuỗi global cho mọi app.",
+      "api_surface_vi": "Settings.Secure.ANDROID_ID với caller context thực.",
+      "reboot_vi": "Giữ scope state.",
+      "factory_reset_vi": "Có thể đổi theo Android semantics.",
+      "clone_new_device_vi": "Fresh userdata và scoped identity của thiết bị mới.",
+      "notes_vi": "Reinstall cùng signing key không được mặc định coi là một thiết bị mới.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/provider/Settings.Secure#ANDROID_ID"
+      ]
+    },
+    {
+      "id": "gaid",
+      "name_vi": "Advertising ID / GAID",
+      "owner_structure_id": "S12",
+      "scope_vi": "Google/provider user-profile scope và privacy state.",
+      "source_vi": "GMS AdvertisingIdClient trên baselineAPI32 khi có provider.",
+      "format_vi": "Provider-issued ID hoặc zero/limited/unavailable theo policy.",
+      "editable_vi": "Provider-supported reset/privacy controls; giá trị quan sát chỉ đọc.",
+      "apply_vi": "Theo GMS/provider policy; không ghi trực tiếp provider database.",
+      "api_surface_vi": "GMS AdvertisingIdClient; API khác cần version/capability gate.",
+      "reboot_vi": "Provider quản lý.",
+      "factory_reset_vi": "Provider/framework tạo lại state theo policy.",
+      "clone_new_device_vi": "Fresh provider state, không copy ID làm hardware identity.",
+      "notes_vi": "Không giả định Privacy Sandbox AdServices API có trên mọi API32 image.",
+      "source_urls": [
+        "https://developer.android.com/identity/user-data-ids"
+      ]
+    },
+    {
+      "id": "app_set_id",
+      "name_vi": "App Set ID",
+      "owner_structure_id": "S12",
+      "scope_vi": "App hoặc developer theo GMS/installer/provider conditions.",
+      "source_vi": "GMS App Set client/provider.",
+      "format_vi": "Provider ID luôn đi cùng scope và observation timestamp.",
+      "editable_vi": "Read-only observation; provider quyết định reset/scope.",
+      "apply_vi": "Theo provider lifecycle.",
+      "api_surface_vi": "GMS AppSet API trên baseline phù hợp; AdServices version khác là adapter riêng.",
+      "reboot_vi": "Provider quản lý.",
+      "factory_reset_vi": "Theo provider policy.",
+      "clone_new_device_vi": "Fresh provider state.",
+      "notes_vi": "Không ép DEVELOPER scope bằng model hoặc package property.",
+      "source_urls": [
+        "https://developer.android.com/identity/app-set-id"
+      ]
+    },
+    {
+      "id": "gsf_id",
+      "name_vi": "Google Services Framework Android ID",
+      "owner_structure_id": "S12",
+      "scope_vi": "Google Services Framework/provider instance.",
+      "source_vi": "Provider-owned registration state, nếu có observation interface phù hợp.",
+      "format_vi": "Provider format; khác Android ID/SSAID và GAID.",
+      "editable_vi": "Read-only/unavailable; không mặc định một host setter.",
+      "apply_vi": "Provider registration lifecycle.",
+      "api_surface_vi": "Chỉ ghi nhận qua nguồn hỗ trợ/được xác định; không coi tên field gservices là generic Android API.",
+      "reboot_vi": "Provider quản lý.",
+      "factory_reset_vi": "Có thể tạo lại theo registration lifecycle.",
+      "clone_new_device_vi": "Không copy để tạo danh tính Google cho máy mới.",
+      "notes_vi": "Có Google packages không tự xác định registration hoặc certification state. S21 dùng observation này để giải thích Google integration; quyền sở hữu identifier thuộc S12.",
+      "source_urls": [
+        "https://www.google.com/android/uncertified/"
+      ]
+    },
+    {
+      "id": "app_sdk_id",
+      "name_vi": "App install ID, FID và SDK-generated ID",
+      "owner_structure_id": "S12",
+      "scope_vi": "App/SDK/project/userdata theo implementation.",
+      "source_vi": "App hoặc SDK, không phải ProfileCompiler.",
+      "format_vi": "Theo SDK version đã dùng.",
+      "editable_vi": "Diagnostics/read-only; app/provider API reset nếu thực sự hỗ trợ.",
+      "apply_vi": "App data/reset lifecycle.",
+      "api_surface_vi": "API của chính SDK/app.",
+      "reboot_vi": "Theo app storage.",
+      "factory_reset_vi": "Userdata reset; remote account state có thể tồn tại.",
+      "clone_new_device_vi": "Không giả định copy-data clone có cùng ngữ nghĩa như fresh install.",
+      "notes_vi": "Không gộp tất cả SDK IDs thành device ID có thể sửa bằng build.prop.",
+      "source_urls": [
+        "https://developer.android.com/identity/user-data-ids"
+      ]
+    },
+    {
+      "id": "package_identity",
+      "name_vi": "Package, signer, UID và installer",
+      "owner_structure_id": "S20",
+      "scope_vi": "APK/install session/Android user.",
+      "source_vi": "PackageManager và APK certificate.",
+      "format_vi": "Package string, signer digest, framework UID, installer metadata.",
+      "editable_vi": "Install/cập nhật package qua PackageInstaller; effective fields chỉ đọc.",
+      "apply_vi": "Package install transaction; signer/version constraints được framework kiểm tra.",
+      "api_surface_vi": "PackageManager và package install/source APIs.",
+      "reboot_vi": "Giữ installed state.",
+      "factory_reset_vi": "User-installed packages/state có thể bị xóa.",
+      "clone_new_device_vi": "Reinstall selected APKs hoặc explicit copy-data mode.",
+      "notes_vi": "Model profile không sửa được signer của APK đang cài; package identity quan trọng khi đối chiếu security gate.",
+      "source_urls": [
+        "https://developer.android.com/reference/android/content/pm/PackageManager"
+      ]
+    },
+    {
+      "id": "build_identity",
+      "name_vi": "Model, fingerprint, API/ABI và patch metadata",
+      "owner_structure_id": "S10",
+      "scope_vi": "Device profile, guest image và optional app-view context.",
+      "source_vi": "Versioned model compiler + actual image/runtime metadata.",
+      "format_vi": "Typed fields; image-derived API/ABI/page size/patch không là nhãn UI độc lập.",
+      "editable_vi": "Chọn model/capability-compatible profile; trạng thái image/boot/patch có provenance.",
+      "apply_vi": "Compile coherent revision và reboot; app overlays có context/precedence diagnostics.",
+      "api_surface_vi": "Build, sysprop APIs, HAL capabilities và per-app observation.",
+      "reboot_vi": "Giữ pinned profile/image.",
+      "factory_reset_vi": "Model/image giữ khi reset userdata.",
+      "clone_new_device_vi": "Theo model được chọn; serial/modem IDs mới.",
+      "notes_vi": "Actual MuMu per-app configs đã thấy trong guest; chưa xác định active rule cho Liên Quân VN.",
+      "source_urls": [
+        "https://source.android.com/docs/core/architecture/configuration/add-system-properties"
+      ]
+    },
+    {
+      "id": "attestation_identity",
+      "name_vi": "Keystore/KeyMint attestation identity",
+      "owner_structure_id": "S21",
+      "scope_vi": "Key/challenge/provider/security level và trusted verifier.",
+      "source_vi": "Keystore/KeyMint backend và external certificate trust.",
+      "format_vi": "Certificate chain/attestation extension; không phải một IMEI textbox.",
+      "editable_vi": "Read-only verified observation; key operations theo API của backend.",
+      "apply_vi": "Theo key provisioning/challenge/provider lifecycle.",
+      "api_surface_vi": "Android Keystore key generation + certificate chain và trusted verifier.",
+      "reboot_vi": "Theo key backend.",
+      "factory_reset_vi": "Key/userdata/provisioning lifecycle riêng.",
+      "clone_new_device_vi": "Không giả định private keys/attestation của máy cũ được cấp cho máy mới.",
+      "notes_vi": "Không có editable flag certified/DEVICE/STRONG trong IdentityBundle.",
+      "source_urls": [
+        "https://developer.android.com/privacy-and-security/security-key-attestation"
+      ]
+    },
+    {
+      "id": "drm_identity",
+      "name_vi": "Widevine / DRM provider identity",
+      "owner_structure_id": "S21",
+      "scope_vi": "DRM scheme/provider/provisioning context.",
+      "source_vi": "MediaDrm/Widevine provider khi có.",
+      "format_vi": "Provider-defined; security level và unique-ID availability là observations riêng.",
+      "editable_vi": "Read-only/capability-gated.",
+      "apply_vi": "Provider provisioning lifecycle.",
+      "api_surface_vi": "MediaDrm APIs và supported properties.",
+      "reboot_vi": "Provider quản lý.",
+      "factory_reset_vi": "Không tự suy toàn bộ DRM state theo Android ID.",
+      "clone_new_device_vi": "Không copy thành một hardware identity mới được trusted.",
+      "notes_vi": "Widevine level không thay cho Google Play Integrity hay quyết định Liên Quân.",
+      "source_urls": [
+        "https://developers.google.com/widevine/drm/overview"
+      ]
+    },
+    {
+      "id": "session_identity",
+      "name_vi": "Instance UUID, kernel boot ID và host session epoch",
+      "owner_structure_id": "S03",
+      "scope_vi": "Host instance, guest boot và một lần attach/start/restore.",
+      "source_vi": "Instance registry, guest kernel, host lifecycle controller.",
+      "format_vi": "UUID + JSON-safe integer epoch/revision.",
+      "editable_vi": "Generated/derived; không dùng làm thông tin điện thoại app-visible.",
+      "apply_vi": "Mỗi start/restore/reattach tăng epoch; boot_id theo kernel.",
+      "api_surface_vi": "Host/guest agent contracts và diagnostics.",
+      "reboot_vi": "Instance UUID giữ, boot ID mới, epoch tăng.",
+      "factory_reset_vi": "Instance registry policy; mọi process handles bị hủy.",
+      "clone_new_device_vi": "Instance UUID và epoch riêng.",
+      "notes_vi": "Snapshot restore có thể giữ kernel boot ID/PID/starttime; epoch vẫn phải tăng để fence stale reads/input.",
+      "source_urls": []
+    }
+  ]
+}

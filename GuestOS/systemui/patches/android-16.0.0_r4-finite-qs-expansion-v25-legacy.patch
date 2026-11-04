@@ -1,0 +1,19 @@
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java
+@@ -1146,10 +1146,14 @@
+             // When hiding QS from collapsed state, the expansion can sometimes temporarily
+             // be larger than 0 because of the timing, leading to flickers.
+             return 0.0f;
++        }
++        final float expansionRange = mMaxExpansionHeight - mMinExpansionHeight;
++        if (expansionRange <= 0.0f) {
++            return mShadeExpandedFraction > 0.0f && mShadeExpandedHeight > 0.0f
++                    ? 1.0f : 0.0f;
+         }
+         return Math.min(
+-                1f, (mExpansionHeight - mMinExpansionHeight) / (mMaxExpansionHeight
+-                        - mMinExpansionHeight));
++                1f, (mExpansionHeight - mMinExpansionHeight) / expansionRange);
+     }
+ 
+     void updateMinHeight() {

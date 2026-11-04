@@ -1,0 +1,116 @@
+{
+  "aosp_tag": "android-16.0.0_r4",
+  "lineage": {
+    "migration": "reverse the complete predecessor three-file postimage before applying this V3 patch; unknown and mixed tuples fail closed",
+    "predecessor_patch_relative": "GuestOS/navigation/quickstep-landscape-recents-balance-v2.patch",
+    "predecessor_patch_sha256": "1a5c60a27e828223dcedf906a66af76bde018fab2e5ac2c23ba6b561837c45f8",
+    "predecessor_recents_postimage_sha256": "2909059f9a47607c7af1eb6ef94c459b77241a35b6c00c5a02fd4db715771a90"
+  },
+  "official_sources": [
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/quickstep/views/RecentsView.java",
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/quickstep/views/TaskView.kt",
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/quickstep/views/ClearAllButton.kt",
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/quickstep/BaseContainerInterface.java",
+    "https://android.googlesource.com/platform/packages/apps/Launcher3/+/refs/tags/android-16.0.0_r4/quickstep/src/com/android/launcher3/uioverrides/states/OverviewState.java"
+  ],
+  "policy": {
+    "coordinate_paths": {
+      "orientation_mapping": "PagedOrientationHandler remains the source of primary-axis and RTL mapping",
+      "page_anchor_getter": "TaskView.getScrollAdjustment",
+      "visual_consumers": [
+        "RecentsView.isTaskViewWithinBounds",
+        "RecentsView.isTaskViewFullyWithinBounds",
+        "RecentsView.recalculateTaskViewScreenEdgeIntersections",
+        "RecentsView.dismiss_rebalance_visibility",
+        "RecentsView.getChildOffset"
+      ],
+      "visual_interaction_getter": "TaskView.getVisualOffsetAdjustment"
+    },
+    "disabled_for": [
+      "phone_or_narrow_profile",
+      "portrait_profile",
+      "carousel_state",
+      "focused_or_desktop_large_task",
+      "task_group_wider_than_available_grid"
+    ],
+    "enabled_when": [
+      "RecentsView.showAsGrid()",
+      "OverviewReleaseFlags.enableGridOnlyOverview()",
+      "DeviceProfile.getDeviceProperties().isTablet()",
+      "DeviceProfile.getDeviceProperties().isLandscape()",
+      "every_task_is_small_grid_task",
+      "task_group_fits_inside_mLastComputedGridSize"
+    ],
+    "geometry": "Predict each visible TaskView page origin from the snapped TaskView ordinal using mLastComputedGridTaskSize.width() + mPageSpacing, add the pending normalized grid translation before installing it, and center the resulting parent-space group inside mLastComputedGridSize. The predictive path avoids the uninitialized PagedView page-scroll table; skip GONE task views, require a live snapped ordinal, clamp to grid bounds, and apply the correction through TaskView visual-only translation mapped by AOSP getGridTrans (zero at gridProgress=0 and full at gridProgress=1), with the same signed end correction through ClearAllButton while keeping page adjustment separate.",
+    "invariants": [
+      "snapped-task normalization remains in the existing grid translation path",
+      "landscape balance correction is visual-only and excluded from TaskView page-scroll adjustment",
+      "ClearAllButton balance uses a dedicated continuous visual translation while gridTranslationPrimary and gridScrollOffset remain its AOSP page adjustment",
+      "clear-all and task visual anchors receive the same correction at every grid progress after PagedView settles",
+      "AOSP row assignment, task size, thumbnail size, callbacks, and accessibility order remain unchanged",
+      "landscape balance end correction uses AOSP TaskView.getGridTrans and ClearAllButton gridProgress mapping and is zero in the carousel state",
+      "visual and interaction coordinate consumers use TaskView.getVisualOffsetAdjustment while PagedView page anchors keep TaskView.getScrollAdjustment",
+      "ClearAllButton coordinate consumers use getVisualOffsetAdjustment while page-scroll calculations keep getOffsetAdjustment",
+      "predictive page origins count visible TaskViews only; AddDesktopButton and ClearAllButton are not ordinals",
+      "an uninitialized page-scroll table never publishes a first-layout balance; invalid or GONE snapped tasks return zero for that pass"
+    ],
+    "rtl": "Bounds are absolute parent coordinates. Existing row translations carry RTL direction, so the common center correction is applied with the same signed screen-space delta in both layout directions."
+  },
+  "schema": "meomeoplayer.quickstep-landscape-recents-balance.provenance.v3",
+  "scope": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java; packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskView.kt; packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/ClearAllButton.kt",
+  "source_capture": {
+    "builder_kind": "AOSP Android 16 r4 source checkout",
+    "derived_postimage_kind": "zero_fuzz_patch_application_to_read_only_source_capture",
+    "observation_kind": "read_only_source_capture",
+    "qa_relative_path": "recents-balance-live-source-20261031",
+    "reviewed_source_hashes": {
+      "packages/apps/Launcher3/quickstep/src/com/android/launcher3/uioverrides/states/OverviewState.java": "8156dc3c0990c7ff024055661d7f5546b58f1857cf8cff1b27b9989f0779e44a",
+      "packages/apps/Launcher3/quickstep/src/com/android/quickstep/BaseContainerInterface.java": "0670bc4b48f8276b02b6d3507da8ea293be1a872cd26615091096fbf536eac65",
+      "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/ClearAllButton.kt": "cd26c97652b4bcf5cb75afcbf1eb5846c1e9838f4bff1de60741f039c4338e7a",
+      "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskView.kt": "015848a01f86a2bcf1279bf0252e870a1f5053a77ae3a5a70fad320015286677",
+      "packages/apps/Launcher3/src/com/android/launcher3/DeviceProfile.java": "e45067477b391fad0da98c45a45a4695cedeefa938b9cc36d86f680f13daafb9",
+      "packages/apps/Launcher3/src/com/android/launcher3/util/OverviewReleaseFlags.kt": "65326515b5995df5af6ad4c747747f052f442cef39e57b8571c334bd9c1fc971"
+    },
+    "reviewed_source_postimage_hashes": {
+      "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/ClearAllButton.kt": "56414bd06ee7fe5d0eff232c8a40d76afcbd012babb0b9b3af67a8569790ff3e",
+      "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java": "f73b0fa99b3dbfb0e94a5aa6b5932f6df0a5bcca99c53af40f1562a022122196",
+      "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskView.kt": "7d3ffb99905ecb21bdb7eb54b3465033f92096f2b13e3c48174b0ead459de91e"
+    },
+    "source_read": true,
+    "source_sha256": "a645c90440dde38ac75abc443370ab44ca617026c16b9fa68dc58c87775f2f07",
+    "source_write": false
+  },
+  "source_contract": {
+    "files": {
+      "clear_all_button": {
+        "postimage_sha256": "56414bd06ee7fe5d0eff232c8a40d76afcbd012babb0b9b3af67a8569790ff3e",
+        "preimage_sha256": "cd26c97652b4bcf5cb75afcbf1eb5846c1e9838f4bff1de60741f039c4338e7a",
+        "relative": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/ClearAllButton.kt"
+      },
+      "recents_view": {
+        "postimage_sha256": "f73b0fa99b3dbfb0e94a5aa6b5932f6df0a5bcca99c53af40f1562a022122196",
+        "preimage_sha256": "a645c90440dde38ac75abc443370ab44ca617026c16b9fa68dc58c87775f2f07",
+        "relative": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java"
+      },
+      "task_view": {
+        "postimage_sha256": "7d3ffb99905ecb21bdb7eb54b3465033f92096f2b13e3c48174b0ead459de91e",
+        "preimage_sha256": "015848a01f86a2bcf1279bf0252e870a1f5053a77ae3a5a70fad320015286677",
+        "relative": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskView.kt"
+      }
+    },
+    "patch_sha256": "5841f7fbabacc896d2a6694ed61db787a43c578c6639f7af8d4f1138ceeb7791",
+    "postimage_sha256": "f73b0fa99b3dbfb0e94a5aa6b5932f6df0a5bcca99c53af40f1562a022122196",
+    "preimage_sha256": "a645c90440dde38ac75abc443370ab44ca617026c16b9fa68dc58c87775f2f07"
+  },
+  "status": "REVIEWED_SOURCE_PATCH_ONLY",
+  "verification_boundary": {
+    "aosp_build": false,
+    "geometry_model_tests": true,
+    "guest_boot": false,
+    "initial_layout_predictive_formula_tests": true,
+    "patch_application_test": true,
+    "runtime_claim": false,
+    "runtime_recents_visual": false,
+    "source_contract_tests": true
+  }
+}

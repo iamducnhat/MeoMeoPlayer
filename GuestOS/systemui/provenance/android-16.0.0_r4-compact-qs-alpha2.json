@@ -1,0 +1,83 @@
+{
+  "schema": "meomeoplayer.android16-systemui-compact-qs-predecessor-alpha2-provenance.v1",
+  "aosp_tag": "android-16.0.0_r4",
+  "aosp_project": "frameworks/base",
+  "aosp_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-alpha2.patch",
+    "sha256": "a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5"
+  },
+  "source_evidence": {
+    "source": "v0.1.0-alpha.1/source-exact and Alpha2 release receipt",
+    "access": "read-only local release provenance inspection",
+    "captured_utc": "2026-10-30",
+    "gitiles_revision_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/"
+  },
+  "source_files": [
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+      "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+      "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+      "after_sha256": "ccd7480d6f507de9fa88da8f8b84e53f64da5f1873bd41e3ec7e5561579fcae4"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+      "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+      "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+      "after_sha256": "ee8470351db9fddaac26a8cbef21ba5b086989b0a8f853b7f9740e44114ece8d"
+    }
+  ],
+  "full_predecessor_state": [
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+      "sha256": "ccd7480d6f507de9fa88da8f8b84e53f64da5f1873bd41e3ec7e5561579fcae4"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+      "sha256": "ee8470351db9fddaac26a8cbef21ba5b086989b0a8f853b7f9740e44114ece8d"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+      "sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+    }
+  ],
+  "tile_pristine_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+  "layout_contract": {
+    "fixed_footer": true,
+    "font_scale_clamped": false,
+    "interaction_target_floor_dp": 48,
+    "nested_vertical_scroll": false,
+    "pager_clips_to_viewport": true,
+    "pager_content_measurement": "intrinsic_in_outer_vertical_scroll",
+    "pager_minimum_tile_height_dp": 72,
+    "renderer_changed": false,
+    "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement"
+  },
+  "receipt_contract": {
+    "schema": "meomeoplayer.android16-systemui-compact-qs-patch.v1",
+    "status": "already_applied",
+    "patch_paths": [
+      "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-alpha2.patch",
+      "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+      "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch"
+    ],
+    "source_inventory_roles": {
+      "patch": "systemui-compact-qs-patch",
+      "helper": "systemui-compact-qs-patch-script",
+      "checkout_report": "systemui-compact-qs-patch-report",
+      "exported_report": "systemui-compact-qs-patch-report-export"
+    },
+    "runtime_verified": false
+  },
+  "migration": {
+    "operation": "validate receipt, archive receipt, git apply --reverse --check -p3, reverse, verify all three source hashes, then apply current patch",
+    "receipt_archive_suffix": ".legacy-v2.json",
+    "reverse_fuzz": 0,
+    "unknown_or_mixed_state": "reject"
+  },
+  "runtime_verified": false,
+  "limitations": [
+    "This record binds the archived Alpha2 predecessor bytes and exact three-file migration state only.",
+    "It does not claim an AOSP build, boot, rendered surface, or accessibility result."
+  ]
+}

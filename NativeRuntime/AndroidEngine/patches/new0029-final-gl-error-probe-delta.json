@@ -1,0 +1,89 @@
+{
+  "artifacts": [
+    {
+      "base_sha256": "59d1e1c2257cf26133d2702e0b4907e59c6a54c246f658e5968644759f411154",
+      "codesign": {
+        "identity": "adhoc",
+        "signature_kind": "linker-signed ad hoc",
+        "verification": "passed"
+      },
+      "component": "gfxstream_gles_v2_translator_final_gl_error_probe_0029",
+      "derived_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+      "path": "emulator/lib64/libgfxstream_backend.dylib",
+      "receipt_path": "provenance/host/new0029-final-gl-error-probe-build-receipt.json",
+      "receipt_sha256": "4e56f80dfb79816a55bfc7530ff7478620dbc1e4da553331b5979c6f087d9950"
+    }
+  ],
+  "base_manifest_sha256": "6c06a450276119782d73a61003d57aacf1ee87eec37b557468ed052f1603d516",
+  "base_release_id": "meomeo-final44-gpu0028-final-raster-state-probe-candidate-20261022",
+  "candidate_receipt": {
+    "path": "provenance/host/new0029-final-gl-error-probe-build-receipt.json",
+    "sha256": "4e56f80dfb79816a55bfc7530ff7478620dbc1e4da553331b5979c6f087d9950",
+    "size": 14453
+  },
+  "changed_paths": [
+    "emulator/lib64/libgfxstream_backend.dylib",
+    "provenance/host/new0029-final-gl-error-probe-build-receipt.json",
+    "provenance/host/new0029-final-gl-error-probe-delta.json",
+    "system.json"
+  ],
+  "clone": {
+    "base_guest_unchanged": true,
+    "base_manifest_sha256": "6c06a450276119782d73a61003d57aacf1ee87eec37b557468ed052f1603d516",
+    "base_package_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/package-final44-gpu0028-final-raster-state-probe-20261022",
+    "canonical_package_mutated": false,
+    "method": "cp -cR APFS copy-on-write clone; unchanged GPU0028 guest package bytes preserved"
+  },
+  "diagnostic_contract": {
+    "after": "glGetError immediately after actual dispatcher final draw in post-draw hook",
+    "before": "glGetError immediately before actual dispatcher final draw",
+    "candidate_only": true,
+    "default_enabled": false,
+    "environment": [
+      "MEOMEOPLAYER_SHADER_TRACE=1",
+      "MEOMEOPLAYER_GL_ERROR_PROBE=1"
+    ],
+    "fences_or_finish": false,
+    "host_gpu_required": true,
+    "minimal_path": "When only shader trace plus GL error guard is enabled, broad state/attachment/VBO/pixel probes are skipped for this final draw to keep the observation adjacent to the draw.",
+    "persistent_gl_state_changes": false,
+    "production_cpu_copy": false,
+    "production_enabled": false,
+    "scope": "one exact final 160x90 pass-through draw after four Kawase blur draws",
+    "semantics": "glGetError consumes the pending error flag; values are logged only and never drive rendering or fallback.",
+    "software_fallback": false
+  },
+  "limitations": [
+    "Manifest digest is intentionally verified by system-verify after its own entries are updated; this delta avoids a circular self-hash.",
+    "No VM, ADB, GUI, runtime install, or production promotion was performed by this subtask."
+  ],
+  "patch": {
+    "diagnostic_only": true,
+    "external_patch_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/new0029-final-gl-error-probe.patch",
+    "external_patch_sha256": "61f612f11b67814ed0df244c15d3630e0f7811b77d0f30e03064846bb796fd0e",
+    "external_patch_size": 73753,
+    "path": "provenance/host/new0029-final-gl-error-probe-build-receipt.json"
+  },
+  "policy": {
+    "all_other_host_bytes_preserved": true,
+    "angle_glesv2_preserved": true,
+    "base_guest_preserved": true,
+    "canonical_receipts_mutated": false,
+    "canonical_system_mutated": false,
+    "diagnostics_opt_in_only": true,
+    "egl_preserved": true,
+    "host_gpu_required": true,
+    "installation_performed": false,
+    "production_rollout_accepted": false,
+    "runtime_launch": false,
+    "software_rendering_fallback": false
+  },
+  "release_id": "meomeo-final44-gpu0029-final-gl-error-probe-candidate-20261022",
+  "runtime_acceptance": {
+    "parent_owned": true,
+    "required_result": "one bounded Host GPU case with final_gl_error before/after lines; no runtime result is claimed here",
+    "status": "pending"
+  },
+  "schema": "meomeoplayer.android-engine.final-gl-error-probe-0029-delta.v1",
+  "status": "candidate_only_not_installed"
+}

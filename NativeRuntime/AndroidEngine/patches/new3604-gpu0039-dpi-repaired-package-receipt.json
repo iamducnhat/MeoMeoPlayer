@@ -1,0 +1,94 @@
+{
+  "3604_inputs": {
+    "app_proof": {
+      "home_apk_sha256": "d3987d9070743014189d1f64e0dbf8d8441fd7549f6d3b21a328e8176e9a46e6",
+      "home_version_code": 2026102208,
+      "home_version_name": "0.9.4",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/package-meomeo-final3604-gpu0039-dpi-repaired-20261022/provenance/guest/meomeoplayer-app-resources.json",
+      "root_apk_sha256": "43d5da38b0dc33500100dae0f6f599dd7d1755b5eba92520b206d7ca44a08c1e",
+      "root_version_code": 2026102207,
+      "root_version_name": "0.5.8",
+      "sha256": "ecdcb8f2896e6d237f9c8d199c52ce6699234357c17cb2b9d62bd7235d0e23e5"
+    },
+    "goldfish_commit": "f3487b53aafe47000f08501243f5924526f1809a",
+    "google_bundle_sha256": "25489efb688fc0e1431e23bc25e5a7bcb05636648f3467b809e2fcbbb86ff43c",
+    "image_retrieval_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee/delta-image-retrieval-receipt.json",
+      "sha256": "684b7ad58bbc3a938c514a06ab02bd92d6f608af6d5c7833ba4bb889b99d6169",
+      "verified": true
+    },
+    "images": {
+      "kernel": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+      "ramdisk": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+      "system": "19758b9920feb7cfa9dc948d2cf95a9fa35b6dc99e7b27ca7ae8257dbc5479d4",
+      "userdata": "497da6f0ae2ba7c7aff71371f6902e4cda696f84e378595c9e3b35bc83049f93",
+      "vendor": "943fc102d79d5e4d617987162551a4ab3cba097fed6cdc0c767f64fb94261922"
+    },
+    "input_binding_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/3604-input-binding-receipt.json",
+      "sha256": "bb3c83a3775a644a055d4c2a112c0f6b429a51ba88633afced3716c0063e0d7d",
+      "status": "VERIFIED_3604_INPUTS_STAGED"
+    },
+    "inventory_sha256": {
+      "aosp_artifacts": "30163e11d73149bcf84b8c94268f42eb3de0b5aa58b9f56e6bdf9a4d8bf70561",
+      "aosp_build_provenance": "095ef6ec53e5e2219988fd30294be94c1c0f064b7bee22a47f05dd79cfbbb4f0",
+      "aosp_emulator_inputs": "7b4999be3c6b8acb906814e8f65c5fa752cd4ca5bfbd68c4ab35a041a83e454a",
+      "aosp_source": "940da4702b4c50a558e2d44751fee1dc5618baf4b675109a122867ddb6f19df8",
+      "manifest_lock": "4e8beb5d1b590dff3d631b1dbb957138dbda4e608a3183c625683da4bc84918f",
+      "safety_center": "53879470961617a56a3e2f8418601ff7cae7b24f1d60e62966905cca5104f75a"
+    },
+    "manifest_commit": "15128c9e27cfa599c48d294babd39286ee8f1426",
+    "metadata_inventory": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/artifacts-3604fe54-d43f-4f2f-9944-5991665ff9ee/metadata-3604fe54/metadata-inventory.json",
+      "sha256": "f5fdf70dd644285d7518e411c8c4ba3311260b454e3cd27dfa497856b25ca12e",
+      "verified": true
+    },
+    "packager": {
+      "contract": "Home 0.9.4 / code 2026102208",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/cloud/source-freeze-3604fe54-d43f-4f2f-9944-5991665ff9ee/Scripts/package-meomeo-system.py",
+      "sha256": "c77f9426a98aa1b8d2daa15acdd0d57feb0db49b4db3e5f04a5bcfc7eed12b85"
+    },
+    "run_id": "3604fe54-d43f-4f2f-9944-5991665ff9ee",
+    "source_tag": "android-16.0.0_r4"
+  },
+  "created_utc": "2026-10-22T16:48:25.003267Z",
+  "limitations": [
+    "The native verifier covers package integrity and identity only.",
+    "The upgrade preflight is offline and does not boot the candidate.",
+    "The 3604 build receipt remains BUILT_NOT_BOOT_VERIFIED; root, Play Store, Play Integrity and Li\u00ean Quan runtime behavior require the parent-owned fresh boot QA."
+  ],
+  "package": {
+    "managed_guest_provenance_sha256": "b399872e84ae83b1d230f47fa248bcdee2cabb9950887fb447273d198e9c1030",
+    "native_system_verify": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/system-verify.json",
+      "scope": "Managed system file integrity and identity only; no boot or root/Google Play runtime result.",
+      "sha256": "2b4112abd3d75e9e2846cac320845989286c42536e62e15bbd74dd82ba717501",
+      "status": "files_verified"
+    },
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/package-meomeo-final3604-gpu0039-dpi-repaired-20261022",
+    "system_json_sha256": "b27aff76649cd999c0162f1db5ad756cd72e834fdfd5f54d14e2b92f646525eb"
+  },
+  "policy": {
+    "active_fixture_mutated": false,
+    "adb_used": false,
+    "candidate_is_not_installed": true,
+    "canonical_package_mutated": false,
+    "gui_used": false,
+    "remote_write_used": false,
+    "vm_launched": false
+  },
+  "release_id": "meomeo-final3604-gpu0039-dpi-repaired-20261022",
+  "schema": "meomeoplayer.android-dpi-repaired-package.v1",
+  "status": "PACKAGED_OFFLINE_GATES_PASSED",
+  "upgrade_preflight": {
+    "base_manifest_sha256": "f1c11b2ade77ea5f9193b684609265281b029cc71e9060c3cd6a916a769d83ff",
+    "candidate_manifest_sha256": "b27aff76649cd999c0162f1db5ad756cd72e834fdfd5f54d14e2b92f646525eb",
+    "candidate_userdata_copy_forbidden": true,
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new3604-gpu0039-dpi-repaired-20261022/strict-upgrade-preflight-20261022",
+    "production_cutover": false,
+    "protected_host_guest_match": true,
+    "runtime_boot_performed": false,
+    "sha256": "c3a2e1d7cc1d571007e31c41bb16fdea89ee84a4109a4fa342638f8f75a56625",
+    "status": "preflight_passed"
+  }
+}

@@ -1,0 +1,189 @@
+{
+  "schema": "meomeoplayer.final-b629-gpu0039-composition-build-receipt.v1",
+  "created_at_utc": "2026-10-22T13:53:47Z",
+  "status": "candidate_composed_and_stopped_fixture_ready",
+  "scope": {
+    "filesystem_only": true,
+    "vm_launched": false,
+    "adb_called": false,
+    "gui_opened": false,
+    "canonical_manager_modified": false,
+    "canonical_device_store_modified": false,
+    "production_rollout_accepted": false,
+    "software_rendering_fallback_added": false,
+    "host_gpu_required": true,
+    "diagnostics_probes_enabled_in_final_fixture": false
+  },
+  "composition": {
+    "release_id": "meomeo-final-b629-gpu0039-composition-candidate-20261022",
+    "package": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022",
+    "package_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022-receipt.json",
+      "sha256": "2c50a27a08bbe97cc890503f44670138520f712f322321c277a44f3bc8e0a93e",
+      "size": 2371
+    },
+    "compose_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/build-compose-final-b629.log",
+      "sha256": "79a160784a14f65f52d801fba1deb1a94b72d92d18c2ee0d73fb234e395e0d5f",
+      "size": 509
+    },
+    "compose_tool": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/azure-run-b629d4e8-2497-40b9-9e9f-97f67dec4887/compose-b629d4e8-host0021-create-only.py",
+    "host_donor_system": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/package-final44-gpu0039-angle-metal-lifecycle-refresh-20261022",
+    "guest_donor_package": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/azure-run-b629d4e8-2497-40b9-9e9f-97f67dec4887/b629d4e8-guest-package-fullmode",
+    "guest_donor_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/azure-run-b629d4e8-2497-40b9-9e9f-97f67dec4887/b629d4e8-full-composed-host0021-candidate-receipt.json",
+      "sha256": "a16c217d15beda0c1b09126547de7e87ad26938d447af4783e2b6437df19afe4",
+      "size": 2349
+    },
+    "host_gpu0039_build_receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0039-angle-metal-lifecycle-refresh-20261022/build-new0039-angle-metal-lifecycle-refresh-build-receipt.json",
+      "sha256": "dd1995e0c1e2a7534fc0481ac7e5f58d2853b9d314bdb5733613504b83ab6b27",
+      "size": 17735
+    }
+  },
+  "package_integrity": {
+    "system_manifest": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system.json",
+      "sha256": "f1c11b2ade77ea5f9193b684609265281b029cc71e9060c3cd6a916a769d83ff",
+      "size": 63403
+    },
+    "manifest_entry_count": 304,
+    "host_angle": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+      "size": 13497632
+    },
+    "host_gfxstream_backend": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/emulator/lib64/libgfxstream_backend.dylib",
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+      "size": 16689872
+    },
+    "guest_kernel": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system-images/android-36/meomeo/arm64-v8a/kernel-ranchu",
+      "sha256": "518c33e1ffd4cd682ecf7eebbb0bf0ca1f6111876cd126fde57e3c9834726d1a",
+      "size": 15943962
+    },
+    "guest_ramdisk": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system-images/android-36/meomeo/arm64-v8a/ramdisk.img",
+      "sha256": "42052b76333c85a48a0499aba1ffa2838e1c85923d614adbf564914e5053e298",
+      "size": 1823993
+    },
+    "guest_system": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system-images/android-36/meomeo/arm64-v8a/system.img",
+      "sha256": "4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9",
+      "size": 3232759808
+    },
+    "guest_vendor": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system-images/android-36/meomeo/arm64-v8a/vendor.img",
+      "sha256": "9733c8a9315805da6c1669f80ed4b1c048d2e6d19af3208d3c907bfbf3c9553b",
+      "size": 111149056
+    },
+    "guest_userdata_image": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system-images/android-36/meomeo/arm64-v8a/userdata.img",
+      "sha256": "e2812cf41162db6bcc02144f03dc5b0f357d67dcdfac7244f5e7d828521e0bfd",
+      "size": 576716800
+    },
+    "expected_angle_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "expected_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "expected_guest_system_sha256": "4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9"
+  },
+  "fixture": {
+    "receipt": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/final-b629-gpu0039-fixture-receipt.json",
+      "sha256": "1b745484fa40bb3f9ee3c464845d1834f7b9d7277a8535cd5692fa5ed5ec3756",
+      "size": 8076
+    },
+    "handoff": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/final-b629-parent-handoff.json",
+      "sha256": "7501090c6ac1433bec755796884e85a44b57f8771a70d2306bf472772a9aa156",
+      "size": 5757
+    },
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022",
+    "system_clone": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Systems/MeoMeoAndroid.meomeosystem",
+    "instance_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+    "bundle_id": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+    "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/MeoMeo Android Device.app",
+    "configuration": {
+      "advanced": {},
+      "audioEnabled": false,
+      "cameraEnabled": false,
+      "clipboardEnabled": true,
+      "cpuCount": 4,
+      "devicePreset": "xiaomi_13",
+      "diskGB": 6,
+      "displayDPI": 240,
+      "displayHeight": 900,
+      "displayWidth": 1600,
+      "dnsServers": "",
+      "graphics": "host",
+      "imagePackage": "meomeoplayer;android-16;arm64-v8a",
+      "keepAwake": true,
+      "keyMappingEnabled": true,
+      "keyMappings": [],
+      "launchAtLogin": false,
+      "locale": "en-US",
+      "maxFPS": 240,
+      "memoryMB": 4096,
+      "microphoneEnabled": false,
+      "networkLatency": "none",
+      "networkSpeed": "full",
+      "openPlayerOnStart": true,
+      "proxy": "",
+      "quickBoot": false,
+      "rootEnabled": true,
+      "showDeviceFrame": false,
+      "timeZone": "Asia/Ho_Chi_Minh",
+      "windowScale": 1,
+      "writableSystem": false
+    },
+    "system_verify_candidate": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/system-verify-final-b629-candidate.log",
+      "sha256": "7dc71e8b96aa026930daf1e9d2dbddd9ec8382c11f40c48c282b02ce82f3395d",
+      "size": 646
+    },
+    "system_verify_fixture": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/system-verify-fixture.log",
+      "sha256": "42473b33ad3a91e7cd784e362c3af89a2d076820ce03f1f66b496c40aa5087d0",
+      "size": 638
+    },
+    "codesign_verification": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/codesign-verification.txt",
+      "sha256": "5cdeb395b33745983062098b863946836568932107d1f1c947018b3a3cf6d050",
+      "size": 441
+    },
+    "preparation_script": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/prepare-final-b629-gpu0039-fixture.py",
+      "sha256": "116fa91d3f773c367fc128b209482c5434111f23f5e4a60cee2d63a86245200f",
+      "size": 14447
+    },
+    "preparation_log": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/build-prepare-final-b629-gpu0039-fixture-rerun-2.log",
+      "sha256": "dc31fbe018d7c8bcd583d723ed3fc141a0a4994f72249a2034b92a0422829efe",
+      "size": 561
+    }
+  },
+  "verification": {
+    "swift_system_verify_candidate": "files_verified",
+    "swift_system_verify_fixture": "files_verified",
+    "child_app_codesign": "valid_on_disk_and_satisfies_designated_requirement",
+    "canonical_unchanged": {
+      "devices_store": true,
+      "manager_executable": true,
+      "manager_info": true
+    },
+    "candidate_package_unchanged": true,
+    "prior_host_gpu_strict_eight": {
+      "status": "PASS",
+      "cases": 8,
+      "failures": 0,
+      "skips": 0,
+      "source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0039-angle-metal-lifecycle-refresh-20261022/parent-strict-eight-lifecycle-repair",
+      "evidence_scope": "prior GPU0039 host-layer fixture; final b629 composition still requires parent runtime validation"
+    }
+  },
+  "limitations": [
+    "No VM boot, ADB session, root grant, Play Store launch or Play Integrity result was claimed or performed during this final composition step.",
+    "The prior strict-eight GPU0039 PASS is evidence for the exact Host GPU layer, but it was collected in the prior QA fixture and does not substitute for runtime validation of this newly composed b629 guest image.",
+    "The fixture uses a six-GB requested data disk and does not seed a prior per-device AVD/userdata directory; its packaged guest userdata.img is the b629 image artifact."
+  ]
+}

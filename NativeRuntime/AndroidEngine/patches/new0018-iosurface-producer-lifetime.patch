@@ -1,0 +1,959 @@
+--- a/host/meomeo_iosurface_capture.cpp
++++ b/host/meomeo_iosurface_capture.cpp
+@@ -69,6 +69,11 @@
+ 
+ std::atomic_uint_fast64_t sNextPoolGeneration{1};
+ std::atomic_uint_fast64_t sNextSequence{1};
++// A fence wait failure means GPU completion cannot be proven.  Keep the
++// quarantined storage alive and halt new transport allocations for the rest of
++// this process; otherwise repeated engine reinitialization could leak an
++// unbounded number of unknown-lifetime IOSurfaces.
++std::atomic_bool sTransportQuarantined{false};
+ 
+ enum class SlotState : uint8_t {
+     Free,
+@@ -103,8 +108,21 @@
+     // reservation and insertion of the GPU fence.  The slot stays occupied
+     // until the fence signals; this flag only changes publication semantics.
+     bool abandonRequested = false;
++    // The render thread owns the slot storage from reservation through the
++    // return of ColorBufferGl::blitToSurface().  The worker may set
++    // abandonRequested while this is true, but must not free, recycle, resize,
++    // or destroy the IOSurface/pbuffer.
++    bool producerInFlight = false;
+ };
+ 
++struct SlotStorage {
++    IOSurfaceRef surface = nullptr;
++    EGLSurface pbuffer = EGL_NO_SURFACE;
++    uint32_t width = 0;
++    uint32_t height = 0;
++    uint64_t allocatedBytes = 0;
++};
++
+ struct PendingRequest {
+     mm_surface_server_event_t event{};
+     size_t slot = 0;
+@@ -272,13 +290,39 @@
+           m_width(width),
+           m_height(height),
+           m_serviceName(std::move(serviceName)),
+-          m_poolGeneration(sNextPoolGeneration.fetch_add(1, std::memory_order_relaxed)),
+-          m_nextSequence(sNextSequence.fetch_add(1, std::memory_order_relaxed)) {}
++          // Allocate a pool generation only after initialize() has passed the
++          // process-level quarantine gate.  Rejected reinitializations must
++          // not consume generation identities while retaining no storage.
++          m_poolGeneration(0),
++          // Sequence identities follow the same rule: do not consume a
++          // process-global identity for an initialization rejected by the
++          // quarantine gate.
++          m_nextSequence(0) {}
+ 
+     ~Impl() {
+         stopWorker();
+-        destroyWorkerContext();
++        const bool transportQuarantined =
++            sTransportQuarantined.load(std::memory_order_acquire);
++        if (!transportQuarantined) {
++            destroyWorkerContext();
++        } else {
++            // A failed/unknown fence wait means the driver may still hold the
++            // worker context and any slot storage.  Destroying either object
++            // here would recreate the original lifetime race.  The process
++            // gate rejects new instances, so retaining this bounded set until
++            // process exit is the safe terminal state.
++            GFXSTREAM_WARNING(
++                "IOSurface transport is quarantined; retaining worker EGL context and slot "
++                "storage until process exit");
++        }
+         for (Slot& slot : m_slots) {
++            if (transportQuarantined || slot.state == SlotState::Quarantined) {
++                // GPU completion was not established.  The process-level
++                // quarantine gate prevents a later instance from allocating
++                // more storage; retaining this bounded ring is safer than
++                // destroying an IOSurface/pbuffer still owned by the driver.
++                continue;
++            }
+             destroySlotStorage(slot);
+         }
+         if (m_server != nullptr) {
+@@ -288,6 +332,11 @@
+     }
+ 
+     bool initialize() {
++        if (sTransportQuarantined.load(std::memory_order_acquire)) {
++            GFXSTREAM_ERROR(
++                "IOSurface transport is process-quarantined after an unproven GPU fence wait");
++            return false;
++        }
+         if (m_display == EGL_NO_DISPLAY || m_context == EGL_NO_CONTEXT || m_width == 0 ||
+             m_height == 0 || m_width > kMaxDimension || m_height > kMaxDimension ||
+             m_serviceName.empty()) {
+@@ -395,6 +444,7 @@
+             return false;
+         }
+ 
++        m_poolGeneration = sNextPoolGeneration.fetch_add(1, std::memory_order_relaxed);
+         for (Slot& slot : m_slots) {
+             slot.generation = m_poolGeneration;
+             ClearLeaseIdentity(slot);
+@@ -403,6 +453,8 @@
+             }
+         }
+ 
++        m_nextSequence.store(sNextSequence.fetch_add(1, std::memory_order_relaxed),
++                            std::memory_order_relaxed);
+         m_worker = std::thread([this] { workerLoop(); });
+         {
+             std::unique_lock<std::mutex> lock(m_mutex);
+@@ -426,60 +478,65 @@
+ 
+         PendingFence work;
+         std::optional<mm_surface_server_event_t> rejectedRequest;
++        SlotStorage retiredStorage;
++        bool hasRetiredStorage = false;
++        uint32_t actualWidth = 0;
++        uint32_t actualHeight = 0;
++        bool needsResize = false;
++        EGLSurface destination = EGL_NO_SURFACE;
++
++        // Claim the request and the slot before any driver call.  Once
++        // producerInFlight is set, the worker can only record ABANDON or stop;
++        // it cannot recycle this slot or touch its storage.
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            if (m_stopping.load(std::memory_order_acquire) || !m_pendingRequest.valid) {
++            if (m_stopping.load(std::memory_order_acquire) ||
++                sTransportQuarantined.load(std::memory_order_acquire) ||
++                !m_pendingRequest.valid) {
+                 return false;
+             }
+ 
+             const size_t slotIndex = m_pendingRequest.slot;
+             Slot& slot = m_slots[slotIndex];
+-            if (slot.state != SlotState::Producing) {
++            if (slot.state != SlotState::Producing || slot.producerInFlight) {
+                 return false;
+             }
+ 
+-            const uint32_t actualWidth = colorBuffer->getWidth();
+-            const uint32_t actualHeight = colorBuffer->getHeight();
++            actualWidth = colorBuffer->getWidth();
++            actualHeight = colorBuffer->getHeight();
+             if (actualWidth == 0 || actualHeight == 0 || actualWidth > kMaxDimension ||
+                 actualHeight > kMaxDimension) {
+                 rejectedRequest = m_pendingRequest.event;
+                 m_pendingRequest.valid = false;
+                 slot.state = SlotState::Free;
+                 ClearLeaseIdentity(slot);
+-            }
+-            if (!rejectedRequest.has_value()) {
+-                // Only the reserved, unleased slot may be replaced.  This
+-                // permits a display rotation to migrate the ring one slot at
+-                // a time while every surface currently leased to Metal stays
+-                // alive at its original dimensions.
+-                if (slot.width != actualWidth || slot.height != actualHeight) {
+-                    if (!replaceSlotStorage(slot, actualWidth, actualHeight,
+-                                             /*bumpGeneration=*/true)) {
+-                        rejectedRequest = m_pendingRequest.event;
+-                        m_pendingRequest.valid = false;
+-                        slot.state = SlotState::Free;
+-                        ClearLeaseIdentity(slot);
+-                    }
+-                }
+-            }
+-            if (!rejectedRequest.has_value()) {
++            } else {
+                 work.event = m_pendingRequest.event;
+                 work.slot = slotIndex;
+                 work.deadline = std::chrono::steady_clock::now() + kFenceDeadline;
+-                work.metadata.width = slot.width;
+-                work.metadata.height = slot.height;
+-                work.metadata.bytes_per_row = IOSurfaceGetBytesPerRow(slot.surface);
+-                work.metadata.pixel_format = kPixelFormatBGRA;
+-                work.metadata.slot = static_cast<uint32_t>(slotIndex);
+-                work.metadata.generation = slot.generation;
+-                work.metadata.sequence = m_nextSequence.fetch_add(1, std::memory_order_relaxed);
+-                // Keep the active sequence on the slot while the fence is
+-                // pending so completion/recycle checks can reject stale work
+-                // after the EGL call returns.
+-                slot.sequence = work.metadata.sequence;
+-                work.metadata.request_id = work.event.request_id;
+-                work.abandonRequested = slot.abandonRequested;
++                slot.producerInFlight = true;
++                // This is the atomic handoff.  ABANDON/expiry can now only
++                // mark the producer-owned slot; they cannot free or reuse it.
+                 m_pendingRequest.valid = false;
++                needsResize = slot.width != actualWidth || slot.height != actualHeight;
++
++                if (needsResize &&
++                    sTransportQuarantined.load(std::memory_order_acquire)) {
++                    // Preserve the old storage when the process has entered
++                    // fatal quarantine; no new generation may be allocated.
++                    releaseProducerSlotLocked(slot);
++                    rejectedRequest = work.event;
++                } else if (!needsResize && (slot.surface == nullptr ||
++                                            slot.pbuffer == EGL_NO_SURFACE)) {
++                    slot.producerInFlight = false;
++                    slot.state = SlotState::Free;
++                    ClearLeaseIdentity(slot);
++                    m_producerFinishedCondition.notify_all();
++                    rejectedRequest = work.event;
++                } else if (!needsResize) {
++                    populateWorkMetadataLocked(work, slot);
++                    destination = slot.pbuffer;
++                }
+             }
+         }
+         if (rejectedRequest.has_value()) {
+@@ -487,38 +544,164 @@
+             return false;
+         }
+ 
+-        EGLSyncKHR fence = EGL_NO_SYNC_KHR;
+-        if (!colorBuffer->blitToSurface(m_slots[work.slot].pbuffer, &fence) ||
+-            fence == EGL_NO_SYNC_KHR) {
+-            replyNoFrame(work.event);
+-            std::lock_guard<std::mutex> lock(m_mutex);
+-            m_slots[work.slot].state = SlotState::Free;
+-            ClearLeaseIdentity(m_slots[work.slot]);
+-            return false;
+-        }
+-        work.fence = fence;
++        if (needsResize) {
++            // Detach the old handles while the producer owns the slot.  The
++            // detach only changes protected bookkeeping; all EGL/CoreFoundation
++            // calls happen after m_mutex is released.
++            SlotStorage oldStorage;
++            bool ownsReservation = false;
++            {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                Slot& slot = m_slots[work.slot];
++                ownsReservation = slotOwnsProducerReservationLocked(work);
++                if (ownsReservation) {
++                    oldStorage = takeSlotStorageLocked(slot);
++                }
++            }
++            if (!ownsReservation) {
++                replyNoFrame(work.event);
++                return false;
++            }
++            destroyStorage(oldStorage);
++
++            SlotStorage replacement;
++            const bool created = createSlotStorage(actualWidth, actualHeight, &replacement);
++            {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                Slot& slot = m_slots[work.slot];
++                if (!slotOwnsProducerReservationLocked(work)) {
++                    // This should be unreachable: producerInFlight prevents
++                    // every normal recycle path.  Do not touch a slot whose
++                    // identity no longer proves ownership.
++                    if (created) {
++                        retiredStorage = replacement;
++                        replacement = {};
++                        hasRetiredStorage = true;
++                    }
++                    rejectedRequest = work.event;
++                } else if (!created || m_stopping.load(std::memory_order_acquire) ||
++                           slot.abandonRequested ||
++                           !attachSlotStorageLocked(slot, replacement,
++                                                    /*bumpGeneration=*/true)) {
++                    if (created) {
++                        retiredStorage = replacement;
++                        replacement = {};
++                        hasRetiredStorage = true;
++                    }
++                    releaseProducerSlotLocked(slot);
++                    rejectedRequest = work.event;
++                } else {
++                    populateWorkMetadataLocked(work, slot);
++                    destination = slot.pbuffer;
++                }
++            }
++            if (hasRetiredStorage) {
++                destroyStorage(retiredStorage);
++            }
++            if (rejectedRequest.has_value()) {
++                replyNoFrame(*rejectedRequest);
++                return false;
++            }
++        }
+ 
++        // ABANDON or teardown may have arrived during a resize or immediately
++        // after reservation.  Avoid entering GL when the request is already
++        // known to be unusable, while retaining the same producer ownership
++        // rule for a race that arrives after this check.
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            if (m_stopping.load(std::memory_order_acquire)) {
+-                s_egl.eglDestroySyncKHR(m_display, work.fence);
+-                m_slots[work.slot].state = SlotState::Free;
+-                ClearLeaseIdentity(m_slots[work.slot]);
++            Slot& slot = m_slots[work.slot];
++            if (!slotOwnsProducerReservationLocked(work) ||
++                m_stopping.load(std::memory_order_acquire) || slot.abandonRequested) {
++                if (slotOwnsProducerReservationLocked(work)) {
++                    releaseProducerSlotLocked(slot);
++                }
+                 rejectedRequest = work.event;
+             } else {
+-                // ABANDON may arrive while the render thread is in the GPU
+-                // blit, before this fence becomes visible to the worker.
+-                // Carry the authenticated intent into the pending fence; the
+-                // slot remains held until the fence has actually signalled.
+-                work.abandonRequested = m_slots[work.slot].abandonRequested;
++                destination = slot.pbuffer;
++            }
++        }
++        if (rejectedRequest.has_value()) {
++            replyNoFrame(*rejectedRequest);
++            return false;
++        }
++
++        // The IOSurface pbuffer is held by producerInFlight for the entire
++        // synchronous call.  No m_mutex is held while ANGLE/GL can enter its
++        // driver locks or execute the GPU blit.
++        EGLSyncKHR fence = EGL_NO_SYNC_KHR;
++        const bool blitSucceeded = colorBuffer->blitToSurface(destination, &fence);
++        const bool hasFence = fence != EGL_NO_SYNC_KHR;
++        bool ownsFrame = false;
++        bool rejectAfterBlit = false;
++        bool releaseAfterFence = false;
++        {
++            std::lock_guard<std::mutex> lock(m_mutex);
++            Slot& slot = m_slots[work.slot];
++            ownsFrame = slotOwnsProducerFrameLocked(work);
++            if (!ownsFrame) {
++                // A stale producer cannot recycle a newer slot.  The normal
++                // protocol makes this impossible, but the identity check is
++                // the last guard after returning from the driver.
++                rejectAfterBlit = true;
++            } else if (!blitSucceeded || !hasFence) {
++                // ColorBufferGl::blitToSurface() normally reports the GL error
++                // before submitting work or completes the exceptional
++                // no-fence path with glFinish().  If a driver nevertheless
++                // returns a fence together with failure, retain producer
++                // ownership until the fallback wait below completes.
++                rejectAfterBlit = true;
++                releaseAfterFence = hasFence;
++                if (!hasFence) {
++                    releaseProducerSlotLocked(slot);
++                }
++            } else if (m_stopping.load(std::memory_order_acquire)) {
++                // The worker has already been asked to stop, so it cannot own
++                // this newly-created fence.  Keep the slot producer-owned
++                // until the synchronous fallback wait below completes.
++                rejectAfterBlit = true;
++                releaseAfterFence = true;
++            } else {
++                work.fence = fence;
++                // ABANDON may have raced while the producer was in GL.  The
++                // fence still owns the storage until the worker observes GPU
++                // completion, so only publication semantics change here.
++                work.abandonRequested = slot.abandonRequested;
+                 ++m_gpuCopies;
+                 m_gpuCopyBytes += static_cast<uint64_t>(work.metadata.width) *
+                                   work.metadata.height * 4u;
+                 m_fences.push_back(work);
++                slot.producerInFlight = false;
++                m_producerFinishedCondition.notify_all();
+             }
+         }
+-        if (rejectedRequest.has_value()) {
+-            replyNoFrame(*rejectedRequest);
++
++        if (rejectAfterBlit) {
++            // A fence that was not inserted into m_fences must be completed
++            // before it is destroyed.  In particular, stop can race the end
++            // of submit() after the worker has left its fence-drain loop.
++            // This wait is outside m_mutex and keeps the destination storage
++            // alive until the GPU has finished writing it.
++            const bool fenceCompleted =
++                hasFence ? waitAndDestroyUnqueuedFence(fence) : true;
++            if (hasFence && !fenceCompleted) {
++                PendingFence quarantined = work;
++                quarantined.fence = fence;
++                {
++                    std::lock_guard<std::mutex> lock(m_mutex);
++                    // The helper validates the complete generation/sequence
++                    // identity before changing a slot.  If a stale producer
++                    // ever reaches this branch, it retains the fence and
++                    // raises the fatal gate without touching a newer owner.
++                    quarantineFenceLocked(std::move(quarantined));
++                }
++            } else if (releaseAfterFence) {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                if (slotOwnsProducerFrameLocked(work)) {
++                    releaseProducerSlotLocked(m_slots[work.slot]);
++                }
++            }
++            replyNoFrame(work.event);
+             return false;
+         }
+         m_wakeup.notify_one();
+@@ -526,6 +709,243 @@
+     }
+ 
+    private:
++    bool slotOwnsProducerReservationLocked(const PendingFence& work) const {
++        if (work.slot >= m_slots.size()) {
++            return false;
++        }
++        const Slot& slot = m_slots[work.slot];
++        return slot.state == SlotState::Producing && slot.producerInFlight &&
++               MatchesLeaseIdentity(slot, work.event);
++    }
++
++    bool slotOwnsProducerFrameLocked(const PendingFence& work) const {
++        if (!slotOwnsProducerReservationLocked(work) ||
++            work.metadata.slot != static_cast<uint32_t>(work.slot)) {
++            return false;
++        }
++        const Slot& slot = m_slots[work.slot];
++        return slot.generation == work.metadata.generation &&
++               slot.sequence == work.metadata.sequence;
++    }
++
++    void releaseProducerSlotLocked(Slot& slot) {
++        // The caller must have established producer ownership while holding
++        // m_mutex.  Storage is released later by the normal slot destructor;
++        // this method only makes the reservation reusable after the driver
++        // call has returned.
++        slot.producerInFlight = false;
++        slot.state = SlotState::Free;
++        ClearLeaseIdentity(slot);
++        m_producerFinishedCondition.notify_all();
++    }
++
++    void populateWorkMetadataLocked(PendingFence& work, Slot& slot) {
++        work.metadata.width = slot.width;
++        work.metadata.height = slot.height;
++        work.metadata.bytes_per_row = IOSurfaceGetBytesPerRow(slot.surface);
++        work.metadata.pixel_format = kPixelFormatBGRA;
++        work.metadata.slot = static_cast<uint32_t>(work.slot);
++        work.metadata.generation = slot.generation;
++        work.metadata.sequence = m_nextSequence.fetch_add(1, std::memory_order_relaxed);
++        // Keep the active sequence on the slot while the fence is pending so
++        // completion/recycle checks can reject stale work after the EGL call.
++        slot.sequence = work.metadata.sequence;
++        work.metadata.request_id = work.event.request_id;
++        work.abandonRequested = slot.abandonRequested;
++    }
++
++    bool hasProducerInFlightLocked() const {
++        for (const Slot& slot : m_slots) {
++            if (slot.producerInFlight) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    SlotStorage takeSlotStorageLocked(Slot& slot) {
++        SlotStorage storage;
++        storage.surface = slot.surface;
++        storage.pbuffer = slot.pbuffer;
++        storage.width = slot.width;
++        storage.height = slot.height;
++        storage.allocatedBytes = slot.allocatedBytes;
++        slot.surface = nullptr;
++        slot.pbuffer = EGL_NO_SURFACE;
++        slot.width = 0;
++        slot.height = 0;
++        slot.allocatedBytes = 0;
++        if (storage.allocatedBytes <= m_residentBytes) {
++            m_residentBytes -= storage.allocatedBytes;
++        } else {
++            m_residentBytes = 0;
++        }
++        return storage;
++    }
++
++    void destroyStorage(SlotStorage& storage) {
++        if (storage.pbuffer != EGL_NO_SURFACE && s_egl.eglDestroySurface) {
++            s_egl.eglDestroySurface(m_display, storage.pbuffer);
++        }
++        storage.pbuffer = EGL_NO_SURFACE;
++        if (storage.surface != nullptr) {
++            CFRelease(storage.surface);
++            storage.surface = nullptr;
++        }
++        storage.width = 0;
++        storage.height = 0;
++        storage.allocatedBytes = 0;
++    }
++
++    bool createSlotStorage(uint32_t width, uint32_t height, SlotStorage* out) {
++        if (sTransportQuarantined.load(std::memory_order_acquire) || out == nullptr ||
++            width == 0 || height == 0 || width > kMaxDimension ||
++            height > kMaxDimension) {
++            return false;
++        }
++
++        const uint64_t bytesPerRow64 = static_cast<uint64_t>(width) * 4u;
++        const uint64_t bytes64 = bytesPerRow64 * height;
++        if (bytesPerRow64 > UINT32_MAX || bytes64 > UINT32_MAX) {
++            return false;
++        }
++
++        IOSurfaceRef surface =
++            CreateSurface(width, height, static_cast<uint32_t>(bytesPerRow64));
++        if (surface == nullptr) {
++            return false;
++        }
++        const uint64_t allocatedBytes = IOSurfaceGetAllocSize(surface);
++        if (allocatedBytes == 0 || allocatedBytes > kMaxResidentBytes) {
++            CFRelease(surface);
++            return false;
++        }
++
++        const EGLint pbufferAttributes[] = {
++            EGL_WIDTH,
++            static_cast<EGLint>(width),
++            EGL_HEIGHT,
++            static_cast<EGLint>(height),
++            EGL_TEXTURE_FORMAT,
++            EGL_TEXTURE_RGBA,
++            EGL_TEXTURE_TARGET,
++            m_textureTarget,
++            EGL_TEXTURE_TYPE_ANGLE,
++            GL_UNSIGNED_BYTE,
++            EGL_TEXTURE_INTERNAL_FORMAT_ANGLE,
++            GL_BGRA_EXT,
++            EGL_IOSURFACE_PLANE_ANGLE,
++            0,
++            EGL_IOSURFACE_USAGE_HINT_ANGLE,
++            EGL_IOSURFACE_READ_HINT_ANGLE | EGL_IOSURFACE_WRITE_HINT_ANGLE,
++            EGL_NONE,
++        };
++        EGLSurface pbuffer = m_createPbuffer(
++            m_display, EGL_IOSURFACE_ANGLE, reinterpret_cast<EGLClientBuffer>(surface), m_config,
++            pbufferAttributes);
++        if (pbuffer == EGL_NO_SURFACE) {
++            GFXSTREAM_WARNING("Could not create EGL IOSurface pbuffer (error 0x%x)",
++                              s_egl.eglGetError ? s_egl.eglGetError() : EGL_SUCCESS);
++            CFRelease(surface);
++            return false;
++        }
++
++        out->surface = surface;
++        out->pbuffer = pbuffer;
++        out->width = width;
++        out->height = height;
++        out->allocatedBytes = allocatedBytes;
++        return true;
++    }
++
++    bool attachSlotStorageLocked(Slot& slot, SlotStorage& storage, bool bumpGeneration) {
++        if (storage.surface == nullptr || storage.pbuffer == EGL_NO_SURFACE ||
++            storage.allocatedBytes == 0 ||
++            m_residentBytes > kMaxResidentBytes - storage.allocatedBytes) {
++            return false;
++        }
++        slot.surface = storage.surface;
++        slot.pbuffer = storage.pbuffer;
++        slot.width = storage.width;
++        slot.height = storage.height;
++        slot.allocatedBytes = storage.allocatedBytes;
++        m_residentBytes += storage.allocatedBytes;
++        storage = {};
++        if (bumpGeneration) {
++            slot.generation = sNextPoolGeneration.fetch_add(1, std::memory_order_relaxed);
++        }
++        return true;
++    }
++
++    void destroySlotStorage(Slot& slot) {
++        SlotStorage storage = takeSlotStorageLocked(slot);
++        destroyStorage(storage);
++    }
++
++    bool waitAndDestroyUnqueuedFence(EGLSyncKHR fence) {
++        if (fence == EGL_NO_SYNC_KHR) {
++            return true;
++        }
++        if (!s_egl.eglClientWaitSyncKHR) {
++            GFXSTREAM_WARNING(
++                "Cannot prove completion of an unqueued IOSurface fence: EGL wait entry point "
++                "is unavailable");
++            return false;
++        }
++        const EGLint waitResult =
++            s_egl.eglClientWaitSyncKHR(m_display, fence, 0, EGL_FOREVER_KHR);
++        if (waitResult != EGL_CONDITION_SATISFIED_KHR) {
++            // A timeout or EGL_FALSE does not establish that ANGLE has stopped
++            // writing the destination IOSurface.  The caller must retain the
++            // fence and slot in quarantine; destroying the sync here would
++            // make the storage lifetime claim false.
++            GFXSTREAM_WARNING(
++                "Could not prove completion of an unqueued IOSurface fence "
++                "(wait result 0x%x); retaining it in quarantine",
++                waitResult);
++            return false;
++        }
++        if (s_egl.eglDestroySyncKHR) {
++            s_egl.eglDestroySyncKHR(m_display, fence);
++        }
++        return true;
++    }
++
++    // Retain a fence whose completion could not be proven.  This helper is
++    // called with m_mutex held.  The slot identity check is intentionally
++    // defensive: a stale completion must never mark a newer slot owner as
++    // quarantined.  A process-level gate stops future allocations, so the
++    // bounded three-slot ring is retained until process cleanup rather than
++    // risking an IOSurface/pbuffer destroy while ANGLE may still use it.
++    void quarantineFenceLocked(PendingFence fence) {
++        const bool ownsSlot = fence.slot < m_slots.size() && slotOwnsFenceLocked(fence);
++        if (ownsSlot) {
++            Slot& slot = m_slots[fence.slot];
++            slot.state = SlotState::Quarantined;
++            slot.producerInFlight = false;
++        }
++
++        sTransportQuarantined.store(true, std::memory_order_release);
++        fence.waitFailed = true;
++        fence.noFrameReplied = true;
++        // The retained copy must not own a second reply right.  Callers reply
++        // from their immutable snapshot after leaving m_mutex.
++        fence.event.reply_port = MACH_PORT_NULL;
++        if (m_quarantinedFences.size() < kSlotCount) {
++            m_quarantinedFences.push_back(std::move(fence));
++        } else {
++            // This should be unreachable: the process gate rejects new
++            // requests and the ring has only kSlotCount slots.  Preserve the
++            // conservative state even if a future caller violates that
++            // invariant; the raw fence is deliberately not destroyed here.
++            GFXSTREAM_ERROR(
++                "IOSurface transport quarantine ring is full; retaining an "
++                "untracked fence until process cleanup (slot %zu)",
++                fence.slot);
++        }
++        m_producerFinishedCondition.notify_all();
++    }
++
+     void stopWorker() {
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
+@@ -536,6 +956,15 @@
+             m_worker.join();
+         }
+ 
++        // The worker owns fence waits, but the render thread owns the pbuffer
++        // during submit().  Do not let destructor/teardown release slot
++        // storage until every producer has returned from its driver call.
++        {
++            std::unique_lock<std::mutex> lock(m_mutex);
++            m_producerFinishedCondition.wait(
++                lock, [this] { return !hasProducerInFlightLocked(); });
++        }
++
+         // The worker normally drains every fence while its shared EGL
+         // context is still current.  Keep this cleanup path free of EGL wait
+         // and destroy calls: after join, no thread owns that context and
+@@ -565,9 +994,12 @@
+                 "IOSurface fence-worker left slot %zu quarantined during teardown; "
+                 "retaining GPU lifetime without a cross-thread EGL wait",
+                 fence.slot);
+-            replyNoFrame(fence.event);
+-            std::lock_guard<std::mutex> lock(m_mutex);
+-            m_slots[fence.slot].state = SlotState::Quarantined;
++            const mm_surface_server_event_t replyEvent = fence.event;
++            {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                quarantineFenceLocked(std::move(fence));
++            }
++            replyNoFrame(replyEvent);
+         }
+     }
+ 
+@@ -583,9 +1015,9 @@
+     }
+ 
+     // Runs only on the worker thread while m_workerContext is current.  This
+-    // is the sole teardown path allowed to wait for or destroy an EGL sync
+-    // created by submit(), so slot storage is never released while ANGLE may
+-    // still be writing it.
++    // is the normal teardown path for queued EGL syncs created by submit();
++    // the submit-side failure/stop path only waits a fence it still owns before
++    // returning, so slot storage is never released while ANGLE may write it.
+     void drainFencesForShutdown() {
+         std::deque<PendingFence> fences;
+         std::vector<mm_surface_server_event_t> quarantinedReplies;
+@@ -596,9 +1028,17 @@
+             quarantinedReplies.swap(m_quarantinedReplies);
+             if (m_pendingRequest.valid) {
+                 pendingRequest = m_pendingRequest.event;
++                Slot& slot = m_slots[m_pendingRequest.slot];
+                 m_pendingRequest.valid = false;
+-                m_slots[m_pendingRequest.slot].state = SlotState::Free;
+-                ClearLeaseIdentity(m_slots[m_pendingRequest.slot]);
++                if (slot.producerInFlight) {
++                    // The normal claim clears m_pendingRequest before any
++                    // driver call.  Keep teardown storage-safe if that
++                    // invariant is ever violated by a future caller.
++                    slot.abandonRequested = true;
++                } else {
++                    slot.state = SlotState::Free;
++                    ClearLeaseIdentity(slot);
++                }
+             }
+         }
+ 
+@@ -609,115 +1049,68 @@
+             replyNoFrame(event);
+         }
+         for (PendingFence& fence : fences) {
+-            if (fence.fence != EGL_NO_SYNC_KHR) {
+-                EGLint waitResult = EGL_FALSE;
+-                if (!fence.waitFailed && s_egl.eglClientWaitSyncKHR) {
+-                    waitResult = s_egl.eglClientWaitSyncKHR(
+-                        m_display, fence.fence, 0, EGL_FOREVER_KHR);
+-                }
+-                if (waitResult != EGL_CONDITION_SATISFIED_KHR && !fence.waitFailed) {
++            bool gpuCompleted = fence.fence == EGL_NO_SYNC_KHR;
++            if (!gpuCompleted && !fence.waitFailed && s_egl.eglClientWaitSyncKHR) {
++                const EGLint waitResult =
++                    s_egl.eglClientWaitSyncKHR(m_display, fence.fence, 0, EGL_FOREVER_KHR);
++                gpuCompleted = waitResult == EGL_CONDITION_SATISFIED_KHR;
++                if (!gpuCompleted) {
+                     GFXSTREAM_WARNING(
+                         "EGL fence did not signal while tearing down IOSurface transport: "
+-                        "0x%x",
++                        "0x%x; retaining it in quarantine",
+                         waitResult);
+                 }
++            } else if (!gpuCompleted) {
++                GFXSTREAM_WARNING(
++                    "EGL fence completion was already unproven while tearing down IOSurface "
++                    "transport; retaining it in quarantine");
++            }
++
++            if (!gpuCompleted) {
++                // Do not destroy a sync whose completion is unknown.  Keep
++                // the storage and fence in the bounded process-level
++                // quarantine; the helper clears producerInFlight so the
++                // stop path cannot wait forever.
++                const mm_surface_server_event_t replyEvent = fence.event;
++                {
++                    std::lock_guard<std::mutex> lock(m_mutex);
++                    quarantineFenceLocked(std::move(fence));
++                }
++                replyNoFrame(replyEvent);
++                continue;
++            }
++
++            if (fence.fence != EGL_NO_SYNC_KHR) {
+                 if (s_egl.eglDestroySyncKHR) {
+                     s_egl.eglDestroySyncKHR(m_display, fence.fence);
+                 }
+                 fence.fence = EGL_NO_SYNC_KHR;
+             }
+-            replyNoFrame(fence.event);
++            const mm_surface_server_event_t replyEvent = fence.event;
++            replyNoFrame(replyEvent);
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            m_slots[fence.slot].state = SlotState::Free;
+-            ClearLeaseIdentity(m_slots[fence.slot]);
++            if (slotOwnsFenceLocked(fence)) {
++                m_slots[fence.slot].state = SlotState::Free;
++                ClearLeaseIdentity(m_slots[fence.slot]);
++            }
+         }
+     }
+ 
+-    void destroySlotStorage(Slot& slot) {
+-        if (slot.pbuffer != EGL_NO_SURFACE && s_egl.eglDestroySurface) {
+-            s_egl.eglDestroySurface(m_display, slot.pbuffer);
+-        }
+-        slot.pbuffer = EGL_NO_SURFACE;
+-        if (slot.surface != nullptr) {
+-            CFRelease(slot.surface);
+-            slot.surface = nullptr;
+-        }
+-        if (slot.allocatedBytes <= m_residentBytes) {
+-            m_residentBytes -= slot.allocatedBytes;
+-        } else {
+-            m_residentBytes = 0;
+-        }
+-        slot.width = 0;
+-        slot.height = 0;
+-        slot.allocatedBytes = 0;
+-    }
+-
+     bool replaceSlotStorage(Slot& slot, uint32_t width, uint32_t height,
+                             bool bumpGeneration) {
+-        if (width == 0 || height == 0 || width > kMaxDimension || height > kMaxDimension) {
+-            return false;
+-        }
++        // Initialization calls this with no concurrent worker.  Runtime
++        // replacement uses the producer-owned detach/create/attach sequence
++        // in submit(), so no EGL call in that path is made while m_mutex is
++        // held.
++        SlotStorage retired = takeSlotStorageLocked(slot);
++        destroyStorage(retired);
+ 
+-        const uint64_t bytesPerRow64 = static_cast<uint64_t>(width) * 4u;
+-        const uint64_t bytes64 = bytesPerRow64 * height;
+-        if (bytesPerRow64 > UINT32_MAX || bytes64 > UINT32_MAX) {
+-            return false;
+-        }
+-
+-        // The slot is either being initialized or is Producing and therefore
+-        // cannot be leased.  Drop its old storage first so the bounded ring
+-        // never retains two live allocations for one slot during a resize.
+-        destroySlotStorage(slot);
+-
+-        IOSurfaceRef surface =
+-            CreateSurface(width, height, static_cast<uint32_t>(bytesPerRow64));
+-        if (surface == nullptr) {
++        SlotStorage replacement;
++        if (!createSlotStorage(width, height, &replacement) ||
++            m_residentBytes > kMaxResidentBytes - replacement.allocatedBytes ||
++            !attachSlotStorageLocked(slot, replacement, bumpGeneration)) {
++            destroyStorage(replacement);
+             return false;
+-        }
+-        const uint64_t allocatedBytes = IOSurfaceGetAllocSize(surface);
+-        if (allocatedBytes == 0 || allocatedBytes > kMaxResidentBytes ||
+-            m_residentBytes > kMaxResidentBytes - allocatedBytes) {
+-            CFRelease(surface);
+-            return false;
+-        }
+-
+-        const EGLint pbufferAttributes[] = {
+-            EGL_WIDTH,
+-            static_cast<EGLint>(width),
+-            EGL_HEIGHT,
+-            static_cast<EGLint>(height),
+-            EGL_TEXTURE_FORMAT,
+-            EGL_TEXTURE_RGBA,
+-            EGL_TEXTURE_TARGET,
+-            m_textureTarget,
+-            EGL_TEXTURE_TYPE_ANGLE,
+-            GL_UNSIGNED_BYTE,
+-            EGL_TEXTURE_INTERNAL_FORMAT_ANGLE,
+-            GL_BGRA_EXT,
+-            EGL_IOSURFACE_PLANE_ANGLE,
+-            0,
+-            EGL_IOSURFACE_USAGE_HINT_ANGLE,
+-            EGL_IOSURFACE_READ_HINT_ANGLE | EGL_IOSURFACE_WRITE_HINT_ANGLE,
+-            EGL_NONE,
+-        };
+-        EGLSurface pbuffer = m_createPbuffer(
+-            m_display, EGL_IOSURFACE_ANGLE, reinterpret_cast<EGLClientBuffer>(surface), m_config,
+-            pbufferAttributes);
+-        if (pbuffer == EGL_NO_SURFACE) {
+-            GFXSTREAM_WARNING("Could not create EGL IOSurface pbuffer (error 0x%x)",
+-                              s_egl.eglGetError ? s_egl.eglGetError() : EGL_SUCCESS);
+-            CFRelease(surface);
+-            return false;
+-        }
+-
+-        slot.surface = surface;
+-        slot.pbuffer = pbuffer;
+-        slot.width = width;
+-        slot.height = height;
+-        slot.allocatedBytes = allocatedBytes;
+-        m_residentBytes += allocatedBytes;
+-        if (bumpGeneration) {
+-            slot.generation = sNextPoolGeneration.fetch_add(1, std::memory_order_relaxed);
+         }
+         return true;
+     }
+@@ -752,7 +1145,9 @@
+                 std::lock_guard<std::mutex> lock(m_mutex);
+ 
+                 // The request may still be waiting for the render thread.
+-                // Consume the reply right now and release the reservation.
++                // The producer claim and this branch are serialized by
++                // m_mutex: an unclaimed request may be released, while an
++                // already-claimed producer-owned slot must remain occupied.
+                 if (m_pendingRequest.valid &&
+                     m_pendingRequest.event.request_id == event.request_id &&
+                     m_pendingRequest.event.session_nonce == event.session_nonce &&
+@@ -760,9 +1155,16 @@
+                     m_pendingRequest.event.peer.pidversion == event.peer.pidversion) {
+                     reply = m_pendingRequest.event;
+                     const size_t slotIndex = m_pendingRequest.slot;
++                    Slot& slot = m_slots[slotIndex];
+                     m_pendingRequest.valid = false;
+-                    m_slots[slotIndex].state = SlotState::Free;
+-                    ClearLeaseIdentity(m_slots[slotIndex]);
++                    if (slot.producerInFlight) {
++                        // Defensive invariant guard.  Never destroy storage
++                        // while a producer can still be in a driver call.
++                        slot.abandonRequested = true;
++                    } else {
++                        slot.state = SlotState::Free;
++                        ClearLeaseIdentity(slot);
++                    }
+                 } else {
+                     // A request can be between reservation and insertion of
+                     // the fence while the render thread is doing the one GPU
+@@ -816,7 +1218,9 @@
+         std::optional<mm_surface_server_event_t> reject;
+         {
+             std::lock_guard<std::mutex> lock(m_mutex);
+-            if (m_pendingRequest.valid) {
++            if (sTransportQuarantined.load(std::memory_order_acquire)) {
++                reject = event;
++            } else if (m_pendingRequest.valid) {
+                 reject = event;
+             } else {
+                 size_t freeSlot = m_slots.size();
+@@ -837,6 +1241,7 @@
+                     slot.peerPid = event.peer.pid;
+                     slot.peerPidversion = event.peer.pidversion;
+                     slot.abandonRequested = false;
++                    slot.producerInFlight = false;
+                     m_pendingRequest.event = event;
+                     m_pendingRequest.slot = freeSlot;
+                     m_pendingRequest.deadline =
+@@ -944,6 +1349,7 @@
+                     fence.noFrameReplied = true;
+                     if (result == EGL_FALSE) {
+                         fence.waitFailed = true;
++                        sTransportQuarantined.store(true, std::memory_order_release);
+                         ++m_fenceFailures;
+                         GFXSTREAM_WARNING(
+                             "EGL IOSurface fence wait failed; slot %zu is quarantined "
+@@ -983,9 +1389,17 @@
+             if (m_pendingRequest.valid &&
+                 std::chrono::steady_clock::now() >= m_pendingRequest.deadline) {
+                 expired = m_pendingRequest.event;
+-                m_slots[m_pendingRequest.slot].state = SlotState::Free;
+-                ClearLeaseIdentity(m_slots[m_pendingRequest.slot]);
++                Slot& slot = m_slots[m_pendingRequest.slot];
+                 m_pendingRequest.valid = false;
++                if (slot.producerInFlight) {
++                    // The submit claim is serialized with this timeout.  Keep
++                    // this defensive branch storage-safe if a future caller
++                    // ever leaves the request marked pending after claiming.
++                    slot.abandonRequested = true;
++                } else {
++                    slot.state = SlotState::Free;
++                    ClearLeaseIdentity(slot);
++                }
+             }
+         }
+         if (expired.has_value()) {
+@@ -1298,6 +1712,9 @@
+     mm_surface_server_t* m_server = nullptr;
+     std::array<Slot, kSlotCount> m_slots{};
+     std::deque<PendingFence> m_fences;
++    // Retained only after GPU completion could not be established.  The
++    // process-level quarantine gate makes this bounded by the three-slot ring.
++    std::deque<PendingFence> m_quarantinedFences;
+     PendingRequest m_pendingRequest;
+     uint64_t m_poolGeneration = 0;
+     std::atomic_uint_fast64_t m_nextSequence{0};
+@@ -1313,6 +1730,7 @@
+     std::mutex m_mutex;
+     std::condition_variable m_wakeup;
+     std::condition_variable m_workerReadyCondition;
++    std::condition_variable m_producerFinishedCondition;
+     std::thread m_worker;
+     std::atomic_bool m_stopping = false;
+     bool m_workerContextReady = false;

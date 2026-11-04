@@ -1,0 +1,32 @@
+{
+  "schema": "meomeoplayer.final-b629-gpu0039-composition-delta.v1",
+  "created_at_utc": "2026-10-22T13:53:48Z",
+  "release_id": "meomeo-final-b629-gpu0039-composition-candidate-20261022",
+  "base_host_gpu": "GPU0039 lifecycle-refresh exact signed ANGLE/backend",
+  "guest_input": "b629 full-mode guest package",
+  "changed_payload": {
+    "angle_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "system_image_sha256": "4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9",
+    "system_manifest_sha256": "f1c11b2ade77ea5f9193b684609265281b029cc71e9060c3cd6a916a769d83ff"
+  },
+  "fixture": {
+    "display_name": "MeoMeo Final b629 GPU0039",
+    "instance_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+    "bundle_id": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+    "graphics": "host",
+    "root_enabled": true,
+    "diagnostics_probes_enabled": false,
+    "launch_attempted": false
+  },
+  "verification": {
+    "candidate_system_verify": "files_verified",
+    "fixture_system_verify": "files_verified",
+    "child_codesign": "valid_on_disk",
+    "canonical_unchanged": {
+      "devices_store": true,
+      "manager_executable": true,
+      "manager_info": true
+    }
+  }
+}

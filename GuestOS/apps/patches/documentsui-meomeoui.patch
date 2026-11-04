@@ -1,0 +1,1243 @@
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoColorMath.java b/src/dev/meomeoplayer/ui/MeoMeoColorMath.java
+new file mode 100644
+index 0000000..6eb6ce6
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoColorMath.java
+@@ -0,0 +1,12 @@
++package dev.meomeoplayer.ui;
++
++/** Color compositing arithmetic shared by the native guest drawables. */
++public final class MeoMeoColorMath {
++    private MeoMeoColorMath() { }
++
++    /** Modulates the original color alpha without changing its authored translucency. */
++    public static int modulatedAlpha(int argb, int drawableAlpha) {
++        int boundedAlpha = Math.max(0, Math.min(255, drawableAlpha));
++        return (((argb >>> 24) * boundedAlpha) + 127) / 255;
++    }
++}
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoContinuousCornerDrawable.java b/src/dev/meomeoplayer/ui/MeoMeoContinuousCornerDrawable.java
+new file mode 100644
+index 0000000..ca2a330
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoContinuousCornerDrawable.java
+@@ -0,0 +1,265 @@
++package dev.meomeoplayer.ui;
++
++import android.content.res.Configuration;
++import android.content.res.Resources;
++import android.graphics.Canvas;
++import android.graphics.Color;
++import android.graphics.ColorFilter;
++import android.graphics.Outline;
++import android.graphics.Paint;
++import android.graphics.Path;
++import android.graphics.PixelFormat;
++import android.graphics.Rect;
++import android.graphics.RectF;
++import android.graphics.drawable.Drawable;
++import android.util.AttributeSet;
++
++import org.xmlpull.v1.XmlPullParser;
++import org.xmlpull.v1.XmlPullParserException;
++
++import java.io.IOException;
++
++/** The shared continuous-corner drawable used by all MeoMeo UI surfaces. */
++public final class MeoMeoContinuousCornerDrawable extends Drawable {
++    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
++    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
++    private final Path path = new Path();
++    private final RectF pathBounds = new RectF();
++    private float radiusPx;
++    private float smoothingFraction = MeoMeoCornerGeometry.CONTINUOUS_SMOOTHING;
++    private int fillColor = Color.TRANSPARENT;
++    private int strokeColor = Color.TRANSPARENT;
++    private float strokeWidthPx;
++    private int alpha = 255;
++    private ColorFilter colorFilter;
++    private boolean pathDirty = true;
++    private boolean usesThemeDefaults;
++
++    /** Convenience constructor for callers supplying their resource theme. */
++    public MeoMeoContinuousCornerDrawable(Resources resources, Resources.Theme theme) {
++        fillPaint.setStyle(Paint.Style.FILL);
++        strokePaint.setStyle(Paint.Style.STROKE);
++        strokePaint.setStrokeJoin(Paint.Join.ROUND);
++        strokePaint.setStrokeCap(Paint.Cap.ROUND);
++        if (resources != null) applyResourceDefaults(resources, theme);
++        applyPaintState();
++    }
++
++    private void applyResourceDefaults(Resources resources, Resources.Theme theme) {
++        if (resources != null) {
++            boolean dark = (resources.getConfiguration().uiMode
++                    & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
++            fillColor = resolveColor(resources, theme,
++                    dark ? "system_neutral1_800" : "system_neutral1_0",
++                    dark ? Color.rgb(30, 30, 36) : Color.WHITE);
++            strokeColor = resolveColor(resources, theme,
++                    dark ? "system_neutral2_700" : "system_neutral2_100",
++                    dark ? Color.rgb(86, 84, 94) : Color.rgb(226, 223, 230));
++            strokeWidthPx = MeoMeoDensity.density(resources);
++            radiusPx = 28f * MeoMeoDensity.density(resources);
++        }
++    }
++
++    public MeoMeoContinuousCornerDrawable() {
++        this(null, null);
++    }
++
++    /** DrawableInflater constructs custom drawables with the no-argument constructor. */
++    @Override
++    public void inflate(Resources resources, XmlPullParser parser, AttributeSet attributes,
++            Resources.Theme theme) throws XmlPullParserException, IOException {
++        super.inflate(resources, parser, attributes, theme);
++        usesThemeDefaults = true;
++        applyResourceDefaults(resources, theme);
++        applyPaintState();
++        pathDirty = true;
++    }
++
++    @Override
++    public boolean canApplyTheme() {
++        return usesThemeDefaults;
++    }
++
++    @Override
++    public void applyTheme(Resources.Theme theme) {
++        super.applyTheme(theme);
++        if (usesThemeDefaults && theme != null) {
++            applyResourceDefaults(theme.getResources(), theme);
++            applyPaintState();
++            pathDirty = true;
++            invalidateSelf();
++        }
++    }
++
++    public static MeoMeoContinuousCornerDrawable create(int fillColor, float radiusPx,
++            int strokeColor, float strokeWidthPx) {
++        MeoMeoContinuousCornerDrawable drawable = new MeoMeoContinuousCornerDrawable();
++        drawable.fillColor = fillColor;
++        drawable.radiusPx = nonNegative(radiusPx, "radiusPx");
++        drawable.strokeColor = strokeColor;
++        drawable.strokeWidthPx = nonNegative(strokeWidthPx, "strokeWidthPx");
++        drawable.applyPaintState();
++        drawable.pathDirty = true;
++        return drawable;
++    }
++
++    public void setRadiusPx(float radiusPx) {
++        this.radiusPx = nonNegative(radiusPx, "radiusPx");
++        pathDirty = true;
++        invalidateSelf();
++    }
++
++    public float getRadiusPx() {
++        return radiusPx;
++    }
++
++    public void setSmoothingFraction(float smoothingFraction) {
++        MeoMeoCornerGeometry.requireSmoothing(smoothingFraction);
++        this.smoothingFraction = smoothingFraction;
++        pathDirty = true;
++        invalidateSelf();
++    }
++
++    public float getSmoothingFraction() {
++        return smoothingFraction;
++    }
++
++    /** Returns a copy of the current convex path for diagnostics or custom drawing. */
++    public Path copyPath() {
++        ensurePath();
++        return new Path(path);
++    }
++
++    /** Saves the canvas and clips custom content to this drawable's path. */
++    public int saveForClip(Canvas canvas) {
++        ensurePath();
++        int saveCount = canvas.save();
++        canvas.clipPath(path);
++        return saveCount;
++    }
++
++    /** Returns a concentric aligned child path with radius reduced by the inset. */
++    public Path createInnerPath(float insetPx) {
++        insetPx = nonNegative(insetPx, "insetPx");
++        ensurePath();
++        Path innerPath = new Path();
++        if (pathBounds.width() <= 2f * insetPx || pathBounds.height() <= 2f * insetPx) {
++            return innerPath;
++        }
++        RectF innerBounds = new RectF(pathBounds.left + insetPx, pathBounds.top + insetPx,
++                pathBounds.right - insetPx, pathBounds.bottom - insetPx);
++        MeoMeoCornerPath.addContinuousRoundRect(innerPath, innerBounds,
++                MeoMeoCornerGeometry.CornerRadii.uniform(Math.max(0f, radiusPx - insetPx)),
++                smoothingFraction, false);
++        return innerPath;
++    }
++
++    @Override
++    public void draw(Canvas canvas) {
++        ensurePath();
++        if (path.isEmpty()) return;
++        if (fillColor != Color.TRANSPARENT) canvas.drawPath(path, fillPaint);
++        if (strokeColor != Color.TRANSPARENT && strokeWidthPx > 0f) {
++            canvas.drawPath(path, strokePaint);
++        }
++    }
++
++    @Override
++    protected void onBoundsChange(Rect bounds) {
++        super.onBoundsChange(bounds);
++        pathDirty = true;
++        path.reset();
++    }
++
++    @Override
++    public void setAlpha(int alpha) {
++        this.alpha = Math.max(0, Math.min(255, alpha));
++        applyPaintState();
++        invalidateSelf();
++    }
++
++    @Override
++    public int getAlpha() {
++        return alpha;
++    }
++
++    @Override
++    public void setColorFilter(ColorFilter colorFilter) {
++        this.colorFilter = colorFilter;
++        applyPaintState();
++        invalidateSelf();
++    }
++
++    @Override
++    public int getOpacity() {
++        // Rounded corners leave part of the drawable's rectangular bounds uncovered.
++        return PixelFormat.TRANSLUCENT;
++    }
++
++    @Override
++    public boolean getPadding(Rect padding) {
++        padding.set(0, 0, 0, 0);
++        return false;
++    }
++
++    /** API 36 uses the path outline for hardware clipping and elevation. */
++    @Override
++    public void getOutline(Outline outline) {
++        ensurePath();
++        if (path.isEmpty()) {
++            outline.setEmpty();
++            return;
++        }
++        outline.setPath(path);
++        outline.setAlpha(MeoMeoColorMath.modulatedAlpha(fillColor, alpha) / 255f);
++    }
++
++    private void ensurePath() {
++        if (!pathDirty) return;
++        path.reset();
++        Rect bounds = getBounds();
++        if (bounds.isEmpty()) {
++            pathBounds.setEmpty();
++            pathDirty = false;
++            return;
++        }
++        float inset = strokeColor == Color.TRANSPARENT || strokeWidthPx <= 0f
++                ? 0f : strokeWidthPx / 2f;
++        pathBounds.set(bounds.left + inset, bounds.top + inset,
++                bounds.right - inset, bounds.bottom - inset);
++        if (pathBounds.width() > 0f && pathBounds.height() > 0f) {
++            MeoMeoCornerPath.addContinuousRoundRect(path, pathBounds,
++                    MeoMeoCornerGeometry.CornerRadii.uniform(radiusPx),
++                    smoothingFraction, false);
++        }
++        pathDirty = false;
++    }
++
++    private void applyPaintState() {
++        fillPaint.setColor(fillColor);
++        fillPaint.setAlpha(MeoMeoColorMath.modulatedAlpha(fillColor, alpha));
++        fillPaint.setColorFilter(colorFilter);
++        strokePaint.setColor(strokeColor);
++        strokePaint.setStrokeWidth(strokeWidthPx);
++        strokePaint.setAlpha(MeoMeoColorMath.modulatedAlpha(strokeColor, alpha));
++        strokePaint.setColorFilter(colorFilter);
++    }
++
++    private static int resolveColor(Resources resources, Resources.Theme theme,
++            String name, int fallback) {
++        int id = resources.getIdentifier(name, "color", "android");
++        if (id == 0) return fallback;
++        try {
++            return resources.getColor(id, theme);
++        } catch (RuntimeException ignored) {
++            return fallback;
++        }
++    }
++
++    private static float nonNegative(float value, String name) {
++        if (Float.isNaN(value) || Float.isInfinite(value) || value < 0f) {
++            throw new IllegalArgumentException(name + " must be finite and non-negative");
++        }
++        return value;
++    }
++}
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java b/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java
+new file mode 100644
+index 0000000..4f3b022
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java
+@@ -0,0 +1,292 @@
++package dev.meomeoplayer.ui;
++
++
++/**
++ * Figma-flavored continuous-corner geometry shared by guest surfaces.
++ *
++ * <p>The 0.60 value is a product smoothing token. It is not a percentage of
++ * the rectangle and it is not claimed to reproduce Apple's private curve. The
++ * path uses the documented Figma-squircle construction: straight-to-cubic,
++ * circular arc, then cubic-to-straight. The arc measure and cubic controls are
++ * derived from the smoothing value, radius, and available edge budget.</p>
++ */
++public final class MeoMeoCornerGeometry {
++    /** Product contract: corner smoothing ranges from 0 through 1. */
++    public static final float CONTINUOUS_SMOOTHING = 0.60f;
++    public static final float DEFAULT_SMOOTHING_FRACTION = CONTINUOUS_SMOOTHING;
++
++    private static final float EPSILON = 0.000001f;
++    private static final float SQRT_TWO = 1.4142135623730951f;
++
++    private MeoMeoCornerGeometry() {
++    }
++
++    /** Explicit per-corner radii in top-left, top-right, bottom-right, bottom-left order. */
++    public static final class CornerRadii {
++        public final float topLeft;
++        public final float topRight;
++        public final float bottomRight;
++        public final float bottomLeft;
++
++        public CornerRadii(float topLeft, float topRight, float bottomRight, float bottomLeft) {
++            this.topLeft = nonNegativeFinite(topLeft, "topLeft");
++            this.topRight = nonNegativeFinite(topRight, "topRight");
++            this.bottomRight = nonNegativeFinite(bottomRight, "bottomRight");
++            this.bottomLeft = nonNegativeFinite(bottomLeft, "bottomLeft");
++        }
++
++        public static CornerRadii uniform(float radiusPx) {
++            return new CornerRadii(radiusPx, radiusPx, radiusPx, radiusPx);
++        }
++    }
++
++    /**
++     * The straight/cubic/arc segment parameters for one corner.
++     *
++     * <p>{@code p} is the extent from the corner along each adjacent edge.
++     * {@code a,b,c,d} are the distances used by the two cubic segments in the
++     * Figma-squircle construction. The fields are public immutable values so
++     * pure geometry tests can verify joins without rasterizing Android.</p>
++     */
++    public static final class CornerPathParams {
++        public final float cornerRadius;
++        public final float requestedSmoothing;
++        public final float effectiveSmoothing;
++        public final float roundingAndSmoothingBudget;
++        public final float a;
++        public final float b;
++        public final float c;
++        public final float d;
++        public final float p;
++        public final float arcSectionLength;
++        public final float arcMeasureDegrees;
++        public final float angleAlphaDegrees;
++
++        private CornerPathParams(
++                float cornerRadius,
++                float requestedSmoothing,
++                float effectiveSmoothing,
++                float roundingAndSmoothingBudget,
++                float a,
++                float b,
++                float c,
++                float d,
++                float p,
++                float arcSectionLength,
++                float arcMeasureDegrees,
++                float angleAlphaDegrees) {
++            this.cornerRadius = cornerRadius;
++            this.requestedSmoothing = requestedSmoothing;
++            this.effectiveSmoothing = effectiveSmoothing;
++            this.roundingAndSmoothingBudget = roundingAndSmoothingBudget;
++            this.a = a;
++            this.b = b;
++            this.c = c;
++            this.d = d;
++            this.p = p;
++            this.arcSectionLength = arcSectionLength;
++            this.arcMeasureDegrees = arcMeasureDegrees;
++            this.angleAlphaDegrees = angleAlphaDegrees;
++        }
++
++        public boolean hasCorner() {
++            return cornerRadius > EPSILON;
++        }
++    }
++
++    /** Normalized radii and edge budgets used by the path builder. */
++    public static final class NormalizedCorners {
++        public final CornerRadii radii;
++        public final float topLeftBudget;
++        public final float topRightBudget;
++        public final float bottomRightBudget;
++        public final float bottomLeftBudget;
++
++        private NormalizedCorners(CornerRadii radii,
++                float topLeftBudget,
++                float topRightBudget,
++                float bottomRightBudget,
++                float bottomLeftBudget) {
++            this.radii = radii;
++            this.topLeftBudget = topLeftBudget;
++            this.topRightBudget = topRightBudget;
++            this.bottomRightBudget = bottomRightBudget;
++            this.bottomLeftBudget = bottomLeftBudget;
++        }
++
++        public float budgetFor(int cornerIndex) {
++            switch (cornerIndex) {
++                case 0:
++                    return topLeftBudget;
++                case 1:
++                    return topRightBudget;
++                case 2:
++                    return bottomRightBudget;
++                case 3:
++                    return bottomLeftBudget;
++                default:
++                    throw new IllegalArgumentException("corner index must be in [0, 3]");
++            }
++        }
++    }
++
++    /**
++     * Calculates Figma-squircle path parameters for one corner.
++     *
++     * <p>When smoothing cannot fit in the available budget, the default policy
++     * reduces the effective smoothing while preserving the explicit radius.
++     * Passing {@code preserveSmoothing=true} retains the requested smoothing
++     * and shortens the straight-to-corner extent, matching the upstream
++     * library's opt-in preserve-smoothing behavior.</p>
++     */
++    public static CornerPathParams getPathParamsForCorner(float cornerRadius,
++            float smoothingFraction, float roundingAndSmoothingBudget) {
++        return getPathParamsForCorner(cornerRadius, smoothingFraction,
++                roundingAndSmoothingBudget, false);
++    }
++
++    public static CornerPathParams getPathParamsForCorner(float cornerRadius,
++            float smoothingFraction, float roundingAndSmoothingBudget,
++            boolean preserveSmoothing) {
++        cornerRadius = nonNegativeFinite(cornerRadius, "cornerRadius");
++        requireSmoothing(smoothingFraction);
++        if (!isFinite(roundingAndSmoothingBudget) || roundingAndSmoothingBudget < 0f) {
++            throw new IllegalArgumentException("corner budget must be finite and non-negative");
++        }
++        // Keep the public single-corner API safe even when a caller supplies
++        // a radius larger than its available extent budget.
++        cornerRadius = Math.min(cornerRadius, roundingAndSmoothingBudget);
++        if (cornerRadius <= EPSILON || roundingAndSmoothingBudget <= EPSILON) {
++            return new CornerPathParams(cornerRadius, smoothingFraction, 0f,
++                    Math.max(0f, roundingAndSmoothingBudget),
++                    0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f);
++        }
++
++        float effectiveSmoothing = smoothingFraction;
++        float p = (1f + effectiveSmoothing) * cornerRadius;
++        if (!preserveSmoothing) {
++            float maximumSmoothing = roundingAndSmoothingBudget / cornerRadius - 1f;
++            effectiveSmoothing = clamp(maximumSmoothing, 0f, smoothingFraction);
++            p = Math.min((1f + effectiveSmoothing) * cornerRadius,
++                    roundingAndSmoothingBudget);
++        }
++
++        float arcMeasureDegrees = 90f * (1f - effectiveSmoothing);
++        float arcSectionLength = (float) (Math.sin(toRadians(arcMeasureDegrees / 2f))
++                * cornerRadius * SQRT_TWO);
++        float angleAlphaDegrees = (90f - arcMeasureDegrees) / 2f;
++        float p3ToP4Distance = (float) (cornerRadius
++                * Math.tan(toRadians(angleAlphaDegrees / 2f)));
++        float angleBetaDegrees = 45f * effectiveSmoothing;
++        float c = p3ToP4Distance * (float) Math.cos(toRadians(angleBetaDegrees));
++        float d = c * (float) Math.tan(toRadians(angleBetaDegrees));
++        float b = (p - arcSectionLength - c - d) / 3f;
++        float a = 2f * b;
++
++        if (preserveSmoothing && p > roundingAndSmoothingBudget) {
++            float p1ToP3MaxDistance = Math.max(0f,
++                    roundingAndSmoothingBudget - d - arcSectionLength - c);
++            float minA = p1ToP3MaxDistance / 6f;
++            float maxB = p1ToP3MaxDistance - minA;
++            b = Math.min(b, maxB);
++            a = p1ToP3MaxDistance - b;
++            p = Math.min(p, roundingAndSmoothingBudget);
++        }
++
++        return new CornerPathParams(cornerRadius, smoothingFraction, effectiveSmoothing,
++                roundingAndSmoothingBudget, a, b, c, d, p, arcSectionLength,
++                arcMeasureDegrees, angleAlphaDegrees);
++    }
++
++    /** Distributes independent radii so adjacent rounding/smoothing extents fit. */
++    public static NormalizedCorners normalizeCornerRadii(float width, float height,
++            CornerRadii requested) {
++        if (!isFinite(width) || !isFinite(height) || width <= 0f || height <= 0f) {
++            throw new IllegalArgumentException("rectangle dimensions must be positive and finite");
++        }
++        if (requested == null) {
++            throw new IllegalArgumentException("corner radii are required");
++        }
++        float[] radii = {
++                requested.topLeft, requested.topRight,
++                requested.bottomRight, requested.bottomLeft
++        };
++        float[] budgets = {-1f, -1f, -1f, -1f};
++        int[] order = {0, 1, 2, 3};
++        // Stable insertion-sort keeps equal-radius output deterministic.
++        for (int i = 1; i < order.length; i++) {
++            int value = order[i];
++            int j = i - 1;
++            while (j >= 0 && radii[order[j]] < radii[value]) {
++                order[j + 1] = order[j--];
++            }
++            order[j + 1] = value;
++        }
++        int[][] adjacent = {{1, 3}, {0, 2}, {1, 3}, {2, 0}};
++        int[][] sideKind = {{0, 1}, {0, 1}, {1, 0}, {0, 1}};
++        for (int index : order) {
++            float radius = radii[index];
++            float budget = Float.POSITIVE_INFINITY;
++            for (int sideIndex = 0; sideIndex < 2; sideIndex++) {
++                int adjacentIndex = adjacent[index][sideIndex];
++                float adjacentRadius = radii[adjacentIndex];
++                float sideLength = sideKind[index][sideIndex] == 0 ? width : height;
++                float candidate;
++                if (radius <= EPSILON && adjacentRadius <= EPSILON) {
++                    candidate = 0f;
++                } else if (budgets[adjacentIndex] >= 0f) {
++                    candidate = sideLength - budgets[adjacentIndex];
++                } else {
++                    float sum = radius + adjacentRadius;
++                    candidate = sum <= EPSILON ? sideLength
++                            : (radius / sum) * sideLength;
++                }
++                budget = Math.min(budget, candidate);
++            }
++            budget = Math.max(0f, Math.min(budget, Math.min(width, height)));
++            budgets[index] = budget;
++            radii[index] = Math.min(radius, budget);
++        }
++        return new NormalizedCorners(
++                new CornerRadii(radii[0], radii[1], radii[2], radii[3]),
++                budgets[0], budgets[1], budgets[2], budgets[3]);
++    }
++
++    /** Returns the concentric child radii for an aligned inset. */
++    public static CornerRadii inset(CornerRadii parent, float insetPx) {
++        if (parent == null) {
++            throw new IllegalArgumentException("parent radii are required");
++        }
++        insetPx = nonNegativeFinite(insetPx, "inset");
++        return new CornerRadii(
++                Math.max(0f, parent.topLeft - insetPx),
++                Math.max(0f, parent.topRight - insetPx),
++                Math.max(0f, parent.bottomRight - insetPx),
++                Math.max(0f, parent.bottomLeft - insetPx));
++    }
++
++    public static void requireSmoothing(float smoothingFraction) {
++        if (!isFinite(smoothingFraction) || smoothingFraction < 0f || smoothingFraction > 1f) {
++            throw new IllegalArgumentException("smoothing fraction must be in [0, 1]");
++        }
++    }
++
++    private static float toRadians(float degrees) {
++        return degrees * (float) Math.PI / 180f;
++    }
++
++    private static float clamp(float value, float lower, float upper) {
++        return Math.max(lower, Math.min(upper, value));
++    }
++
++    private static float nonNegativeFinite(float value, String name) {
++        if (!isFinite(value) || value < 0f) {
++            throw new IllegalArgumentException(name + " must be finite and non-negative");
++        }
++        return value;
++    }
++
++    private static boolean isFinite(float value) {
++        return !Float.isNaN(value) && !Float.isInfinite(value);
++    }
++}
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java b/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java
+new file mode 100644
+index 0000000..26d2c30
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java
+@@ -0,0 +1,166 @@
++package dev.meomeoplayer.ui;
++
++import android.graphics.Path;
++import android.graphics.RectF;
++
++/** Android Path adapter for the pure MeoMeo continuous-corner geometry. */
++public final class MeoMeoCornerPath {
++    private MeoMeoCornerPath() {
++    }
++
++    /** Writes a uniform-radius path using the shared 0.60 smoothing token. */
++    public static void addContinuousRoundRect(Path target, RectF bounds,
++            float requestedRadiusPx) {
++        addContinuousRoundRect(target, bounds,
++                MeoMeoCornerGeometry.CornerRadii.uniform(requestedRadiusPx),
++                MeoMeoCornerGeometry.CONTINUOUS_SMOOTHING, false);
++    }
++
++    /** Writes a per-corner path using the shared 0.60 smoothing token. */
++    public static void addContinuousRoundRect(Path target, RectF bounds,
++            MeoMeoCornerGeometry.CornerRadii requestedRadii) {
++        addContinuousRoundRect(target, bounds, requestedRadii,
++                MeoMeoCornerGeometry.CONTINUOUS_SMOOTHING, false);
++    }
++
++    /** Writes a per-corner path with explicit smoothing and budget policy. */
++    public static void addContinuousRoundRect(Path target, RectF bounds,
++            MeoMeoCornerGeometry.CornerRadii requestedRadii,
++            float smoothingFraction, boolean preserveSmoothing) {
++        if (target == null) {
++            throw new IllegalArgumentException("target path is required");
++        }
++        if (bounds == null) {
++            throw new IllegalArgumentException("bounds are required");
++        }
++        MeoMeoCornerGeometry.requireSmoothing(smoothingFraction);
++        target.reset();
++        if (bounds.width() <= 0f || bounds.height() <= 0f) {
++            return;
++        }
++
++        MeoMeoCornerGeometry.NormalizedCorners normalized =
++                MeoMeoCornerGeometry.normalizeCornerRadii(
++                        bounds.width(), bounds.height(), requestedRadii);
++        MeoMeoCornerGeometry.CornerPathParams topLeft =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.topLeft, smoothingFraction,
++                        normalized.topLeftBudget, preserveSmoothing);
++        MeoMeoCornerGeometry.CornerPathParams topRight =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.topRight, smoothingFraction,
++                        normalized.topRightBudget, preserveSmoothing);
++        MeoMeoCornerGeometry.CornerPathParams bottomRight =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.bottomRight, smoothingFraction,
++                        normalized.bottomRightBudget, preserveSmoothing);
++        MeoMeoCornerGeometry.CornerPathParams bottomLeft =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.bottomLeft, smoothingFraction,
++                        normalized.bottomLeftBudget, preserveSmoothing);
++
++        if (!topLeft.hasCorner() && !topRight.hasCorner()
++                && !bottomRight.hasCorner() && !bottomLeft.hasCorner()) {
++            target.addRect(bounds, Path.Direction.CW);
++            return;
++        }
++
++        target.moveTo(bounds.right - topRight.p, bounds.top);
++        appendTopRight(target, bounds, topRight);
++        target.lineTo(bounds.right, bounds.bottom - bottomRight.p);
++        appendBottomRight(target, bounds, bottomRight);
++        target.lineTo(bounds.left + bottomLeft.p, bounds.bottom);
++        appendBottomLeft(target, bounds, bottomLeft);
++        target.lineTo(bounds.left, bounds.top + topLeft.p);
++        appendTopLeft(target, bounds, topLeft);
++        target.close();
++    }
++
++    private static void appendTopRight(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.right, bounds.top);
++            return;
++        }
++        float startX = bounds.right - params.p;
++        path.cubicTo(startX + params.a, bounds.top,
++                startX + params.a + params.b, bounds.top,
++                bounds.right - params.arcSectionLength - params.d,
++                bounds.top + params.d);
++        RectF oval = new RectF(bounds.right - 2f * params.cornerRadius,
++                bounds.top, bounds.right, bounds.top + 2f * params.cornerRadius);
++        path.arcTo(oval, -90f + params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.right - params.d;
++        float arcEndY = bounds.top + params.arcSectionLength + params.d;
++        path.cubicTo(bounds.right, arcEndY + params.c,
++                bounds.right, arcEndY + params.b + params.c,
++                bounds.right, bounds.top + params.p);
++    }
++
++    private static void appendBottomRight(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.right, bounds.bottom);
++            return;
++        }
++        float startY = bounds.bottom - params.p;
++        path.cubicTo(bounds.right, startY + params.a,
++                bounds.right, startY + params.a + params.b,
++                bounds.right - params.d,
++                bounds.bottom - params.arcSectionLength - params.d);
++        RectF oval = new RectF(bounds.right - 2f * params.cornerRadius,
++                bounds.bottom - 2f * params.cornerRadius,
++                bounds.right, bounds.bottom);
++        path.arcTo(oval, params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.right - params.arcSectionLength - params.d;
++        float arcEndY = bounds.bottom - params.d;
++        path.cubicTo(arcEndX - params.c, bounds.bottom,
++                arcEndX - params.b - params.c, bounds.bottom,
++                bounds.right - params.p, bounds.bottom);
++    }
++
++    private static void appendBottomLeft(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.left, bounds.bottom);
++            return;
++        }
++        float startX = bounds.left + params.p;
++        path.cubicTo(startX - params.a, bounds.bottom,
++                startX - params.a - params.b, bounds.bottom,
++                bounds.left + params.arcSectionLength + params.d,
++                bounds.bottom - params.d);
++        RectF oval = new RectF(bounds.left, bounds.bottom - 2f * params.cornerRadius,
++                bounds.left + 2f * params.cornerRadius, bounds.bottom);
++        path.arcTo(oval, 90f + params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.left + params.d;
++        float arcEndY = bounds.bottom - params.arcSectionLength - params.d;
++        path.cubicTo(bounds.left, arcEndY - params.c,
++                bounds.left, arcEndY - params.b - params.c,
++                bounds.left, bounds.bottom - params.p);
++    }
++
++    private static void appendTopLeft(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.left, bounds.top);
++            return;
++        }
++        float startY = bounds.top + params.p;
++        path.cubicTo(bounds.left, startY - params.a,
++                bounds.left, startY - params.a - params.b,
++                bounds.left + params.d,
++                bounds.top + params.arcSectionLength + params.d);
++        RectF oval = new RectF(bounds.left, bounds.top,
++                bounds.left + 2f * params.cornerRadius,
++                bounds.top + 2f * params.cornerRadius);
++        path.arcTo(oval, 180f + params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.left + params.arcSectionLength + params.d;
++        float arcEndY = bounds.top + params.d;
++        path.cubicTo(arcEndX + params.c, bounds.top,
++                arcEndX + params.b + params.c, bounds.top,
++                bounds.left + params.p, bounds.top);
++    }
++
++
++}
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoDensity.java b/src/dev/meomeoplayer/ui/MeoMeoDensity.java
+new file mode 100644
+index 0000000..639c10c
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoDensity.java
+@@ -0,0 +1,46 @@
++package dev.meomeoplayer.ui;
++
++import android.content.res.Resources;
++import android.util.TypedValue;
++
++/** Density helpers shared by native guest surfaces. */
++public final class MeoMeoDensity {
++    private MeoMeoDensity() {
++    }
++
++    public static int dp(Resources resources, float value) {
++        requireFiniteNonNegative(value, "dp");
++        return Math.round(value * density(resources));
++    }
++
++    /** Converts text in scaled pixels; callers must not clamp the user's scale. */
++    public static int sp(Resources resources, float value) {
++        requireResources(resources);
++        requireFiniteNonNegative(value, "sp");
++        return Math.round(TypedValue.applyDimension(
++                TypedValue.COMPLEX_UNIT_SP, value, resources.getDisplayMetrics()));
++    }
++
++    public static float density(Resources resources) {
++        if (resources == null) return 1f;
++        float value = resources.getDisplayMetrics().density;
++        return value > 0f && !Float.isInfinite(value) && !Float.isNaN(value) ? value : 1f;
++    }
++
++    /** Returns a physical minimum target while leaving text measurement untouched. */
++    public static int minimumTouchTargetPx(Resources resources, float requestedDp) {
++        return dp(resources, Math.max(MeoMeoDesignTokens.MIN_TARGET_DP, requestedDp));
++    }
++
++    private static void requireResources(Resources resources) {
++        if (resources == null) {
++            throw new IllegalArgumentException("resources are required");
++        }
++    }
++
++    private static void requireFiniteNonNegative(float value, String unit) {
++        if (Float.isNaN(value) || Float.isInfinite(value) || value < 0f) {
++            throw new IllegalArgumentException(unit + " must be finite and non-negative");
++        }
++    }
++}
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoDesignTokens.java b/src/dev/meomeoplayer/ui/MeoMeoDesignTokens.java
+new file mode 100644
+index 0000000..ad5fd70
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoDesignTokens.java
+@@ -0,0 +1,129 @@
++package dev.meomeoplayer.ui;
++
++/** Shared density-independent spacing, radii, and semantic color tokens. */
++public final class MeoMeoDesignTokens {
++    public static final int SPACE_4_DP = 4;
++    public static final int SPACE_8_DP = 8;
++    public static final int SPACE_12_DP = 12;
++    public static final int SPACE_16_DP = 16;
++    public static final int SPACE_24_DP = 24;
++
++    public static final int COMPACT_PAGE_INSET_DP = 16;
++    public static final int REGULAR_PAGE_INSET_DP = 20;
++    public static final int NARROW_DIALOG_INSET_DP = 12;
++    public static final int COMPACT_DIALOG_INSET_DP = 16;
++    public static final int REGULAR_DIALOG_INSET_DP = 24;
++    public static final int COMPACT_SURFACE_RADIUS_DP = 22;
++    public static final int REGULAR_SURFACE_RADIUS_DP = 28;
++    public static final int ROW_RADIUS_DP = 18;
++    public static final int CONTROL_RADIUS_DP = 16;
++    public static final int COMPACT_CONTROL_RADIUS_DP = 14;
++    public static final int MIN_TARGET_DP = 48;
++    public static final int MIN_TOUCH_TARGET_DP = MIN_TARGET_DP;
++    public static final int COMPACT_CARD_PADDING_DP = 14;
++    public static final int REGULAR_CARD_PADDING_DP = 16;
++    public static final float CORNER_SMOOTHING_FRACTION =
++            MeoMeoCornerGeometry.CONTINUOUS_SMOOTHING;
++
++    /** A named semantic surface, with a separate opaque/translucent choice. */
++    public enum SurfaceRole {
++        SURFACE,
++        CONTAINER,
++        CONTAINER_HIGH
++    }
++
++    private static final int LIGHT_SURFACE = 0xFFF9F7FB;
++    private static final int LIGHT_CONTAINER = 0xFFF0ECF3;
++    private static final int LIGHT_CONTAINER_HIGH = 0xFFE5DFE9;
++    private static final int LIGHT_ON_SURFACE = 0xFF1B1B1F;
++    private static final int LIGHT_ON_SURFACE_VARIANT = 0xFF625D66;
++    private static final int LIGHT_ACCENT = 0xFF6750A4;
++
++    private static final int DARK_SURFACE = 0xFF1B1B1F;
++    private static final int DARK_CONTAINER = 0xFF25232A;
++    private static final int DARK_CONTAINER_HIGH = 0xFF302D35;
++    private static final int DARK_ON_SURFACE = 0xFFE7E1E9;
++    private static final int DARK_ON_SURFACE_VARIANT = 0xFFCAC4D0;
++    private static final int DARK_ACCENT = 0xFFD0BCFF;
++
++    private static final int TRANSLUCENT_SURFACE_ALPHA = 224;
++    private static final int TRANSLUCENT_CONTAINER_ALPHA = 232;
++    private static final int TRANSLUCENT_CONTAINER_HIGH_ALPHA = 240;
++
++    private MeoMeoDesignTokens() {
++    }
++
++    public static int pageInsetDp(boolean compact) {
++        return compact ? COMPACT_PAGE_INSET_DP : REGULAR_PAGE_INSET_DP;
++    }
++
++    public static int surfaceRadiusDp(boolean compact) {
++        return compact ? COMPACT_SURFACE_RADIUS_DP : REGULAR_SURFACE_RADIUS_DP;
++    }
++
++    public static int cardPaddingDp(boolean compact) {
++        return compact ? COMPACT_CARD_PADDING_DP : REGULAR_CARD_PADDING_DP;
++    }
++
++    public static int controlRadiusDp(boolean compact) {
++        return compact ? COMPACT_CONTROL_RADIUS_DP : CONTROL_RADIUS_DP;
++    }
++
++    public static int surfaceColor(SurfaceRole role, boolean dark, boolean translucent) {
++        int color;
++        int translucentAlpha;
++        if (dark) {
++            switch (role) {
++                case CONTAINER:
++                    color = DARK_CONTAINER;
++                    translucentAlpha = TRANSLUCENT_CONTAINER_ALPHA;
++                    break;
++                case CONTAINER_HIGH:
++                    color = DARK_CONTAINER_HIGH;
++                    translucentAlpha = TRANSLUCENT_CONTAINER_HIGH_ALPHA;
++                    break;
++                case SURFACE:
++                default:
++                    color = DARK_SURFACE;
++                    translucentAlpha = TRANSLUCENT_SURFACE_ALPHA;
++                    break;
++            }
++        } else {
++            switch (role) {
++                case CONTAINER:
++                    color = LIGHT_CONTAINER;
++                    translucentAlpha = TRANSLUCENT_CONTAINER_ALPHA;
++                    break;
++                case CONTAINER_HIGH:
++                    color = LIGHT_CONTAINER_HIGH;
++                    translucentAlpha = TRANSLUCENT_CONTAINER_HIGH_ALPHA;
++                    break;
++                case SURFACE:
++                default:
++                    color = LIGHT_SURFACE;
++                    translucentAlpha = TRANSLUCENT_SURFACE_ALPHA;
++                    break;
++            }
++        }
++        return translucent ? withAlpha(color, translucentAlpha) : withAlpha(color, 255);
++    }
++
++    public static int onSurfaceColor(boolean dark) {
++        return dark ? DARK_ON_SURFACE : LIGHT_ON_SURFACE;
++    }
++
++    public static int onSurfaceVariantColor(boolean dark) {
++        return dark ? DARK_ON_SURFACE_VARIANT : LIGHT_ON_SURFACE_VARIANT;
++    }
++
++    public static int accentColor(boolean dark) {
++        return dark ? DARK_ACCENT : LIGHT_ACCENT;
++    }
++
++    public static int withAlpha(int color, int alpha) {
++        if (alpha < 0 || alpha > 255) {
++            throw new IllegalArgumentException("alpha must be in [0, 255]");
++        }
++        return (color & 0x00FFFFFF) | (alpha << 24);
++    }
++}
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoIconMetrics.java b/src/dev/meomeoplayer/ui/MeoMeoIconMetrics.java
+new file mode 100644
+index 0000000..0e07b3e
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoIconMetrics.java
+@@ -0,0 +1,34 @@
++package dev.meomeoplayer.ui;
++
++/** Shared optical metrics for the small Phosphor guest glyphs. */
++public final class MeoMeoIconMetrics {
++    public static final int REGULAR_ICON_DP = 24;
++    public static final int COMPACT_ICON_DP = 22;
++
++    /** Preferred weight for an app-tile glyph when an official asset exists. */
++    public static final String APP_GLYPH_PREFERRED_WEIGHT = "regular";
++    /** Existing bold Phosphor vectors remain the control-icon weight. */
++    public static final String CONTROL_GLYPH_WEIGHT = "bold";
++    public static final float PHOSPHOR_APP_GLYPH_FRACTION = 0.72f;
++    public static final float PHOSPHOR_GLYPH_MIN_INSET_DP = 8f;
++
++    private MeoMeoIconMetrics() {
++    }
++
++    public static float glyphSizePx(float tileWidthPx, float tileHeightPx) {
++        requireFiniteNonNegative(tileWidthPx, "tileWidthPx");
++        requireFiniteNonNegative(tileHeightPx, "tileHeightPx");
++        return Math.min(tileWidthPx, tileHeightPx) * PHOSPHOR_APP_GLYPH_FRACTION;
++    }
++
++    public static float centeredInsetPx(float tileWidthPx, float tileHeightPx) {
++        float glyph = glyphSizePx(tileWidthPx, tileHeightPx);
++        return Math.max(0f, (Math.min(tileWidthPx, tileHeightPx) - glyph) * 0.5f);
++    }
++
++    private static void requireFiniteNonNegative(float value, String name) {
++        if (Float.isNaN(value) || Float.isInfinite(value) || value < 0f) {
++            throw new IllegalArgumentException(name + " must be finite and non-negative");
++        }
++    }
++}
+diff --git a/src/dev/meomeoplayer/ui/MeoMeoMotion.java b/src/dev/meomeoplayer/ui/MeoMeoMotion.java
+new file mode 100644
+index 0000000..e6d5faa
+--- /dev/null
++++ b/src/dev/meomeoplayer/ui/MeoMeoMotion.java
+@@ -0,0 +1,45 @@
++package dev.meomeoplayer.ui;
++
++import android.content.ContentResolver;
++import android.provider.Settings;
++
++/** Motion policy shared by guest surfaces; no custom animation engine. */
++public final class MeoMeoMotion {
++    public static final long STATE_CHANGE_MS = 180L;
++    public static final long EMPHASIS_MS = 240L;
++
++    private static final float DEFAULT_ANIMATOR_SCALE = 1f;
++    private static final float REDUCED_MOTION_THRESHOLD = 0.01f;
++
++    private MeoMeoMotion() {
++    }
++
++    /** Reads Android's platform animator scale, using the platform default if unavailable. */
++    public static float animatorDurationScale(ContentResolver resolver) {
++        if (resolver == null) return DEFAULT_ANIMATOR_SCALE;
++        try {
++            float value = Settings.Global.getFloat(
++                    resolver, Settings.Global.ANIMATOR_DURATION_SCALE);
++            if (Float.isNaN(value) || Float.isInfinite(value) || value < 0f) {
++                return DEFAULT_ANIMATOR_SCALE;
++            }
++            return value;
++        } catch (Settings.SettingNotFoundException unavailable) {
++            return DEFAULT_ANIMATOR_SCALE;
++        }
++    }
++
++    public static boolean isReducedMotion(ContentResolver resolver) {
++        return animatorDurationScale(resolver) < REDUCED_MOTION_THRESHOLD;
++    }
++
++    /** Applies the system scale, returning zero when reduced motion is enabled. */
++    public static long durationMillis(long normalDurationMillis, ContentResolver resolver) {
++        if (normalDurationMillis <= 0L) return 0L;
++        float scale = animatorDurationScale(resolver);
++        if (scale < REDUCED_MOTION_THRESHOLD) return 0L;
++        double scaled = normalDurationMillis * (double) scale;
++        if (scaled >= Long.MAX_VALUE) return Long.MAX_VALUE;
++        return Math.max(0L, Math.round(scaled));
++    }
++}
+diff --git a/src/com/android/documentsui/MeoMeoBottomSheetDrawable.java b/src/com/android/documentsui/MeoMeoBottomSheetDrawable.java
+new file mode 100644
+index 0000000..039ccc7
+--- /dev/null
++++ b/src/com/android/documentsui/MeoMeoBottomSheetDrawable.java
+@@ -0,0 +1,200 @@
++package com.android.documentsui;
++
++import android.content.res.ColorStateList;
++import android.content.res.Resources;
++import android.graphics.Canvas;
++import android.graphics.Color;
++import android.graphics.ColorFilter;
++import android.graphics.Outline;
++import android.graphics.PorterDuff;
++import android.graphics.PorterDuffColorFilter;
++import android.graphics.Rect;
++import android.graphics.drawable.Drawable;
++import android.util.AttributeSet;
++import android.util.TypedValue;
++
++import org.xmlpull.v1.XmlPullParser;
++import org.xmlpull.v1.XmlPullParserException;
++
++import java.io.IOException;
++
++import dev.meomeoplayer.ui.MeoMeoContinuousCornerDrawable;
++
++/**
++ * Material 3 inspector bottom-sheet top band.
++ *
++ * This wrapper resolves the DocumentsUI theme's colorSurfaceContainerLow typed attribute and the
++ * app's R.dimen.bottom_sheet_dialog_radius before constructing the shared path. The generated
++ * DocumentsUI R class can vary in whether dependency attrs are emitted, so the attr lookup uses
++ * the compiled local/dependency resource table and then resolves the same R.attr through Theme.
++ * It avoids the shared drawable's generic XML defaults, which do not represent this panel's
++ * semantic surface.
++ */
++public final class MeoMeoBottomSheetDrawable extends Drawable {
++    private static final String SURFACE_CONTAINER_LOW = "colorSurfaceContainerLow";
++
++    private MeoMeoContinuousCornerDrawable delegate;
++    private Resources resources;
++    private int alpha = 255;
++    private ColorFilter colorFilter;
++    private ColorStateList tintList;
++    private PorterDuff.Mode tintMode = PorterDuff.Mode.SRC_IN;
++
++    public MeoMeoBottomSheetDrawable() {
++        delegate = create(Color.TRANSPARENT, 1f);
++    }
++
++    @Override
++    public void inflate(Resources resources, XmlPullParser parser, AttributeSet attributes,
++            Resources.Theme theme) throws XmlPullParserException, IOException {
++        super.inflate(resources, parser, attributes, theme);
++        configure(resources, theme);
++    }
++
++    @Override
++    public boolean canApplyTheme() {
++        return true;
++    }
++
++    @Override
++    public void applyTheme(Resources.Theme theme) {
++        super.applyTheme(theme);
++        configure(theme == null ? resources : theme.getResources(), theme);
++    }
++
++    @Override
++    public void draw(Canvas canvas) {
++        delegate.draw(canvas);
++    }
++
++    @Override
++    protected void onBoundsChange(Rect bounds) {
++        super.onBoundsChange(bounds);
++        delegate.setBounds(bounds);
++    }
++
++    @Override
++    public void setAlpha(int alpha) {
++        this.alpha = Math.max(0, Math.min(255, alpha));
++        delegate.setAlpha(this.alpha);
++        invalidateSelf();
++    }
++
++    @Override
++    public int getAlpha() {
++        return alpha;
++    }
++
++    @Override
++    public void setColorFilter(ColorFilter colorFilter) {
++        this.colorFilter = colorFilter;
++        applyColorFilter();
++    }
++
++    @Override
++    public void setTintList(ColorStateList tint) {
++        tintList = tint;
++        applyColorFilter();
++    }
++
++    @Override
++    public void setTintMode(PorterDuff.Mode mode) {
++        tintMode = mode == null ? PorterDuff.Mode.SRC_IN : mode;
++        applyColorFilter();
++    }
++
++    @Override
++    protected boolean onStateChange(int[] state) {
++        boolean changed = super.onStateChange(state);
++        if (delegate.setState(state)) changed = true;
++        if (tintList != null) {
++            applyColorFilter();
++            changed = true;
++        }
++        return changed;
++    }
++
++    @Override
++    public boolean isStateful() {
++        return (tintList != null && tintList.isStateful()) || delegate.isStateful();
++    }
++
++    @Override
++    public int getOpacity() {
++        return delegate.getOpacity();
++    }
++
++    @Override
++    public boolean getPadding(Rect padding) {
++        return delegate.getPadding(padding);
++    }
++
++    @Override
++    public void getOutline(Outline outline) {
++        delegate.getOutline(outline);
++    }
++
++    @Override
++    public boolean setVisible(boolean visible, boolean restart) {
++        boolean changed = super.setVisible(visible, restart);
++        return delegate.setVisible(visible, restart) || changed;
++    }
++
++    private void configure(Resources resources, Resources.Theme theme) {
++        if (resources == null || theme == null) {
++            throw new IllegalArgumentException("DocumentsUI bottom sheet drawable requires a theme");
++        }
++        this.resources = resources;
++        int fillColor = resolveSurfaceContainerLow(resources, theme);
++        int radiusId = R.dimen.bottom_sheet_dialog_radius;
++        float radiusPx = resources.getDimension(radiusId);
++        if (!(radiusPx >= 0f) || Float.isNaN(radiusPx) || Float.isInfinite(radiusPx)) {
++            throw new IllegalStateException("invalid DocumentsUI bottom_sheet_dialog_radius");
++        }
++        delegate = create(fillColor, radiusPx);
++        delegate.setBounds(getBounds());
++        delegate.setState(getState());
++        delegate.setAlpha(alpha);
++        applyColorFilter();
++        invalidateSelf();
++    }
++
++    private static int resolveSurfaceContainerLow(Resources resources, Resources.Theme theme) {
++        int attrId = resources.getIdentifier(SURFACE_CONTAINER_LOW, "attr", "com.android.documentsui");
++        if (attrId == 0) {
++            attrId = resources.getIdentifier(SURFACE_CONTAINER_LOW, "attr", "com.google.android.material");
++        }
++        if (attrId == 0) {
++            attrId = resources.getIdentifier(SURFACE_CONTAINER_LOW, "attr", "android");
++        }
++        if (attrId == 0) {
++            throw new IllegalStateException("missing DocumentsUI R.attr.colorSurfaceContainerLow");
++        }
++        TypedValue value = new TypedValue();
++        if (!theme.resolveAttribute(attrId, value, true)) {
++            throw new IllegalStateException("unresolved DocumentsUI R.attr.colorSurfaceContainerLow");
++        }
++        if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
++            return value.data;
++        }
++        if (value.resourceId != 0) {
++            return resources.getColor(value.resourceId, theme);
++        }
++        throw new IllegalStateException("DocumentsUI colorSurfaceContainerLow is not a color");
++    }
++
++    private MeoMeoContinuousCornerDrawable create(int fillColor, float radiusPx) {
++        return MeoMeoContinuousCornerDrawable.create(fillColor, radiusPx, Color.TRANSPARENT, 0f);
++    }
++
++    private void applyColorFilter() {
++        if (delegate == null) return;
++        ColorFilter effective = colorFilter;
++        if (tintList != null) {
++            int tint = tintList.getColorForState(getState(), tintList.getDefaultColor());
++            effective = new PorterDuffColorFilter(tint, tintMode);
++        }
++        delegate.setColorFilter(effective);
++        invalidateSelf();
++    }
++}

@@ -1,0 +1,117 @@
+{
+  "schema": "meomeoplayer.android-engine.netsim-callback-holds.v1",
+  "status": "candidate-only",
+  "generated_at": "2026-10-18T11:37:00+07:00",
+  "source": {
+    "repository": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/external/qemu",
+    "baseline_commit": "f0c183f1cc7456ecd6f3607f2f47893768ae4334",
+    "follow_up_after": {
+      "patch": "NativeRuntime/AndroidEngine/patches/0005-netsim-callback-null-factory.patch",
+      "sha256": "248d5b311189acf6808e63dd2433e3f21dd44587e54daae5479f2c05b6421eb1"
+    },
+    "affected_files": [
+      {
+        "path": "android/android-grpc/utils/include/android/grpc/utils/SimpleAsyncGrpc.h",
+        "baseline_blob": "f09ca0a59bf59114260b029048685b8f670e0f6f",
+        "candidate_sha256": "39d8ede531fdd8ed283d96ca697bb73b99be23c2f5f85cfcc85d8412b1266993"
+      },
+      {
+        "path": "android-qemu2-glue/netsim/PacketStreamTransport.h",
+        "baseline_blob": "fd3881120477c20419bce08bb7785635df364862",
+        "candidate_sha256": "a20629bc43b553ea640ccc58bba373cb70278f69e6711784513512ae9cd279b2"
+      },
+      {
+        "path": "android-qemu2-glue/netsim/PacketStreamTransport.cpp",
+        "baseline_blob": "b1bda8b22c1a2319ab3427728f0135640df27c48",
+        "candidate_sha256": "362927acc57f27c46f854cdb1365e46fc8fc7e58a32c201fc58eb6afdb89521a"
+      },
+      {
+        "path": "android-qemu2-glue/netsim/NetsimWifiForwarder.cpp",
+        "baseline_blob": "78affa3c732e5aeb00e070f08fcbb1086bde222e",
+        "candidate_sha256": "8ba1abf23d6c73cc44e7b018badd03419898a014172e5066afd277371f33f233"
+      },
+      {
+        "path": "android-qemu2-glue/netsim/qemu-packet-stream-agent-impl.cpp",
+        "baseline_blob": "11e9263a7b437c9612a62ffbb3c0f890ee0492fd",
+        "candidate_sha256": "4f56daa9ea7bea2140110881a333e67dcf4a0106a976e66755b49e5a31c233c2"
+      }
+    ],
+    "patch": {
+      "path": "NativeRuntime/AndroidEngine/patches/0006-netsim-callback-holds.patch",
+      "sha256": "7b3228117ac531b496a0cea153ef5e0a430823662af2094b541a49a0d6cca2e7"
+    }
+  },
+  "crash_evidence": {
+    "report": "/Users/nguyenducnhat/Library/Logs/DiagnosticReports/qemu-system-aarch64-headless-2026-10-18-092537.ips",
+    "sha256": "c9c07586f551dfc59eb46ea879c438143343e5765dc5747b0af3fdb48eb11fe3",
+    "signal": "SIGSEGV",
+    "fault": "KERN_INVALID_ADDRESS at 0x0000000000000000",
+    "faulting_thread": {
+      "symbol": "grpc::internal::InterceptorBatchMethodsImpl::RunClientInterceptors",
+      "call_path": [
+        "grpc::internal::InterceptorBatchMethodsImpl::RunInterceptors",
+        "grpc::internal::CallOpSet<...CallOpSendMessage...>::FinalizeResult",
+        "grpc::internal::CallbackWithSuccessTag::Proceed"
+      ]
+    },
+    "concurrent_teardown_thread": {
+      "call_path": [
+        "grpc::ClientContext::~ClientContext",
+        "android::qemu2::PacketStreamerTransport::~PacketStreamerTransport",
+        "android::qemu2::PacketStreamerTransport::OnDone"
+      ]
+    },
+    "causal_conclusion": "The reactor allowed a pending external write callback to finalize while OnDone could destroy the ClientContext and transport. The candidate adds callback Holds around external operations and stops the queue writer after failed completion; this is a source-level causal repair, not a runtime proof."
+  },
+  "verification": {
+    "queue_writer_test": {
+      "source": "NativeRuntime/QEMU/Tests/SimpleAsyncGrpcQueueWriterTest.cc",
+      "source_sha256": "fe1f750e61524fca63d3b1e19438fcb95856a4a5454b3699725b6e81208b0dda",
+      "command": "DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer xcrun clang++ -std=c++17 -O0 -g -I.../android-grpc/utils/include -I.../external/grpc/include -I.../external/protobuf/src -I.../abseil-cpp NativeRuntime/QEMU/Tests/SimpleAsyncGrpcQueueWriterTest.cc -o output/native-netsim-lifetime/simple-async-grpc-queue-writer-test -pthread && output/native-netsim-lifetime/simple-async-grpc-queue-writer-test",
+      "result": "pass",
+      "binary_sha256": "1455a5bf7e18830db633c313c8c9158f9a29c98df0d63d2ce233ca83e6e6d611",
+      "coverage": [
+        "failed write closes the queue and rejects a late write",
+        "successful completion starts exactly one queued write",
+        "close preserves the in-flight item and drops queued tail messages",
+        "blocked StartWrite interleaved with CloseWrites leaves no queued tail write"
+      ]
+    },
+    "translation_units": [
+      {
+        "source": "android-qemu2-glue/netsim/PacketStreamTransport.cpp",
+        "result": "compiled with Android Engine target rule",
+        "object_sha256": "d2cfc2ce3c52ac7335518db218de365c2fd989384a6eb006f94c4439901f63c7"
+      },
+      {
+        "source": "android-qemu2-glue/netsim/NetsimWifiForwarder.cpp",
+        "result": "compiled with Android Engine target rule",
+        "object_sha256": "ba02cea341b81c556c3361b90fc9b6824cc9de001fdf778160c6301d14204f3d"
+      },
+      {
+        "source": "android-qemu2-glue/netsim/qemu-packet-stream-agent-impl.cpp",
+        "result": "compiled with Android Engine target rule",
+        "object_sha256": "453350117c3d0af48d6a66f2c86227f29a4dc3934ccffa63f017045612379c46"
+      }
+    ],
+    "patch_application": {
+      "sequence": [
+        "0005-netsim-callback-null-factory.patch",
+        "0006-netsim-callback-holds.patch"
+      ],
+      "result": "apply --check and apply passed in a detached QEMU worktree"
+    },
+    "diff_check": "git diff --check passed for all candidate source files"
+  },
+  "not_verified": [
+    "coordinated full Android Engine link",
+    "live gRPC cancellation/reconnect harness",
+    "long QEMU boot or GPU soak"
+  ],
+  "renderer_policy": {
+    "software_fallback_added": false,
+    "netsim_disabled": false,
+    "crash_logging_suppressed": false,
+    "timeout_used_as_lifetime_fix": false
+  }
+}

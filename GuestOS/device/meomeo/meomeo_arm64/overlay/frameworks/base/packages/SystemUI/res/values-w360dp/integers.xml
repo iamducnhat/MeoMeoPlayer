@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Android's adaptive QS breakpoint.  The guest is usually rendered in a
+     landscape window, but this qualifier also covers a high-density portrait
+     configuration once its logical width reaches 360dp.  Narrower widths keep
+     the stock two-column fallback so labels and touch targets never overlap.
+-->
+<resources>
+    <integer name="quick_settings_num_columns">4</integer>
+    <integer name="quick_settings_max_rows">2</integer>
+    <integer name="quick_settings_paginated_grid_num_rows">2</integer>
+    <integer name="quick_settings_infinite_grid_num_columns">4</integer>
+</resources>

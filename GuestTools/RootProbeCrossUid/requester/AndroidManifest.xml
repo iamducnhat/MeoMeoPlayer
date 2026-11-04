@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.meomeoplayer.rootprobe.crossuid"
+    android:versionCode="2026102501"
+    android:versionName="1.0.0">
+
+    <uses-permission
+        android:name="dev.meomeoplayer.rootprobecanary.permission.BIND_CROSS_UID_CANARY" />
+
+    <application
+        android:allowBackup="false"
+        android:label="MeoMeo Cross-UID Root Probe"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

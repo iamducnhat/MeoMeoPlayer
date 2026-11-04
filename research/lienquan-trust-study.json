@@ -1,0 +1,1113 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-15",
+  "status": "research_and_bounded_local_inspection_complete_implementation_not_started",
+  "user_requirements": {
+    "host": "MacBook Pro M3 Pro, 18 GB RAM (user supplied)",
+    "target": "Garena Liên Quân Mobile Vietnam",
+    "expected_package_from_store": "com.garena.game.kgvn",
+    "observed_runtime_package": "com.garena.game.kgvn",
+    "observed_game_version": "1.64.1.7 / 176857764",
+    "root_required": true,
+    "process_memory_read_required": true,
+    "same_live_session_required": true,
+    "primary_goal": "Liên Quân accepts the same rooted live session through its post-login security gate; investigate whether acceptance requires real-device classification, Play Integrity, or other game-side checks.",
+    "reported_gate_message": "access temporary restricted",
+    "reported_mumu_result": "User reports that MuMu can play; independent gameplay reproduction not performed.",
+    "additional_goal": "Playable experience, selectable model profiles and comprehensive settings including niche users.",
+    "separate_profiles_satisfy_requirement": false
+  },
+  "summary_vi": "Có thể phát triển emulator Apple Silicon có root, đọc process memory cùng phiên, model profiles và các tính năng dùng hằng ngày. Bản MuMu local cho thấy stack QEMU/HVF, root-ADB thực, graphics bridge và per-app property config. Liên Quân nạp Ano security SDK; cơ chế quyết định thông báo sau login chưa được xác định. Vì vậy, phần VM/root/memory/profile là khả năng triển khai cụ thể; việc phiên mới tự xây qua đúng cổng game và được coi là thiết bị vật lý vẫn là bài toán chưa giải xong, không được thay bằng một lời hứa Google verdict.",
+  "research_stats": {
+    "documents": 19,
+    "distinct_work_families": 18,
+    "reading_classes": {
+      "full_primary_text": 15,
+      "selected_sections_or_indexed_text": 3,
+      "complete_available_abridged_author_report": 1
+    },
+    "settings_groups": 20,
+    "settings": 160,
+    "unique_source_urls": 112,
+    "counts_note": "Trinity 2022 and 2024 are two publications in one research family. AttestLens version read is the abbreviated author report, not the complete WiSec publication. Three records contain selected-section/indexed readings."
+  },
+  "trust_layers": [
+    {
+      "id": "profile",
+      "name_vi": "Thuộc tính và model thiết bị",
+      "signals_vi": "Model, brand, form factor, display/DPI, locale, sensor list, API/ABI và capabilities.",
+      "authority_vi": "Android image, virtual devices và profile do mình triển khai.",
+      "capability_vi": "Có thể xây profile nhất quán và cho người dùng chọn. Tên model không cấp firmware OEM hoặc chứng nhận Google.",
+      "source_ids": [
+        "avd",
+        "mumu_config"
+      ]
+    },
+    {
+      "id": "behavior",
+      "name_vi": "Hành vi và khả năng thực thi",
+      "signals_vi": "Đồ họa, cảm biến, input, timing, bộ nhớ, trạng thái root và các API mà app quan sát.",
+      "authority_vi": "Guest kernel/framework, hypervisor và driver/renderer.",
+      "capability_vi": "Có thể cải thiện độ đúng và độ ổn định. Không có lời hứa không thể bị mọi detector phân biệt với thiết bị vật lý.",
+      "source_ids": [
+        "emulator_acceleration",
+        "android_selinux"
+      ],
+      "paper_ids": [
+        "petsas-eurosec-2014",
+        "garfinkel-hotos-2007",
+        "trinity-tocs-2024"
+      ]
+    },
+    {
+      "id": "hardware_evidence",
+      "name_vi": "Chứng thực có nguồn tin cậy",
+      "signals_vi": "Key attestation, secure boot measurements, bootloader/image state, trusted root và freshness.",
+      "authority_vi": "Root of trust, provisioning và verifier chấp nhận chuỗi đó.",
+      "capability_vi": "Có thể triển khai API/chuỗi cho dịch vụ do mình kiểm soát. Tự ký một chain không làm Google hoặc Garena tin chain đó.",
+      "source_ids": [
+        "google_key_attestation",
+        "android_attestation_fields"
+      ],
+      "paper_ids": [
+        "aldoseri-android-attestation-symbolic-2023",
+        "prunster-fides-2019"
+      ]
+    },
+    {
+      "id": "google_verdict",
+      "name_vi": "Google Play Integrity verdict",
+      "signals_vi": "App recognition, account license, device verdict, request binding và các environment/risk signals được bật.",
+      "authority_vi": "Google đánh giá; server của app xác minh và sử dụng kết quả.",
+      "capability_vi": "Có thể tích hợp và hiển thị kết quả thật đúng app/request. Emulator không tự cấp được DEVICE/STRONG/VIRTUAL verdict.",
+      "source_ids": [
+        "google_overview",
+        "google_verdicts",
+        "google_standard",
+        "gpgpc_integrity"
+      ]
+    },
+    {
+      "id": "service_acceptance",
+      "name_vi": "Dịch vụ quyết định chấp nhận",
+      "signals_vi": "Chính sách của server, trạng thái client/account và các hệ thống riêng ngoài Play Integrity.",
+      "authority_vi": "Chủ dịch vụ hoặc nhà phát hành game.",
+      "capability_vi": "Liên Quân thực tế nạp Ano SDK/native security modules. Nguồn chính xác của thông báo sau đăng nhập và việc game có dùng Play Integrity vẫn chưa xác định; quyết định chấp nhận phải khảo sát ở chính lớp game.",
+      "source_ids": [
+        "google_verdicts",
+        "tencent_ace_java",
+        "garena_client_security"
+      ],
+      "paper_ids": [
+        "macdonald-attestlens-2026",
+        "ibrahim-safetynot-2021"
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "F8",
+      "kind": "local_runtime_and_static_observation",
+      "text_vi": "MuMu đang cài có stack QEMU/HVF, Android ARM64/API 32, ADB root thực và model profile. Root shell cùng tồn tại với process Liên Quân ở foreground; việc qua cổng sau đăng nhập/chơi được là kết quả người dùng báo, chưa được nghiên cứu tự tái hiện.",
+      "local_records": [
+        "runtime-static.json",
+        "guest-readonly-state.json",
+        "lienquan-live-metadata.json"
+      ]
+    },
+    {
+      "id": "F9",
+      "kind": "local_static_observation",
+      "text_vi": "MuMu có cấu hình property theo package, ngoài model global. Đã đọc được file config thực trong guest với rule cho Google/Play Store và một số game Tencent; hai file đã đọc không có rule/candidate regex match cho com.garena.game.kgvn. Chưa trace rule được áp dụng trong process. Đây là cơ chế tương thích cụ thể, chưa phải lời giải Google attestation hay cổng Liên Quân.",
+      "local_records": [
+        "guest-property-configs.json",
+        "google-static.json"
+      ],
+      "source_ids": [
+        "mumu_config"
+      ]
+    },
+    {
+      "id": "F10",
+      "kind": "local_security_sdk_observation",
+      "text_vi": "Bản game 1.64.1.7 có AnoSdk trong DEX và đã nạp libanogs/libanort trong process thực. Wrapper có init/user-info/report/receive. Tài liệu Tencent ACE mô tả kiến trúc gửi user context sau login và báo cáo security scans, nhưng dùng thế hệ TP2/tersafe2 cũ; không được đồng nhất mọi chi tiết với phiên Ano đang cài.",
+      "local_records": [
+        "lienquan-postlogin-findings.json",
+        "anosdk-smali.txt"
+      ],
+      "source_ids": [
+        "tencent_ace_java",
+        "tencent_ace_features"
+      ]
+    },
+    {
+      "id": "F1",
+      "kind": "engineering_capability",
+      "text_vi": "Mình có thể triển khai Android ARM64 có root, dịch vụ đọc bộ nhớ và controller macOS trong cùng phiên chạy; profile thiết bị và các settings nằm trong lớp phần mềm kiểm soát được.",
+      "source_ids": [
+        "avd",
+        "android_selinux",
+        "linux_memory",
+        "emulator_acceleration"
+      ]
+    },
+    {
+      "id": "F2",
+      "kind": "official_requirement",
+      "text_vi": "DEVICE trên Android 13+ yêu cầu thiết bị genuine/certified, bằng chứng phần cứng của bootloader khóa và image nhà sản xuất được chứng nhận. Đây không phải thuộc tính model có thể đặt trong settings.",
+      "source_ids": [
+        "google_verdicts",
+        "google_key_attestation"
+      ]
+    },
+    {
+      "id": "F3",
+      "kind": "research_boundary",
+      "text_vi": "Không tìm thấy con đường công khai được hỗ trợ để hứa root và đọc bộ nhớ tùy ý cùng phiên trong emulator Mac tự xây, đồng thời luôn nhận Google DEVICE/STRONG như thiết bị thật. Đây là kết quả khảo sát có giới hạn, không phải định lý rằng mọi attestation experiment đều bất khả thi.",
+      "source_ids": [
+        "google_verdicts",
+        "gpgpc_integrity",
+        "gpgpc_developer"
+      ],
+      "paper_ids": [
+        "aldoseri-android-attestation-symbolic-2023",
+        "prunster-fides-2019",
+        "ibrahim-safetynot-2021"
+      ]
+    },
+    {
+      "id": "F4",
+      "kind": "official_requirement",
+      "text_vi": "VIRTUAL hiện được tài liệu hóa cho Google Play Games on PC. Google Developer Emulator cũng được ghi rõ không trả về VIRTUAL; đây không phải một đường tắt cho custom Mac emulator có root.",
+      "source_ids": [
+        "gpgpc_integrity",
+        "gpgpc_developer"
+      ]
+    },
+    {
+      "id": "F5",
+      "kind": "engineering_inference",
+      "text_vi": "Host VMI giúp đọc/tái dựng bộ nhớ, không thay guest root và không tạo chữ ký của Google. pKVM bảo vệ bộ nhớ pVM khỏi host; cấp host quyền đọc mọi page từ bỏ thuộc tính bảo mật đó. AVF/DICE attestation không tự trở thành Play Integrity.",
+      "source_ids": [
+        "avf_security",
+        "microdroid"
+      ],
+      "paper_ids": [
+        "sok-introspection-trust-semantic-gap-2014",
+        "droidscope-usenix-security-2012"
+      ]
+    },
+    {
+      "id": "F6",
+      "kind": "target_unknown",
+      "text_vi": "Chưa có bằng chứng riêng rằng Liên Quân VN hiện gọi hoặc bắt buộc một verdict Play Integrity cụ thể. Không tìm thấy namespace Play Integrity/SafetyNet/AppCheck trong 5 DEX đã scan, nhưng native/dynamic/transitive code vẫn chưa được loại trừ. Exact message chưa được truy đến resource/branch/response; không gọi nó là lỗi Play Integrity chỉ dựa vào thời điểm sau login.",
+      "source_ids": [
+        "lienquan_store",
+        "google_verdicts"
+      ],
+      "local_records": [
+        "lienquan-postlogin-findings.json",
+        "lienquan-static-strings.json"
+      ],
+      "paper_ids": [
+        "macdonald-attestlens-2026"
+      ]
+    },
+    {
+      "id": "F7",
+      "kind": "engineering_design",
+      "text_vi": "Phiên chơi giữ HVF/ARM64 và memory sampler theo vùng, có rate limit/backpressure. Taint, instruction tracing và full-memory graph là công cụ phân tích bổ sung ngoài đường xử lý khung hình; root và reader vẫn ở phiên live.",
+      "source_ids": [
+        "emulator_acceleration",
+        "linux_memory"
+      ],
+      "paper_ids": [
+        "decaf-issta-2014",
+        "panda-cucs-023-14",
+        "deepmem-ccs-2018"
+      ]
+    }
+  ],
+  "local_observations": [
+    {
+      "subject_vi": "CPU và virtual machine",
+      "observed_vi": "Bản cài MuMu 1.9.2/build 1009002000 có QEMU AArch64 8.0.4, liên kết Hypervisor.framework, HVF symbols và tham số -accel hvf. Guest được đọc trực tiếp là ARM64, Android release 12/API 32, kernel 4.19, page 4 KiB.",
+      "limit_vi": "Bằng chứng binary xác nhận stack có HVF; chưa trace từng vCPU hoặc benchmark instance.",
+      "records": [
+        "runtime-static.json",
+        "guest-readonly-state.json"
+      ]
+    },
+    {
+      "subject_vi": "Root trong cùng guest đang mở game",
+      "observed_vi": "ADB shell trả UID 0, context u:r:su:s0; SELinux Permissive. Liên Quân 1.64.1.7/com.garena.game.kgvn ở topResumedActivity và cùng process đã được đọc danh sách thư viện từ /proc/PID/maps.",
+      "limit_vi": "Đã xác nhận ADB root và đọc metadata mappings. Chưa đọc byte RAM game, chưa xác nhận app-facing su manager, chưa tự đăng nhập hoặc chơi trận.",
+      "records": [
+        "guest-readonly-state.json",
+        "lienquan-live-metadata.json",
+        "lienquan-runtime-modules.json"
+      ]
+    },
+    {
+      "subject_vi": "Model và cấu hình theo app",
+      "observed_vi": "Preset có 14 brand/58 model. Guest đang khai báo Xiaomi 2308CPXD0C. Đã đọc trực tiếp app-device-prop-android12.config/app-device-prop.config trong guest: file Android 12 có rule Samsung cho Play Store/Google, cùng rule riêng cho một số package Tencent. File Samsung có bộ model/fingerprint/build/SoC properties.",
+      "limit_vi": "Đã xác nhận file cấu hình tồn tại trong guest; chưa trace giá trị mà từng app thực sự nhận, rule precedence hay remote fetch. Không có rule literal/candidate regex match cho kgvn trong hai file đã đọc, nhưng cơ chế khác vẫn chưa được loại trừ.",
+      "records": [
+        "guest-property-configs.json",
+        "google-static.json",
+        "runtime-static.json",
+        "guest-readonly-state.json"
+      ]
+    },
+    {
+      "subject_vi": "Renderer và Metal",
+      "observed_vi": "libRenderer có Goldfish-style Vulkan decoder, ANGLE, MoltenVK, Metal/IOSurface linkage, ASTC native/fallback và các graphics/input settings.",
+      "limit_vi": "Chưa trace backend đang chọn, capability cụ thể của M3 Pro, frame time hoặc độ trễ input.",
+      "records": [
+        "runtime-static.json"
+      ]
+    },
+    {
+      "subject_vi": "Lớp bảo mật trong Liên Quân",
+      "observed_vi": "APK có com.gamesafe.ano.AnoSdk; class initializer gọi loadLibrary(anogs). Process thực đã nạp libanogs.so/libanort.so. Wrapper có init, setUserInfo, getReportData, onRecvData và game-status lifecycle.",
+      "limit_vi": "Đây là đầu mối cụ thể cho security SDK, chưa xác định nhánh gây thông báo hạn chế hoặc rule server quyết định cho qua.",
+      "records": [
+        "lienquan-postlogin-findings.json",
+        "anosdk-smali.txt",
+        "lienquan-runtime-modules.json"
+      ]
+    },
+    {
+      "subject_vi": "Google và nguồn gốc bản cài",
+      "observed_vi": "Google Play/GMS có trong guest. Chưa lấy integrity token hoặc đọc certification screen. Outer/nested bundle có signature Authority LOVE, không có TeamIdentifier; seal verification pass, Gatekeeper assessment reject.",
+      "limit_vi": "Kết luận này áp dụng cho bản cài local đang kiểm tra; stock NetEase provenance chưa xác minh độc lập. Signing không chứng minh cơ chế bypass. GMS/model/release-keys không tự xác nhận verdict Google.",
+      "records": [
+        "google-static.json",
+        "runtime-static.json",
+        "guest-readonly-state.json"
+      ]
+    }
+  ],
+  "local_inspection_records": {
+    "runtime_static": "mumu-inspection/runtime-static.json",
+    "google_and_property_static": "mumu-inspection/google-static.json",
+    "guest_state": "mumu-inspection/guest-readonly-state.json",
+    "guest_property_configs": "mumu-inspection/guest-property-configs.json",
+    "game_postlogin": "mumu-inspection/lienquan-postlogin-findings.json",
+    "api_wrapper": "mumu-inspection/anosdk-smali.txt",
+    "apk_hashes": "mumu-inspection/lienquan-apk-inventory.json"
+  },
+  "sources": {
+    "google_verdicts": {
+      "title": "Google Play Integrity verdicts",
+      "url": "https://developer.android.com/google/play/integrity/verdicts"
+    },
+    "google_overview": {
+      "title": "Play Integrity overview",
+      "url": "https://developer.android.com/google/play/integrity/overview"
+    },
+    "google_standard": {
+      "title": "Standard Play Integrity requests",
+      "url": "https://developer.android.com/google/play/integrity/standard"
+    },
+    "google_certification": {
+      "title": "Play Protect certification",
+      "url": "https://support.google.com/googleplay/answer/7165974?hl=en"
+    },
+    "google_key_attestation": {
+      "title": "Hardware-backed key attestation",
+      "url": "https://developer.android.com/privacy-and-security/security-key-attestation"
+    },
+    "android_attestation_fields": {
+      "title": "Key and ID attestation / RootOfTrust",
+      "url": "https://source.android.com/docs/security/features/keystore/attestation"
+    },
+    "gpgpc_integrity": {
+      "title": "Integrity protection for Google Play Games on PC",
+      "url": "https://developer.android.com/games/playgames/integrity"
+    },
+    "gpgpc_developer": {
+      "title": "Google Play Games Developer Emulator",
+      "url": "https://developer.android.com/games/playgames/emulator"
+    },
+    "avf_security": {
+      "title": "Android Virtualization Framework security",
+      "url": "https://source.android.com/docs/core/virtualization/security"
+    },
+    "microdroid": {
+      "title": "Microdroid and per-VM attestation",
+      "url": "https://source.android.com/docs/core/virtualization/microdroid"
+    },
+    "avd": {
+      "title": "AVD profiles, images and root",
+      "url": "https://developer.android.com/studio/run/managing-avds"
+    },
+    "emulator_acceleration": {
+      "title": "Android Emulator acceleration",
+      "url": "https://developer.android.com/studio/run/emulator-acceleration"
+    },
+    "android_selinux": {
+      "title": "SELinux on Android",
+      "url": "https://source.android.com/docs/security/features/selinux"
+    },
+    "linux_memory": {
+      "title": "Linux process memory API",
+      "url": "https://man7.org/linux/man-pages/man2/process_vm_readv.2.html"
+    },
+    "gfxstream": {
+      "title": "AOSP gfxstream",
+      "url": "https://android.googlesource.com/platform/hardware/google/gfxstream/+/refs/heads/main/README.md"
+    },
+    "angle": {
+      "title": "ANGLE upstream",
+      "url": "https://chromium.googlesource.com/angle/angle/"
+    },
+    "metal_families": {
+      "title": "Metal feature sets",
+      "url": "https://developer.apple.com/metal/feature-sets/"
+    },
+    "frame_pacing": {
+      "title": "Android frame pacing",
+      "url": "https://developer.android.com/games/sdk/frame-pacing"
+    },
+    "mumu_root": {
+      "title": "MuMu Mac root manager support",
+      "url": "https://www.mumuplayer.com/blog/how-to-use-magisk-on-mac.html"
+    },
+    "mumu_config": {
+      "title": "MuMu Mac developer configuration",
+      "url": "https://www.mumuplayer.com/help/mac/developer-support-function.html"
+    },
+    "garena_policy": {
+      "title": "Garena policy effective 1 January 2026",
+      "url": "https://lienquan.garena.vn/cap-nhat-cac-hanh-vi-bi-xu-phat-va-thoi-han-khoa-tu-1-1-2026/"
+    },
+    "garena_graphics": {
+      "title": "Liên Quân July 2026 graphics settings",
+      "url": "https://lienquan.garena.vn/chi-tiet-ban-cap-nhat-ngay-hoi-lien-quan-08-07-2026/"
+    },
+    "lienquan_store": {
+      "title": "Garena Liên Quân Mobile on Google Play",
+      "url": "https://play.google.com/store/apps/details?hl=vi&id=com.garena.game.kgvn"
+    },
+    "tencent_ace_java": {
+      "title": "Tencent ACE Java integration",
+      "url": "https://cloud.tencent.com/document/product/654/14479"
+    },
+    "tencent_ace_features": {
+      "title": "Tencent ACE features",
+      "url": "https://intl.cloud.tencent.com/document/product/1018/30303?lang=en"
+    },
+    "garena_client_security": {
+      "title": "Garena unofficial-client security notice",
+      "url": "https://lienquan.garena.vn/thong-bao-ve-viec-xu-ly-client-khong-chinh-thuc-tai-viet-nam/"
+    }
+  },
+  "papers": [
+    {
+      "id": "aldoseri-android-attestation-symbolic-2023",
+      "title": "Symbolic Modelling of Remote Attestation Protocols for Device and App Integrity on Android",
+      "authors": [
+        "Abdulla Aldoseri",
+        "Tom Chothia",
+        "José Moreira-Sanchez",
+        "David Oswald"
+      ],
+      "year": 2023,
+      "venue": "ASIA CCS '23: Proceedings of the 2023 ACM Asia Conference on Computer and Communications Security, pp. 218-231",
+      "publication_type": "peer-reviewed conference paper; accessible author version",
+      "doi": "10.1145/3579856.3582812",
+      "landing_url": "https://research.birmingham.ac.uk/en/publications/symbolic-modelling-of-remote-attestation-protocols-for-device-and/",
+      "pdf_url": "https://research.birmingham.ac.uk/files/187057937/Symbolic_verification_for_device_and_application_integrity_remote_attestation_protocols_on_Android.pdf",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/symbolic-android-attestation-2023.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/symbolic-android-attestation-2023.txt",
+      "sections_read": [
+        "abstract and introduction",
+        "§2 Android architecture, rooting, verified boot and remote attestation",
+        "§3 related work",
+        "§4 attacker model",
+        "§5 Tamarin/SAPiC models for Samsung Knox V2/V3, SafetyNet and Android Key Attestation",
+        "§5.4-§5.5 measurements and security properties",
+        "§6 discussion/results",
+        "§7 code protection",
+        "§8 attested key exchange",
+        "§9 conclusion"
+      ],
+      "reading_depth": "Full local PDF and extracted text read section by section.",
+      "findings_vi": "Software root checks và heuristic dễ bị bypass. Mô hình Tamarin tìm relay weakness trong Knox V2 và lỗi freshness trong cách dùng Android Key Attestation nếu thiếu challenge mới. Hardware-backed SafetyNet/Knox V3 chỉ đạt thuộc tính dưới giả định trusted hardware, boot chain và verifier. Attacker model không bao gồm runtime rooting/kernel compromise/key extraction; tác giả nói runtime compromise có thể phá bảo đảm.",
+      "limits_vi": "Paper mô hình hóa các giao thức cũ, không phải Play Integrity hiện tại; các kết quả là conditional formal modelling, không phải định lý bất khả thi tổng quát và không phải bypass recipe.",
+      "design_implication_vi": "Backend phải tạo challenge fresh, bind request và xác minh từ xa. Root/debug/memory reader trong guest là capability của attacker theo threat model; không thể coi là clean attested state chỉ vì đổi model/fingerprint.",
+      "research_area": "integrity",
+      "work_family": "aldoseri-android-attestation-symbolic-2023",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "prunster-fides-2019",
+      "title": "Fides: Unleashing the Full Potential of Remote Attestation",
+      "authors": [
+        "Bernd Prünster",
+        "Gerald Palfinger",
+        "Christian Paul Kollmann"
+      ],
+      "year": 2019,
+      "venue": "Proceedings of the 16th International Joint Conference on e-Business and Telecommunications, Vol. 2: SECRYPT, pp. 314-321",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.5220/0008121003140321",
+      "landing_url": "https://tugraz.elsevierpure.com/en/publications/fides-unleashing-the-full-potential-of-remote-attestation/",
+      "pdf_url": "https://www.scitepress.org/Papers/2019/81210/81210.pdf",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/fides-2019.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/fides-2019.txt",
+      "sections_read": [
+        "abstract and introduction",
+        "§2 Android security model, Keystore, StrongBox and root",
+        "§3 Android Key Attestation",
+        "§4 Fides security model, workflow, architecture and trust establishment",
+        "§5 related work",
+        "§6 conclusion"
+      ],
+      "reading_depth": "Full local PDF and extracted text read section by section.",
+      "findings_vi": "Fides dùng hardware-backed Key Attestation và mTLS: server gửi challenge mới, client tạo key non-exportable, certificate ràng buộc package/signature, boot state, OS/patch và security level. Mô hình có thể phát hiện modified/unverified physical device dưới giả định TEE, secure boot và Google attestation chain.",
+      "limits_vi": "Đây là thiết kế năm 2019, trước Play Integrity; giả định physical hardware và không có runtime kernel/memory compromise. Ngôn ngữ mạnh của paper là claim trong model, không phải bằng chứng emulator software có Google root.",
+      "design_implication_vi": "Có thể dùng Fides-like protocol cho backend riêng với own root-of-trust. Không thể dùng nó để biến emulator thành Google-certified device hoặc giữ root/memory reader mà vẫn hứa Play Integrity.",
+      "research_area": "integrity",
+      "work_family": "prunster-fides-2019",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "ibrahim-safetynot-2021",
+      "title": "SafetyNOT: On the usage of the SafetyNet Attestation API in Android",
+      "authors": [
+        "Muhammad Ibrahim",
+        "Abdullah Imran",
+        "Antonio Bianchi"
+      ],
+      "year": 2021,
+      "venue": "MobiSys '21: The 19th Annual International Conference on Mobile Systems, Applications, and Services, pp. 150-162",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.1145/3458864.3466627",
+      "landing_url": "https://doi.org/10.1145/3458864.3466627",
+      "pdf_url": "https://www.cs.umd.edu/~mwh/papers/safetynot.pdf",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/safetynot-2021.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/safetynot-2021.txt",
+      "sections_read": [
+        "abstract and introduction",
+        "§2 background and attacker model",
+        "§3 SafetyNet flow",
+        "§4 misuse classes",
+        "§5 methodology",
+        "§6 results",
+        "§7 case studies",
+        "§8 limitations",
+        "§9 related work",
+        "§11 conclusion"
+      ],
+      "reading_depth": "Full local PDF and extracted text read section by section.",
+      "findings_vi": "Phân tích 163.773 APK cho thấy 62 app gọi SafetyNet, 21 app dùng verdict để đổi hành vi và không app nào dùng đầy đủ đúng quy trình; 16/19 app enforcement bị bypass trong nghiên cứu. Lỗi phổ biến là local validation, local nonce, partial JWS, launch-only checks và xử lý lỗi sai.",
+      "limits_vi": "SafetyNet đã cũ/deprecated và paper không phân tích hardware signals của Play Integrity. Giá trị hiện tại là bài học integration và server verification, không phải hướng bypass hiện đại.",
+      "design_implication_vi": "Control plane của ta phải verify ở server, bind challenge/request và không cache verdict. Một token local hoặc UI báo pass không chứng minh game backend sẽ chấp nhận emulator.",
+      "research_area": "integrity",
+      "work_family": "ibrahim-safetynot-2021",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "samper-remote-attestation-image-sharing-2024-2057",
+      "title": "Leveraging remote attestation APIs for secure image sharing in messaging apps",
+      "authors": [
+        "Joel Samper",
+        "Bernardo Ferreira"
+      ],
+      "year": 2024,
+      "venue": "Cryptology ePrint Archive Report 2024/2057, extended version; peer-reviewed short version in EDCC 2025, pp. 86-92",
+      "publication_type": "preprint/extended version plus peer-reviewed conference version",
+      "doi": "10.1109/EDCC66201.2025.00023",
+      "landing_url": "https://eprint.iacr.org/2024/2057",
+      "pdf_url": "https://eprint.iacr.org/2024/2057.pdf",
+      "sections_read": [
+        "abstract",
+        "introduction and rooted-device threat motivation",
+        "threat model",
+        "§II background on Play Integrity Classic/Standard and Apple DeviceCheck",
+        "architecture/workflow",
+        "implementation and latency experiment excerpts",
+        "conclusion"
+      ],
+      "reading_depth": "Section-focused indexed full-text reading; the ePrint PDF endpoint returned 403, so no complete local-PDF read is claimed.",
+      "findings_vi": "Paper dùng Play Integrity/DeviceCheck để middleware server chỉ release ảnh sau khi endpoint được attested; overhead trung bình khoảng 3,8 giây gửi và 4,5 giây nhận. Rooted Magisk/LSPosed/SnapEnhance là motivation cho threat model, không chứng minh emulator tùy ý có thể tạo verdict Google-accepted.",
+      "limits_vi": "Kết quả phụ thuộc trusted remote verifier, request freshness và assumptions về app/server. Không nghiên cứu cách che root hoặc biến emulator thành physical device; không được dùng như bypass recipe.",
+      "design_implication_vi": "Backend có thể dùng attestation làm authorization gate, nhưng emulator builder không kiểm soát acceptance. Chỉ nên dùng paper để thiết kế verifier và ước lượng latency.",
+      "research_area": "integrity",
+      "work_family": "samper-remote-attestation-image-sharing-2024-2057",
+      "read_class": "selected_sections_or_indexed_text"
+    },
+    {
+      "id": "macdonald-attestlens-2026",
+      "title": "AttestLens: A Large-Scale Measurement of Play Integrity Adoption in Android Apps",
+      "authors": [
+        "Collin MacDonald",
+        "Stephen Herwig"
+      ],
+      "year": 2026,
+      "venue": "Proceedings of the 19th ACM Conference on Security and Privacy in Wireless and Mobile Networks (WiSec '26), pp. 151-162",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.1145/3765613.3811674",
+      "landing_url": "https://doi.org/10.1145/3765613.3811674",
+      "pdf_url": "https://vsgc.odu.edu/wp-content/uploads/2026/04/MacDonald_Collin_Paper.pdf",
+      "author_metadata_url": "https://collin-macdonald.com/",
+      "version_read": "Full available 10-page VSGC-formatted abbreviated author report; full published WiSec version not read.",
+      "local_pdf_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/attestlens-2026.pdf",
+      "local_text_path": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/papers/integrity/attestlens-2026.txt",
+      "sections_read": [
+        "abstract and introduction",
+        "§2 SafetyNet and Play Integrity background",
+        "§3 dataset/static-marker methodology",
+        "§4 adoption by category and factors",
+        "§4.4 longitudinal government migration",
+        "§5 code-level usage",
+        "§6 conclusion"
+      ],
+      "reading_depth": "Full available 10-page VSGC-formatted abbreviated author report downloaded and read locally; full published WiSec version not read. The report states that related work, defence-in-depth, implications and future-work sections are omitted.",
+      "findings_vi": "Trên 125.421 APK AndroZoo tháng 4/2025, khoảng 90% app mỗi category không tham chiếu SafetyNet hoặc Play Integrity; gaming dưới 5% trong sample có reference. Trong 6.281 app gọi Play Integrity, third-party usage chiếm đa số và Classic áp đảo Standard-only.",
+      "limits_vi": "Đây là static Play-oriented sample; reference không chứng minh runtime enforcement. Không có bằng chứng riêng cho Liên Quân Mobile VN dùng Play Integrity. Game vẫn có thể dùng anti-cheat, telemetry hoặc policy khác.",
+      "design_implication_vi": "Không nên giả định mọi game cần Play Integrity, nhưng cũng không dùng adoption thấp để suy ra root emulator an toàn. Cần quan sát runtime/static riêng của target app nếu được phép.",
+      "research_area": "integrity",
+      "work_family": "macdonald-attestlens-2026",
+      "read_class": "complete_available_abridged_author_report"
+    },
+    {
+      "id": "niemi-platform-attestation-consumer-devices-2023",
+      "title": "Platform Attestation in Consumer Devices",
+      "authors": [
+        "Arto Niemi",
+        "Vijayanand Nayani",
+        "Mariam Moustafa",
+        "Jan-Erik Ekberg"
+      ],
+      "year": 2023,
+      "venue": "33rd Conference on Open Innovations Association (FRUCT), pp. 198-209",
+      "publication_type": "peer-reviewed conference survey",
+      "doi": "10.23919/FRUCT58615.2023.10142995",
+      "landing_url": "https://doi.org/10.23919/FRUCT58615.2023.10142995",
+      "pdf_url": null,
+      "sections_read": [
+        "trust-model definitions",
+        "Android Play Integrity survey",
+        "Samsung Knox, Windows DHA, Huawei SysIntegrity and Apple App Attest/DeviceCheck comparisons",
+        "comparison tables",
+        "conclusion"
+      ],
+      "reading_depth": "Relevant sections read from indexed full text; FRUCT PDF URL returned 404, so no complete local-PDF read is claimed.",
+      "findings_vi": "Survey mô tả Play Integrity là trust chain có TEE/secure-storage-backed material, runtime/REE evidence và verifier Google ở ngoài thiết bị. Internal verifier details không public; attestation evidence và acceptance decision do platform/OEM/cloud trust anchors chi phối.",
+      "limits_vi": "Survey không phải proof hay runtime measurement cho emulator cụ thể; một số mô tả có thể thay đổi theo phiên bản platform.",
+      "design_implication_vi": "Phân biệt rõ substrate/VM attestation của ta với Google Play Integrity. Model profile chỉ mô phỏng compatibility, không tạo được external credential.",
+      "research_area": "integrity",
+      "work_family": "niemi-platform-attestation-consumer-devices-2023",
+      "read_class": "selected_sections_or_indexed_text"
+    },
+    {
+      "id": "petsas-eurosec-2014",
+      "title": "Rage Against the Virtual Machine: Hindering Dynamic Analysis of Android Malware",
+      "authors": [
+        "Thanasis Petsas",
+        "Giannis Voyatzis",
+        "Elias Athanasopoulos",
+        "Michalis Polychronakis",
+        "Sotiris Ioannidis"
+      ],
+      "year": 2014,
+      "venue": "ACM EuroSec 2014",
+      "publication_type": "peer-reviewed workshop paper",
+      "doi": "10.1145/2592791.2592796",
+      "landing_url": "https://doi.org/10.1145/2592791.2592796",
+      "pdf_url": "https://www.cs.vu.nl/~ias360/papers/eurosec14.pdf",
+      "local_copy": "research/papers/profiles/petsas-2014-rage-against-vm.pdf",
+      "sections_read": [
+        "1 introduction",
+        "2 taxonomy",
+        "3 implementation",
+        "4 evaluation and tables",
+        "5 countermeasures",
+        "6 related work",
+        "7 conclusion"
+      ],
+      "reading_depth": "Full local six-page paper read; evaluation table visually inspected.",
+      "findings_vi": "Thông tin thiết bị gồm thuộc tính tĩnh, cảm biến/hành vi động và khác biệt runtime. Một tên model không đại diện toàn bộ môi trường mà app quan sát.",
+      "limits_vi": "Emulator/malware-analysis systems năm 2014; nhiều ví dụ phụ thuộc QEMU binary translation cũ. Không phải dữ liệu Play Integrity 2026 hoặc Liên Quân VN.",
+      "design_implication_vi": "Profile cần nhất quán giữa API, màn hình và thiết bị ảo; hỗ trợ mô phỏng đúng chức năng không đồng nghĩa server công nhận thiết bị thật.",
+      "research_area": "profiles",
+      "work_family": "petsas-eurosec-2014",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "garfinkel-hotos-2007",
+      "title": "Compatibility is Not Transparency: VMM Detection Myths and Realities",
+      "authors": [
+        "Tal Garfinkel",
+        "Keith Adams",
+        "Andrew Warfield",
+        "Jason Franklin"
+      ],
+      "year": 2007,
+      "venue": "USENIX HotOS XI",
+      "publication_type": "peer-reviewed workshop position paper",
+      "landing_url": "https://www.usenix.org/legacy/events/hotos07/tech/full_papers/garfinkel/garfinkel.pdf",
+      "pdf_url": "https://www.usenix.org/legacy/events/hotos07/tech/full_papers/garfinkel/garfinkel.pdf",
+      "local_copy": "research/papers/profiles/garfinkel-2007-compatibility-not-transparency.pdf",
+      "sections_read": [
+        "1 introduction",
+        "2 logical/resource/timing discrepancies",
+        "3 tradeoffs",
+        "4 conclusion"
+      ],
+      "reading_depth": "Full local paper read including tradeoffs; first page visually inspected.",
+      "findings_vi": "Tác giả phân biệt chạy tương thích với không thể phân biệt VM/thiết bị thật, và phân tích chi phí của việc cố đạt transparency tuyệt đối.",
+      "limits_vi": "Lập luận/position paper với ví dụ VMM x86 năm 2007. Không phải định lý cấm mọi hình thức virtualization, cũng không mô tả Google Play Integrity hiện tại.",
+      "design_implication_vi": "Đặc tả rõ server và loại tín hiệu muốn được chấp nhận; không dùng mục tiêu không thể bị mọi detector phân biệt làm lời hứa sản phẩm.",
+      "research_area": "profiles",
+      "work_family": "garfinkel-hotos-2007",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "trinity-osdi-2022",
+      "work_family": "trinity",
+      "title": "Trinity: High-Performance Mobile Emulation through Graphics Projection",
+      "authors": [
+        "D. Gao",
+        "H. Lin",
+        "Z. Li",
+        "C. Huang",
+        "Y. Liu",
+        "F. Qian",
+        "L. Gong",
+        "T. Xu"
+      ],
+      "year": 2022,
+      "venue": "USENIX OSDI 2022, pp. 285-301",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://www.usenix.org/conference/osdi22/presentation/gao",
+      "pdf_url": "https://www.usenix.org/system/files/osdi22-gao.pdf",
+      "sections_read": [
+        "1-2 motivation and workload",
+        "3-6 projection, flow control and data transport",
+        "7 implementation",
+        "8 evaluation and ablations",
+        "9 related work and limits"
+      ],
+      "reading_depth": "Full primary text read through paper retrieval; architecture, implementation, evaluation and limitations examined.",
+      "findings_vi": "Graphics projection và shadow contexts/handles giảm số lần guest phải đợi host; flow control và truyền dữ liệu thích nghi giúp giữ độ đều khung hình.",
+      "limits_vi": "Android-x86/QEMU, desktop OpenGL và Intel/AMD hosts. Kết quả phần trăm native trong paper không phải benchmark Apple Silicon hoặc Liên Quân VN.",
+      "design_implication_vi": "Tách control/data path, dùng queue giới hạn và đồng bộ tài nguyên; giữ đường GLES/Vulkan cùng semantics Android.",
+      "research_area": "graphics",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "trinity-tocs-2024",
+      "work_family": "trinity",
+      "title": "Trinity: High-Performance and Reliable Mobile Emulation through Graphics Projection",
+      "authors": [
+        "H. Lin",
+        "Z. Li",
+        "D. Gao",
+        "Y. Liu",
+        "F. Qian",
+        "T. Xu",
+        "B. Xiao",
+        "X. Qin"
+      ],
+      "year": 2024,
+      "venue": "ACM Transactions on Computer Systems 42(3-4), Article 6",
+      "publication_type": "peer-reviewed journal extension",
+      "doi": "10.1145/3643029",
+      "landing_url": "https://doi.org/10.1145/3643029",
+      "pdf_url": "https://thucloud.com/zhenhua/papers/TOCS%2724%20Trinity%20Emulator.pdf",
+      "sections_read": [
+        "2 workload",
+        "3-6 architecture",
+        "7-8 reliability and implementation",
+        "9 evaluation and methodology",
+        "10 related work"
+      ],
+      "reading_depth": "Full author-hosted extension read; counted as the same research family as the OSDI work.",
+      "findings_vi": "Bổ sung runtime quarantine và state introspection để chẩn đoán lỗi bất đồng bộ giữa guest/host. FPS trung bình cần đi cùng thời gian khung hình và hàng đợi.",
+      "limits_vi": "Bản mở rộng của Trinity, không phải một chứng cứ thực nghiệm độc lập trên M3 Pro. Không nghiên cứu Google attestation.",
+      "design_implication_vi": "Chẩn đoán resource lifetime và fence/present wait; tối ưu độ trễ và độ ổn định thay vì chỉ tăng FPS hiển thị.",
+      "research_area": "graphics",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "park-kvm-arm-graphics-2017",
+      "title": "Virtualizing Graphics Architecture of Android Mobile Platforms in KVM/ARM Environment",
+      "authors": [
+        "S. Park",
+        "B. Park",
+        "U. Lee",
+        "C. Park"
+      ],
+      "year": 2017,
+      "venue": "IEICE Transactions on Information and Systems E100-D(7), pp. 1403-1415",
+      "publication_type": "peer-reviewed journal paper",
+      "doi": "10.1587/transinf.2016EDP7435",
+      "landing_url": "https://globals.ieice.org/en_transactions/information/10.1587/transinf.2016EDP7435/_p",
+      "pdf_url": "https://www.jstage.jst.go.jp/article/transinf/E100.D/7/E100.D_2016EDP7435/_pdf",
+      "sections_read": [
+        "1-3 background",
+        "4 split graphics drivers",
+        "5 fence/interrupt optimization",
+        "6 evaluation",
+        "7-8 limitations and conclusion"
+      ],
+      "reading_depth": "Full paper read; prototype and methodology examined.",
+      "findings_vi": "Android graphics virtualization cần giữ đúng quan hệ buffer allocation, GPU submission, Fence, SurfaceFlinger/HWComposer và VSync. Tranh tài nguyên CPU cũng ảnh hưởng kết quả GPU.",
+      "limits_vi": "Cortex-A15/Mali-T604, KVM/ARM, Android Jelly Bean và ION. Không thể bê driver hay số đo sang Android hiện đại trên Mac.",
+      "design_implication_vi": "Thiết kế completion/fence/display timeline rõ ràng; ánh xạ sang Metal synchronization theo phạm vi tài nguyên.",
+      "research_area": "graphics",
+      "work_family": "park-kvm-arm-graphics-2017",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "daow-mobicom-2019",
+      "title": "Mobile Gaming on Personal Computers with Direct Android Emulation",
+      "authors": [
+        "Q. Yang",
+        "Z. Li",
+        "Y. Liu",
+        "H. Long",
+        "Y. Huang",
+        "J. He",
+        "T. Xu",
+        "E. Zhai"
+      ],
+      "year": 2019,
+      "venue": "ACM MobiCom 2019",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.1145/3300061.3300122",
+      "landing_url": "https://doi.org/10.1145/3300061.3300122",
+      "pdf_url": "https://tianyin.github.io/pub/daow.pdf",
+      "sections_read": [
+        "1-3 gaming bottlenecks and smoothness",
+        "4 architecture/input mapping",
+        "5 evaluation and user study",
+        "6 related work"
+      ],
+      "reading_depth": "Full author-hosted paper read; implementation and evaluation examined.",
+      "findings_vi": "Độ mượt chịu ảnh hưởng mạnh của biến động frame time, pipeline latency và mapping input. Shared-memory transport giảm chi phí sao chép trong nền tảng của paper.",
+      "limits_vi": "Direct execution trên Windows/x86, không phải Android rooted VM trên HVF. Paper không thiết lập Play Integrity hay chấp nhận của Garena.",
+      "design_implication_vi": "Dùng mapping rõ press/hold/release/cancel, tọa độ chuẩn hóa và input-to-present timestamps.",
+      "research_area": "graphics",
+      "work_family": "daow-mobicom-2019",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "droidscope-usenix-security-2012",
+      "title": "DroidScope: Seamlessly Reconstructing the OS and Dalvik Semantic Views for Dynamic Android Malware Analysis",
+      "authors": [
+        "Lok Kwong Yan",
+        "Heng Yin"
+      ],
+      "year": 2012,
+      "venue": "21st USENIX Security Symposium, pp. 569-584",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://www.usenix.org/conference/usenixsecurity12/technical-sessions/presentation/yan",
+      "pdf_url": "https://www.cs.columbia.edu/~lierranli/coms6998-11Fall2012/papers/droidscope_usenixsec2012.pdf",
+      "sections_read": [
+        "Abstract",
+        "1 Introduction",
+        "2.1 Android System Overview",
+        "2.2 Android Malware Analysis",
+        "3 Architecture",
+        "4.1 OS-Level View",
+        "4.2 Dalvik View",
+        "4.3 Symbol Information",
+        "5 Interface and Plugins",
+        "5.2 Instrumentation Optimization",
+        "5.4 Plugins",
+        "6 Evaluation",
+        "7 Discussion and Limitations",
+        "9 Conclusion"
+      ],
+      "reading_depth": "full text; ARM/Dalvik reconstruction, instrumentation, optimization, evaluation, and limitations read",
+      "findings_vi": "DroidScope chạy cả hệ Android trong QEMU rồi tái dựng ngữ nghĩa OS và Dalvik ở ngoài guest. OS view lần theo task list, pgd, VMA và page table để ánh xạ virtual-to-physical; Dalvik view đọc trạng thái mterp, virtual registers, ClassObject/Object và vô hiệu hóa JIT chọn lọc. Instrumentation nên đăng ký theo vùng và flush code cache có điều kiện.",
+      "limits_vi": "Đây là Android Gingerbread/Dalvik và QEMU emulation cũ. JIT, ASLR, layout kernel và layout object thay đổi theo phiên bản. Tác giả ghi nhận overhead/khác biệt emulator có thể bị phát hiện; quyền quan sát từ host không biến guest thành thiết bị vật lý hay làm attestation hợp lệ.",
+      "design_implication_vi": "Dùng profile theo kernel/API/ABI/runtime, VMA map và page-table root để đọc memory. Tách raw reader khỏi ART/Dalvik semantic decoder. Live mode chỉ đọc vùng mục tiêu bất đồng bộ; instruction-level tracing để replay/offline. Guest root là lựa chọn thực dụng cho process reader trong cùng session; host VMI là đường bổ sung.",
+      "local_copy": "research/papers/memory/droidscope_usenixsec2012.pdf",
+      "research_area": "memory",
+      "work_family": "droidscope-usenix-security-2012",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "decaf-issta-2014",
+      "title": "Make It Work, Make It Right, Make It Fast: Building a Platform-Neutral Whole-System Dynamic Binary Analysis Platform",
+      "authors": [
+        "Andrew Henderson",
+        "Aravind Prakash",
+        "Lok Kwong Yan",
+        "Xunchao Hu",
+        "Xujiewen Wang",
+        "Rundong Zhou",
+        "Heng Yin"
+      ],
+      "year": 2014,
+      "venue": "ISSTA 2014, ACM, DOI 10.1145/2610384.2610407",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://doi.org/10.1145/2610384.2610407",
+      "pdf_url": "https://www.cs.ucr.edu/~heng/pubs/issta14.pdf",
+      "sections_read": [
+        "Abstract",
+        "1 Introduction",
+        "2 System Overview",
+        "3 Selective Code Instrumentation",
+        "4 Just-In-Time Virtual Machine Introspection",
+        "5 Taint Analysis",
+        "6 Evaluation",
+        "7 Related Work",
+        "8 Conclusion"
+      ],
+      "reading_depth": "full text; QEMU TCG, JIT VMI, MMU path, selective instrumentation, overhead evaluation read",
+      "findings_vi": "DECAF chèn callback vào basic block khi QEMU TCG dịch guest code; QEMU SOFTMMU đi qua guest virtual, guest physical rồi host virtual. JIT VMI dùng TLB execute miss, CR3/CP15 và kernel lists để dựng process/module/symbol view; unload/delete cần scan định kỳ. VMI trung bình khoảng 12-15%, còn taint/instruction tracing cao hơn nhiều.",
+      "limits_vi": "Thiết kế phụ thuộc QEMU TCG và callback translation. Khi chuyển sang HVF tăng tốc trên Apple Silicon, không còn callback TCG ở mỗi instruction; không được giả định thuật toán DECAF tự chuyển sang fast path. Profile OS/layout vẫn cần cập nhật; VMI có semantic gap.",
+      "design_implication_vi": "Có hai backend rõ ràng: HVF live sampler với guest agent hoặc memory backend trực tiếp, và QEMU TCG replay backend cho trace nặng. Ở live path dùng process/VMA/range sampling, cache profile và event trigger; không scan toàn RAM hoặc taint mỗi instruction trong trận 60 FPS.",
+      "local_copy": "research/papers/memory/decaf_issta14.pdf",
+      "research_area": "memory",
+      "work_family": "decaf-issta-2014",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "panda-cucs-023-14",
+      "title": "Repeatable Reverse Engineering for the Greater Good with PANDA",
+      "authors": [
+        "Brendan Dolan-Gavitt",
+        "Josh Hodosh",
+        "Patrick Hulin",
+        "Tim Leek",
+        "Ryan Whelan"
+      ],
+      "year": 2014,
+      "venue": "Columbia University Computer Science Technical Report CUCS-023-14, October 2014",
+      "publication_type": "technical report; later PPREW@ACSAC 2015 version",
+      "landing_url": "https://www.ll.mit.edu/sites/default/files/publication/doc/2018-04/2014_10_01_Dolan-Gavitt_B_TechReport_FP.pdf",
+      "pdf_url": "https://www.ll.mit.edu/sites/default/files/publication/doc/2018-04/2014_10_01_Dolan-Gavitt_B_TechReport_FP.pdf",
+      "sections_read": [
+        "Abstract",
+        "I Motivation",
+        "II.A Record and Replay",
+        "II.B Plugin Architecture",
+        "II.C Architecture-Neutral Analysis",
+        "II.D Android Support",
+        "III Plugins",
+        "IV Use Cases",
+        "VI Limitations and Conclusion"
+      ],
+      "reading_depth": "full text through browser text extraction and local PDF; record/replay, Android port, plugin and taint sections read",
+      "findings_vi": "PANDA mở rộng QEMU whole-system bằng record/replay và plugin. Replay khôi phục snapshot register/memory rồi phát lại nondeterministic inputs, giữ heap address ổn định để phân tích sâu. PANDA có Android 2.3/4.2, tích hợp DroidScope, Dalvik và plugin Tappan Zee; heavy tracing/taint chỉ hợp lý ở replay vì live có thể chậm 10-100 lần.",
+      "limits_vi": "Replay không phải live session và không thể chứng minh hành vi online, Play Integrity hay anti-cheat. QEMU/TGC chậm hơn HVF; dữ liệu chỉ trong RAM, register/device state đặc biệt có thể không nằm trong dump. Không dùng record/replay để tuyên bố chơi online như máy thật.",
+      "design_implication_vi": "Đưa PANDA-style record/replay vào chế độ lab/offline để debug reader, tái lập lỗi và xây profile. Giữ Liên Quân live trên HVF với sampler nhẹ. Có thể dùng snapshot làm artifact phân tích, nhưng tách hẳn khỏi phiên game đang xác thực.",
+      "local_copy": "research/papers/memory/panda_cucs02314.pdf",
+      "research_area": "memory",
+      "work_family": "panda-cucs-023-14",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "sok-introspection-trust-semantic-gap-2014",
+      "title": "SoK: Introspections on Trust and the Semantic Gap",
+      "authors": [
+        "Bhushan Jain",
+        "Mirza Basim Baig",
+        "Dongli Zhang",
+        "Donald E. Porter",
+        "Radu Sion"
+      ],
+      "year": 2014,
+      "venue": "35th IEEE Symposium on Security and Privacy, pp. 605-620, DOI 10.1109/SP.2014.45",
+      "publication_type": "peer-reviewed symposium paper",
+      "landing_url": "https://doi.org/10.1109/SP.2014.45",
+      "pdf_url": "https://www.ieee-security.org/TC/SP2014/papers/SoK_c_IntrospectionsonTrustandtheSemanticGap.pdf",
+      "sections_read": [
+        "Abstract",
+        "I Introduction",
+        "II Background",
+        "III.A Learning and Reconstruction",
+        "IV.A Asynchronous versus Synchronous Introspection",
+        "IV.B Hardware Introspection",
+        "V Attacks and Trust",
+        "V.D Semantic Gap",
+        "VI Toward an Untrusted OS"
+      ],
+      "reading_depth": "full text; trust model, semantic gap, synchronous/asynchronous tradeoff, and limitations read",
+      "findings_vi": "SoK phân biệt semantic gap yếu (kỹ thuật tái dựng task/process từ memory) và gap mạnh (guest độc hại có thể nói dối hoặc né công cụ). Asynchronous VMI lấy snapshot/poll nên nhẹ nhưng có race; synchronous trap/page-protection chính xác hơn nhưng đắt. CPU register chứa page-table root là cần thiết để giải mã virtual memory.",
+      "limits_vi": "VMI quan sát raw memory không tạo trust cho bên ngoài. Nếu guest bị thay đổi/root hoặc hypervisor có quyền đọc tùy ý, đó là trust model khác với thiết bị Android được xác thực. Công cụ VMI vẫn phụ thuộc layout/version và có thể sai ở trạng thái chuyển tiếp.",
+      "design_implication_vi": "Giữ consistency epoch: pause ngắn hoặc seqlock đọc hai lần, kèm register/page-table root và timestamp. Dùng profile guest image do ta kiểm soát để giảm semantic gap. Không hứa VMI vô hình, không hứa Play Integrity chấp nhận guest rooted.",
+      "local_copy": "research/papers/memory/sok_introspection_trust_semantic_gap.pdf",
+      "research_area": "memory",
+      "work_family": "sok-introspection-trust-semantic-gap-2014",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "tappan-zee-ccs-2013",
+      "title": "Tappan Zee (North) Bridge: Mining Memory Accesses for Introspection",
+      "authors": [
+        "Tim Leek",
+        "Brendan Dolan-Gavitt",
+        "Josh Hodosh",
+        "Wenke Lee"
+      ],
+      "year": 2013,
+      "venue": "ACM CCS 2013, DOI 10.1145/2508859.2516697",
+      "publication_type": "peer-reviewed conference paper; author version",
+      "landing_url": "https://doi.org/10.1145/2508859.2516697",
+      "pdf_url": "https://wenke.gtisc.gatech.edu/papers/tzb.pdf",
+      "sections_read": [
+        "Abstract",
+        "1 Introduction",
+        "2 Tap-Point Definition",
+        "3 Scope",
+        "4 Searches",
+        "5 PANDA, Call Stack and Search",
+        "6 Evaluation",
+        "7 Limitations and Conclusion"
+      ],
+      "reading_depth": "full text; tap points, address spaces, record/replay, search and limits read",
+      "findings_vi": "Tap point gồm caller, PC và address space (x86 CR3 hoặc ARM CP15), nên phân biệt cùng một memcpy trong các context khác nhau. Quan sát mọi memory access trực tiếp làm guest chậm/timeout; record/replay cho phép trace nặng mà không phá run. Kỹ thuật tìm dữ liệu trong RAM hữu ích cho offline introspection.",
+      "limits_vi": "Công trình không phải Android/ART reader hoàn chỉnh và không bao phủ dữ liệu chỉ ở register/thiết bị. JIT/injected code làm nhận diện không ổn định. Đây là bằng chứng cho split live sampler/offline trace, không phải cách né anti-cheat hay attestation.",
+      "design_implication_vi": "Trong live path chỉ đăng ký tap/event ở vùng target đã biết, module hoặc trigger; lưu PC/address-space/epoch cùng sample. Nếu cần mọi access, chuyển sang replay QEMU. Có thể định danh process bằng address-space token nhưng phải kết hợp profile kernel.",
+      "local_copy": "research/papers/memory/tappan_zee_bridge.pdf",
+      "research_area": "memory",
+      "work_family": "tappan-zee-ccs-2013",
+      "read_class": "full_primary_text"
+    },
+    {
+      "id": "droidunpack-ndss-2018",
+      "title": "Things You May Not Know About Android (Un)Packers: A Systematic Study based on Whole-System Emulation",
+      "authors": [
+        "Yue Duan",
+        "Mu Zhang",
+        "Abhishek Vasisht Bhaskar",
+        "Heng Yin",
+        "Xiaorui Pan",
+        "Tongxin Li",
+        "Xueqiang Wang",
+        "XiaoFeng Wang"
+      ],
+      "year": 2018,
+      "venue": "NDSS 2018, DOI 10.14722/ndss.2018.23296",
+      "publication_type": "peer-reviewed symposium paper",
+      "landing_url": "https://doi.org/10.14722/ndss.2018.23296",
+      "pdf_url": "https://www.cs.ucr.edu/~heng/pubs/DroidUnpack_ndss18.pdf",
+      "sections_read": [
+        "Abstract",
+        "1 Introduction",
+        "2.A Android Runtime",
+        "2.B Android Unpacking",
+        "3.A Key Idea",
+        "3.B System Overview",
+        "3.C Semantic View",
+        "3.D Code Behavior",
+        "3.E Discussion",
+        "parts of 4 Evaluation"
+      ],
+      "reading_depth": "substantial full-paper read; DVM/ART semantic reconstruction and limitations read in detail",
+      "findings_vi": "DroidUnpack mở rộng whole-system emulation để tái dựng cả DVM và ART. ART có interpret/quick, dex2oat và OAT; semantic view theo process/module, ArtMethod, class/DexCache/DexFile/OAT và JNI boundary. Họ dùng memory-write/execute dirty regions để bắt code động; hỗ trợ Android 4.2 DVM và 5.0 ART với layout riêng.",
+      "limits_vi": "Offsets, hooks và kernel rebuild phụ thuộc chặt phiên bản. Đây là nghiên cứu unpacking, không phải API ổn định cho game hiện đại. Tác giả nêu app có thể dò emulator/service/build/property; whole-system emulation không làm thiết bị indistinguishable.",
+      "design_implication_vi": "Reader phải có Android profile gồm API level, arm64 ABI, kernel page granule, libart layout, OAT/Dex metadata và module bases. Với game native, đọc VMA/ELF/range trước; chỉ bật ART object decoder khi cần. Mọi profile phải kiểm tra trên đúng guest image.",
+      "local_copy": "research/papers/memory/droidunpack_ndss18.pdf",
+      "research_area": "memory",
+      "work_family": "droidunpack-ndss-2018",
+      "read_class": "selected_sections_or_indexed_text"
+    },
+    {
+      "id": "deepmem-ccs-2018",
+      "title": "DeepMem: Learning Graph Neural Network Models for Fast and Robust Memory Forensic Analysis",
+      "authors": [
+        "Wei Song",
+        "Heng Yin",
+        "Chang Liu",
+        "Dawn Song"
+      ],
+      "year": 2018,
+      "venue": "ACM CCS 2018, DOI 10.1145/3243734.3243813",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://doi.org/10.1145/3243734.3243813",
+      "pdf_url": "https://www.cs.ucr.edu/~heng/pubs/deepmem_ccs18.pdf",
+      "sections_read": [
+        "Abstract",
+        "1 Introduction",
+        "2 Memory Object Detection",
+        "3 DeepMem",
+        "4 Evaluation",
+        "5 Limitations and Future Work",
+        "6 Related Work",
+        "7 Conclusion"
+      ],
+      "reading_depth": "full text; memory graph, robustness, detection pipeline, efficiency and limitations read",
+      "findings_vi": "DeepMem biến raw memory dump thành graph gồm adjacency và points-to edges rồi dùng GNN để nhận diện kernel objects, giảm phụ thuộc signature/list traversal. Trên Windows dump, xây graph 1 GB khoảng 80 giây và phát hiện object theo loại thêm khoảng 13 giây; mạnh trước pool-tag/DKOM mutation nhưng là phân tích offline.",
+      "limits_vi": "Thí nghiệm Windows kernel, không phải Android/ART, không chứng minh đọc realtime. Quét toàn bộ memory graph sẽ phá frame pacing nếu đưa vào live game. Mô hình học cần dữ liệu/profile mới; không giải quyết cryptographic attestation.",
+      "design_implication_vi": "Không dùng full-RAM/GNN trong live session. Nếu cần forensic mode, lấy snapshot nhất quán rồi graph hóa offline; live sampler dùng known process/VMA/page ranges và kernel profile. Có thể dùng graph analysis để kiểm tra profile reader, không để thay thế profile deterministic.",
+      "local_copy": "research/papers/memory/deepmem_ccs18.pdf",
+      "research_area": "memory",
+      "work_family": "deepmem-ccs-2018",
+      "read_class": "full_primary_text"
+    }
+  ],
+  "settings_catalog": "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/research/lienquan-settings-catalog.json",
+  "proposed_architecture": {
+    "live_guest": "One controlled ARM64 Android VM with root and a dedicated memory-reader SELinux domain/capabilities.",
+    "host": "Native macOS controller, HVF-compatible runtime, renderer and input bridge.",
+    "model_profiles": "Coherent global and versioned per-app compatibility profiles, with effective-value diagnostics. Image-derived ABI/build/patch and trust information remain sourced.",
+    "memory": "Region-based process reader, timestamped partial-read handling, bounded chunks, rate/time budgets and asynchronous streaming; optional host VMI with image-specific profiles.",
+    "google_integration": "A separately confirmed Google component/licensing/provisioning path; diagnostics describe genuine per-app/request results, not an editable pass flag.",
+    "profile_example": {
+      "active_vms": 1,
+      "vcpus": 4,
+      "guest_memory_mib": 4096,
+      "resolution": "1600x900",
+      "fps_request": 60,
+      "root_enabled": true,
+      "memory_service_enabled": true,
+      "memory_write_or_injection": "blocked",
+      "model_preset": "custom_profile",
+      "screen_profile": "custom_derived",
+      "orientation": "landscape",
+      "aspect_ratio": "16:9",
+      "model_identity": "generic_custom_simulated",
+      "graphics_backend": "auto",
+      "selinux_mode": "enforcing",
+      "labels": [
+        "candidate",
+        "unbenchmarked"
+      ]
+    },
+    "unbenchmarked": true
+  },
+  "unresolved": [
+    "Resource, nhánh client hoặc response server sinh thông báo sau login; đã thấy Ano SDK, chưa xác định nguồn chính xác của lỗi.",
+    "MuMu được chấp nhận là emulator hay được phân loại là thiết bị vật lý, và các tín hiệu nào quyết định điều đó trong phiên Liên Quân.",
+    "Việc game có gọi Play Integrity và có bắt buộc verdict nào hay không.",
+    "Con đường provisioning/chấp thuận Google cho VM có root này; khảo sát chưa tìm thấy route hỗ trợ công khai.",
+    "Các giá trị property thực sự trả về cho từng app và thứ tự ưu tiên của các rule; config tồn tại chưa đủ xác định rule active.",
+    "Nguồn gốc stock NetEase của bản MuMu local chưa được xác minh độc lập.",
+    "Hiệu năng game và overhead reader trên đúng biến thể CPU/GPU M3 Pro của người dùng."
+  ],
+  "implementation_order": [
+    {
+      "step": 1,
+      "deliverable": "Guest ARM64/HVF có root control và process reader trong cùng VM; kiểm tra byte reads trước bằng process thử do mình tạo và các vùng nhớ xác định."
+    },
+    {
+      "step": 2,
+      "deliverable": "Lát cắt Liên Quân gồm Android image, renderer, touch mapping và cổng sau đăng nhập. Cơ chế cổng vẫn là phần nghiên cứu chưa giải xong; chưa có chức năng bảo đảm pass."
+    },
+    {
+      "step": 3,
+      "deliverable": "Model/profile compiler với rule theo app có version, công cụ xem profile hiệu lực và giới hạn tài nguyên đo được cho M3 Pro 18 GB."
+    },
+    {
+      "step": 4,
+      "deliverable": "Ứng dụng Mac, nhiều instance, clone/rollback, chia sẻ file, camera/audio/sensors, input và các settings chi tiết trong catalog."
+    }
+  ],
+  "not_performed": [
+    "No agent-initiated game login or match",
+    "No third-party process memory bytes read or debugger attached; /proc/PID/maps metadata only",
+    "No Play Integrity token acquired",
+    "No certification/provisioning or root/model change",
+    "No emulator implementation"
+  ]
+}

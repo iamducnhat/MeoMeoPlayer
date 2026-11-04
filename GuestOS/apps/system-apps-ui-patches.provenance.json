@@ -1,0 +1,139 @@
+{
+  "aosp_release_profile": "bp4a",
+  "aosp_source_checkout": "/srv/meomeoplayer/aosp-android-16",
+  "app_local_wrappers": {
+    "DeskClock": {
+      "destination": "src/com/android/deskclock/MeoMeoAlarmActionDrawable.java",
+      "purpose": "Resolve android.R.color.white and density-scaled 28dp radius before creating the shared drawable with a transparent zero-width stroke.",
+      "sha256": "384033d43482d3ba54f826308c4a440cb9166af0641d540e471345b5922a39f2"
+    },
+    "DocumentsUI": {
+      "destination": "src/com/android/documentsui/MeoMeoBottomSheetDrawable.java",
+      "purpose": "Resolve the active theme colorSurfaceContainerLow typed attribute and DocumentsUI bottom_sheet_dialog_radius before creating the shared drawable with a transparent zero-width stroke.",
+      "sha256": "b250a4aa259c5cc692b9432c6885d1e432ff60a0c4951c4ae937ce03c16faeab"
+    }
+  },
+  "phosphor": {
+    "clock_regular": {
+      "copied_to": "GuestOS/apps/assets/phosphor/clock-regular.svg",
+      "sha256": "b8c6c2899d2b9af48a55ba02ba6d7faf89b757915772dd24f5397f7b0d02aa5c",
+      "source": "assets/regular/clock.svg",
+      "url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/clock.svg"
+    },
+    "commit": "2b75f3ad12b420c9504ef05df8d2564a28f8500e",
+    "folder_simple_regular": {
+      "copied_to": "GuestOS/apps/assets/phosphor/folder-simple-regular.svg",
+      "sha256": "64d0a5a5a35582fc369e5723b6f4095cfa581402d070108ff328befdd29b06d7",
+      "source": "assets/regular/folder-simple.svg",
+      "url": "https://raw.githubusercontent.com/phosphor-icons/core/2b75f3ad12b420c9504ef05df8d2564a28f8500e/assets/regular/folder-simple.svg"
+    },
+    "license": "GuestOS/apps/assets/phosphor/LICENSE",
+    "license_sha256": "b5b1f1da112d18ea2147decfd48ddc1bf2b5aeb6c265381579340e95b15a2bb2",
+    "optical_metrics": {
+      "foreground_viewport": "108x108; path scaled 0.30 and translated 15.6",
+      "glyph_fraction": 0.72,
+      "minimum_inset_dp": 8.0
+    },
+    "repository": "https://github.com/phosphor-icons/core"
+  },
+  "projects": {
+    "DeskClock": {
+      "android_bp_base_sha256": "afff343e9cd63d2d98f241ef0714aa286cf48b26079b2e272df550ee83fd2802",
+      "android_bp_patched_sha256": "2a41aa4abb29777d425d5cea8300368b9d3afc7514001ce0d93ebce7b7b9a7ac",
+      "app_local_wrapper": {
+        "destination": "src/com/android/deskclock/MeoMeoAlarmActionDrawable.java",
+        "sha256": "384033d43482d3ba54f826308c4a440cb9166af0641d540e471345b5922a39f2",
+        "source": "GuestOS/apps/wrappers/DeskClock/src/com/android/deskclock/MeoMeoAlarmActionDrawable.java"
+      },
+      "overlay_bindings": [
+        "res/drawable/bg_circle_white.xml",
+        "res/drawable/meomeo_clock_icon_foreground.xml",
+        "res/mipmap-anydpi-v26/ic_launcher_alarmclock.xml"
+      ],
+      "patch": "GuestOS/apps/patches/deskclock-meomeoui.patch",
+      "patch_sha256": "1f606ea814c7f9580134ffd7dab559d790584117abfe82039d7cd58b2dfa93ff",
+      "revision": "862d59edb22a4dba31066ece596e87c1cbfe36d0",
+      "shared_java_destination": "src/dev/meomeoplayer/ui",
+      "upstream_preimages": {
+        "Android.bp": "afff343e9cd63d2d98f241ef0714aa286cf48b26079b2e272df550ee83fd2802"
+      }
+    },
+    "DocumentsUI": {
+      "android_bp_sha256": "bd9b06e613dc4d69606c9148a3a6c4f3eb757cc90bfdb0d89b3c6892d63a65af",
+      "app_local_wrapper": {
+        "destination": "src/com/android/documentsui/MeoMeoBottomSheetDrawable.java",
+        "sha256": "b250a4aa259c5cc692b9432c6885d1e432ff60a0c4951c4ae937ce03c16faeab",
+        "source": "GuestOS/apps/wrappers/DocumentsUI/src/com/android/documentsui/MeoMeoBottomSheetDrawable.java"
+      },
+      "overlay_bindings": [
+        "res/flag(com.android.documentsui.flags.use_material3)/drawable/bottom_sheet_dialog_background_m3.xml",
+        "res/drawable/meomeo_files_icon_foreground.xml",
+        "res/mipmap-anydpi/ic_app_icon.xml"
+      ],
+      "patch": "GuestOS/apps/patches/documentsui-meomeoui.patch",
+      "patch_sha256": "33cda744f79b1ac939c6ec5747bdb768ef0ab730b37340ffb68240177a2777c7",
+      "revision": "ca99454776b47322576e6dfb5f00cb778e3b3fd0",
+      "shared_java_destination": "src/dev/meomeoplayer/ui",
+      "upstream_preimages": {
+        "Android.bp": "bd9b06e613dc4d69606c9148a3a6c4f3eb757cc90bfdb0d89b3c6892d63a65af"
+      }
+    }
+  },
+  "resource_bindings": {
+    "DeskClock": {
+      "activity_root": "unmodified upstream root; no background override and no clipToOutline",
+      "adaptive_icon": "@mipmap/ic_launcher_alarmclock",
+      "background_resource": "@drawable/bg_circle_white",
+      "consumer": "AOSP res/layout/alarm_activity.xml ImageView#snooze and ImageView#dismiss",
+      "continuous_drawable": "com.android.deskclock.MeoMeoAlarmActionDrawable (delegates to dev.meomeoplayer.ui.MeoMeoContinuousCornerDrawable)",
+      "radius_source": "app-local wrapper resolves 28dp against the actual display density and passes zero stroke explicitly",
+      "tint": "app-local wrapper resolves android.R.color.white; XML has no unsupported android:tint; later ImageView tint is forwarded by the wrapper"
+    },
+    "DocumentsUI": {
+      "activity_root": "fixed_layout.xml and drawer_layout.xml are not overlaid; upstream roots remain rectangular",
+      "consumer": "Material 3 res/flag(com.android.documentsui.flags.use_material3)/layout/inspector_activity_m3.xml and styles_m3.xml",
+      "continuous_drawable": "com.android.documentsui.MeoMeoBottomSheetDrawable (delegates to dev.meomeoplayer.ui.MeoMeoContinuousCornerDrawable)",
+      "fill": "app-local wrapper resolves the typed R.attr.colorSurfaceContainerLow value from the active theme; XML has no unsupported android:tint",
+      "lower_edge": "square colorSurfaceContainerLow fill layer covers the temporary drawable bottom corners",
+      "panel_resource": "@drawable/bottom_sheet_dialog_background_m3",
+      "top_corner_radius": "app-local wrapper resolves R.dimen.bottom_sheet_dialog_radius (28dp) through the DocumentsUI resource table"
+    }
+  },
+  "resource_hashes": {
+    "DeskClock": {
+      "res/drawable/bg_circle_white.xml": "cf5a675ce12fd3a092dbacfe4030591fbc46be4c8df17d3b02d36f0670f08c4c",
+      "res/drawable/meomeo_clock_icon_foreground.xml": "2721f04433eaacdc34ee9e95ade540f40df6031b359d5c22e7a550f308dd9716",
+      "res/mipmap-anydpi-v26/ic_launcher_alarmclock.xml": "f9dd818e5f68f9cb05373b68f4e671ddbc87c75e3237c257cc5214ac169165a9"
+    },
+    "DocumentsUI": {
+      "res/drawable/meomeo_files_icon_foreground.xml": "998ebe4efb596fdeccc9a371f3691c68e0cb24a9f44fd4ea591c000c7a05134d",
+      "res/flag(com.android.documentsui.flags.use_material3)/drawable/bottom_sheet_dialog_background_m3.xml": "ed33cd7d2b5626e96c10a1976438caac6d0688c2e807b51c2690543bdf30a1dc",
+      "res/mipmap-anydpi/ic_app_icon.xml": "a135a40ac98fcaa8b775ebcdd743f0ee2166c62eebfe1dd9dc0375486cf2121c"
+    }
+  },
+  "runtime_verified": false,
+  "schema": "meomeo.system-apps-ui-patches.v1",
+  "shared_meomeoui": {
+    "files": {
+      "MeoMeoColorMath.java": "cd5f1be8b40ebca86765611d195feb3a67ca268448ffab839779e0d65fde412d",
+      "MeoMeoContinuousCornerDrawable.java": "0d83b4b95f2f8cf55fa53c1d62147839efdfd4b738250254b8f5ca1be89cc932",
+      "MeoMeoCornerGeometry.java": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5",
+      "MeoMeoCornerPath.java": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+      "MeoMeoDensity.java": "b0449e6abe29e21da4269799a7da1e6222eeb52eb1d45b0bbd00503517071a8f",
+      "MeoMeoDesignTokens.java": "8b97b0b39e53701e76a32e6f8539c259002703540c74a82f16e966e38eafd3d5",
+      "MeoMeoIconMetrics.java": "7f5ad165aabb4c4437f830f2634952f9d38a6a5c0e27d3ff9a7a03fd4fe42c5c",
+      "MeoMeoMotion.java": "68017508a6c260f4f7e0edd71607ad5102419f47a2046960f9ad7ef3595256ff"
+    },
+    "smoothing_fraction": 0.6,
+    "source_root": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui"
+  },
+  "source_only": true,
+  "status": "candidate_source_patch_only",
+  "verification_limits": [
+    "AOSP source patches are validated against pinned source archives only; they are not applied to the remote checkout by this checkpoint.",
+    "aapt2/resource integration and runtime visual/accessibility acceptance remain parent-owned build/runtime gates.",
+    "The source patch embeds exact shared MeoMeoUI bytes in each separate AOSP module because Soong projects cannot import the host recovery checkout directly.",
+    "The component bindings are source/resource-only: no AOSP build, APK, runtime image, or visual acceptance is claimed.",
+    "App-local composition drawables are source-pinned and patch-payload checked; Android resource compilation and runtime tint/theme resolution remain unverified until the parent-owned AOSP build."
+  ]
+}

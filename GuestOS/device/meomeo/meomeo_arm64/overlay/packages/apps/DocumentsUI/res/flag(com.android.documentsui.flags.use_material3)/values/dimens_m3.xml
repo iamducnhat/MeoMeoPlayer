@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="list_item_thumbnail_corner_radius">16dp</dimen>
+    <dimen name="grid_item_radius_m3">20dp</dimen>
+    <dimen name="button_corner_radius_m3">16dp</dimen>
+    <dimen name="bottom_bar_button_corner_radius_m3">16dp</dimen>
+    <dimen name="main_container_corner_radius_large">24dp</dimen>
+    <dimen name="main_container_corner_radius_small">12dp</dimen>
+    <dimen name="profile_tab_radius">16dp</dimen>
+    <dimen name="search_bar_radius_m3">20dp</dimen>
+    <dimen name="search_chip_radius_m3">16dp</dimen>
+    <dimen name="grid_item_nameplate_radius">12dp</dimen>
+    <dimen name="grid_item_nameplate_inner_radius">8dp</dimen>
+    <dimen name="grid_item_thumbnail_radius">20dp</dimen>
+    <dimen name="grid_container_padding_m3">16dp</dimen>
+    <dimen name="breadcrumb_item_height_m3">40dp</dimen>
+    <dimen name="doc_header_height_m3">56dp</dimen>
+</resources>

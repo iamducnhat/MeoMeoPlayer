@@ -1,0 +1,4739 @@
+{
+  "schema_version": 1,
+  "catalog_kind": "proposed_settings_catalog",
+  "generated_date": "2026-10-15",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "status": "proposal_only_unimplemented",
+  "title": "Liên Quân Mobile VN trên Android emulator Apple Silicon — settings catalog",
+  "scope": {
+    "primary_workload": "Liên Quân Mobile Vietnam (Garena); package identifier is intentionally not hardcoded until observed from the selected install.",
+    "host": "MacBook Pro M3 Pro, 18 GB unified memory",
+    "target_runtime": "Independent ARM64 Android guest with a native macOS controller and a rooted development image.",
+    "same_session_contract": "Root access and read-only process-memory inspection are mandatory in the same running game session/profile; they are not split into separate profiles.",
+    "initial_candidate_defaults_are_unbenchmarked": true,
+    "implementation_boundary": "Every row is a proposed control or status surface; none is an implemented product claim.",
+    "source_scope_note": "Each group.source_ids applies to every setting in that group.",
+    "model_identity_note": "A selectable model is a coherent simulated profile for API/display/capability behavior. It is not OEM firmware, Google certification, hardware-backed attestation, or proof of Garena acceptance.",
+    "trust_note": "ABI, page size, build fingerprint, security patch, boot state, GMS/license, Play Integrity, key attestation and DRM level are derived from or selected with a matching image and exposed read-only; they are never editable flags.",
+    "game_policy_note": "Supports ordinary human MOBA input mapping: press/release, cancel-aim, multi-touch and gamepad. It excludes anti-cheat bypass, Play Integrity spoofing, attestation-key import/relay, process-memory writes/injection, combo bots and synchronized automated input.",
+    "memory_scope_note": "The memory feature is a privileged, read-only service for the controlled guest: process selection, maps, bounded reads, scans, watches and dumps. It does not promise plaintext for app-encrypted values.",
+    "mac_resource_note": "The initial 1-VM/4-vCPU/4-GiB candidate is a starting point for an 18-GB host, not a hard safe limit; ceilings consult current host free memory, thermal state and running workloads."
+  },
+  "initial_candidate": {
+    "active_vms": 1,
+    "vcpus": 4,
+    "guest_memory_mib": 4096,
+    "resolution": "1600x900",
+    "fps_request": 60,
+    "root_enabled": true,
+    "memory_service_enabled": true,
+    "memory_write_or_injection": "blocked",
+    "model_preset": "custom_profile",
+    "screen_profile": "custom_derived",
+    "orientation": "landscape",
+    "aspect_ratio": "16:9",
+    "model_identity": "generic_custom_simulated",
+    "graphics_backend": "auto",
+    "selinux_mode": "enforcing",
+    "labels": [
+      "candidate",
+      "unbenchmarked"
+    ]
+  },
+  "enums": {
+    "control_class": [
+      "host_setting",
+      "guest_setting",
+      "simulated_profile",
+      "image_build",
+      "read_only_status",
+      "tool_setting"
+    ],
+    "hot_change": [
+      "restart",
+      "service_restart",
+      "runtime",
+      "readonly",
+      "image_rebuild"
+    ],
+    "priority": [
+      "P0",
+      "P1",
+      "P2"
+    ],
+    "support_status": [
+      "proposed_implementable",
+      "integration_required",
+      "external_dependency",
+      "unsupported"
+    ]
+  },
+  "sources": {
+    "mumu_multi": {
+      "url": "https://www.mumuplayer.com/help/mac/multi-instance.html",
+      "kind": "vendor_official"
+    },
+    "mumu_developer": {
+      "url": "https://www.mumuplayer.com/help/mac/developer-support-function.html",
+      "kind": "vendor_official"
+    },
+    "mumu_mapping": {
+      "url": "https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html",
+      "kind": "vendor_official"
+    },
+    "mumu_graphics": {
+      "url": "https://www.mumuplayer.com/help/mac/graphics-enhancement.html",
+      "kind": "vendor_official"
+    },
+    "mumu_files": {
+      "url": "https://www.mumuplayer.com/help/mac/transfer-files.html",
+      "kind": "vendor_official"
+    },
+    "mumu_storage": {
+      "url": "https://www.mumuplayer.com/help/mac/customize-your-device-storage-directory.html",
+      "kind": "vendor_official"
+    },
+    "mumu_audio": {
+      "url": "https://www.mumuplayer.com/help/mac/adjust-volume.html",
+      "kind": "vendor_official"
+    },
+    "mumu_gestures": {
+      "url": "https://www.mumuplayer.com/help/mac/use-gesture-navigation.html",
+      "kind": "vendor_official"
+    },
+    "mumu_ca": {
+      "url": "https://www.mumuplayer.com/help/mac/certificates-and-packet-capture.html",
+      "kind": "vendor_official"
+    },
+    "mumu_game_install": {
+      "url": "https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html",
+      "kind": "vendor_official"
+    },
+    "mumu_abi": {
+      "url": "https://www.mumuplayer.com/help/mac/install-32-bit-apps.html",
+      "kind": "vendor_official"
+    },
+    "android_avd": {
+      "url": "https://developer.android.com/studio/run/managing-avds",
+      "kind": "platform_official"
+    },
+    "android_acceleration": {
+      "url": "https://developer.android.com/studio/run/emulator-acceleration",
+      "kind": "platform_official"
+    },
+    "android_emulator_cli": {
+      "url": "https://developer.android.com/studio/run/emulator-commandline",
+      "kind": "platform_official"
+    },
+    "android_snapshots": {
+      "url": "https://developer.android.com/studio/run/emulator-snapshots",
+      "kind": "platform_official"
+    },
+    "android_page_sizes": {
+      "url": "https://developer.android.com/guide/practices/page-sizes",
+      "kind": "platform_official"
+    },
+    "android_abis": {
+      "url": "https://developer.android.com/ndk/guides/abis",
+      "kind": "platform_official"
+    },
+    "aosp_build": {
+      "url": "https://source.android.com/docs/setup/build",
+      "kind": "platform_official"
+    },
+    "aosp_compatibility": {
+      "url": "https://source.android.com/docs/compatibility/overview",
+      "kind": "platform_official"
+    },
+    "aosp_selinux": {
+      "url": "https://source.android.com/docs/security/features/selinux",
+      "kind": "platform_official"
+    },
+    "aosp_selinux_validate": {
+      "url": "https://source.android.com/docs/security/features/selinux/validate",
+      "kind": "platform_official"
+    },
+    "aosp_verified_boot": {
+      "url": "https://source.android.com/docs/security/features/verifiedboot",
+      "kind": "platform_official"
+    },
+    "android_permissions": {
+      "url": "https://developer.android.com/guide/topics/permissions/overview",
+      "kind": "platform_official"
+    },
+    "android_adb": {
+      "url": "https://developer.android.com/tools/adb",
+      "kind": "platform_official"
+    },
+    "android_logcat": {
+      "url": "https://developer.android.com/tools/logcat",
+      "kind": "platform_official"
+    },
+    "android_networking": {
+      "url": "https://developer.android.com/studio/run/emulator-networking-address",
+      "kind": "platform_official"
+    },
+    "android_proxy": {
+      "url": "https://developer.android.com/studio/run/emulator-networking-proxy",
+      "kind": "platform_official"
+    },
+    "android_input": {
+      "url": "https://developer.android.com/develop/ui/views/touch-and-input/gestures",
+      "kind": "platform_official"
+    },
+    "android_game_controller": {
+      "url": "https://developer.android.com/develop/ui/views/touch-and-input/game-controllers",
+      "kind": "platform_official"
+    },
+    "android_sensors": {
+      "url": "https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview",
+      "kind": "platform_official"
+    },
+    "android_location": {
+      "url": "https://developer.android.com/develop/sensors-and-location/location",
+      "kind": "platform_official"
+    },
+    "android_camera": {
+      "url": "https://developer.android.com/media/camera/camerax",
+      "kind": "platform_official"
+    },
+    "android_audio": {
+      "url": "https://developer.android.com/media/platform",
+      "kind": "platform_official"
+    },
+    "android_ime": {
+      "url": "https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input",
+      "kind": "platform_official"
+    },
+    "android_accessibility": {
+      "url": "https://developer.android.com/guide/topics/ui/accessibility",
+      "kind": "platform_official"
+    },
+    "android_storage": {
+      "url": "https://developer.android.com/training/data-storage",
+      "kind": "platform_official"
+    },
+    "android_backup": {
+      "url": "https://developer.android.com/identity/data/autobackup",
+      "kind": "platform_official"
+    },
+    "play_integrity_overview": {
+      "url": "https://developer.android.com/google/play/integrity/overview",
+      "kind": "platform_official"
+    },
+    "play_integrity_verdicts": {
+      "url": "https://developer.android.com/google/play/integrity/verdicts",
+      "kind": "platform_official"
+    },
+    "play_protect_certification": {
+      "url": "https://support.google.com/googleplay/answer/7165974?hl=en",
+      "kind": "platform_official"
+    },
+    "android_key_attestation": {
+      "url": "https://developer.android.com/privacy-and-security/security-key-attestation",
+      "kind": "platform_official"
+    },
+    "widevine": {
+      "url": "https://developers.google.com/widevine/access",
+      "kind": "platform_official"
+    },
+    "apple_virtualization": {
+      "url": "https://developer.apple.com/documentation/virtualization",
+      "kind": "platform_official"
+    },
+    "apple_hypervisor": {
+      "url": "https://developer.apple.com/documentation/hypervisor",
+      "kind": "platform_official"
+    },
+    "apple_metal": {
+      "url": "https://developer.apple.com/metal/",
+      "kind": "platform_official"
+    },
+    "apple_avfoundation": {
+      "url": "https://developer.apple.com/documentation/avfoundation",
+      "kind": "platform_official"
+    },
+    "apple_coreaudio": {
+      "url": "https://developer.apple.com/documentation/coreaudio",
+      "kind": "platform_official"
+    },
+    "apple_gamecontroller": {
+      "url": "https://developer.apple.com/documentation/gamecontroller",
+      "kind": "platform_official"
+    },
+    "apple_sandbox": {
+      "url": "https://developer.apple.com/documentation/security/app_sandbox",
+      "kind": "platform_official"
+    },
+    "linux_process_vm_readv": {
+      "url": "https://man7.org/linux/man-pages/man2/process_vm_readv.2.html",
+      "kind": "upstream_manual"
+    },
+    "linux_proc_mem": {
+      "url": "https://man7.org/linux/man-pages/man5/proc_pid_mem.5.html",
+      "kind": "upstream_manual"
+    },
+    "android_telephony_manager": {
+      "url": "https://developer.android.com/reference/android/telephony/TelephonyManager",
+      "kind": "platform_official"
+    },
+    "android_subscription_manager": {
+      "url": "https://developer.android.com/reference/android/telephony/SubscriptionManager",
+      "kind": "platform_official"
+    },
+    "android_subscription_info": {
+      "url": "https://developer.android.com/reference/android/telephony/SubscriptionInfo",
+      "kind": "platform_official"
+    },
+    "android_user_data_ids": {
+      "url": "https://developer.android.com/identity/user-data-ids",
+      "kind": "platform_official"
+    },
+    "android_app_set_id": {
+      "url": "https://developer.android.com/identity/app-set-id",
+      "kind": "platform_official"
+    },
+    "android_android_id": {
+      "url": "https://developer.android.com/reference/android/provider/Settings.Secure#ANDROID_ID",
+      "kind": "platform_official"
+    },
+    "android_bluetooth_mac": {
+      "url": "https://developer.android.com/reference/android/bluetooth/BluetoothDevice#getAddress()",
+      "kind": "platform_official"
+    },
+    "android_wifi_mac_randomization": {
+      "url": "https://source.android.com/docs/core/connect/wifi-mac-randomization-behavior",
+      "kind": "platform_official"
+    },
+    "gsma_imei_database": {
+      "url": "https://www.gsma.com/get-involved/working-groups/terminal-steering-group/imei-database/",
+      "kind": "industry_official"
+    }
+  },
+  "groups": [
+    {
+      "id": "vm_runtime",
+      "title_vi": "VM lifecycle và backend",
+      "purpose": "Vòng đời VM, backend và mức cô lập instance.",
+      "source_ids": [
+        "android_avd",
+        "android_acceleration",
+        "android_emulator_cli",
+        "android_snapshots",
+        "apple_virtualization",
+        "mumu_multi"
+      ],
+      "settings": [
+        {
+          "id": "vm_active_instance_count",
+          "label_vi": "Số VM hoạt động đồng thời",
+          "control_class": "host_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 1,
+            "max": "host_resource_limit",
+            "unit": "VM",
+            "constraints": [
+              "<= host policy after current free-memory check"
+            ]
+          },
+          "default_candidate": 1,
+          "purpose": "Giữ số VM đang chạy trong phiên.",
+          "applicability": "Launcher và scheduler macOS.",
+          "depends_on": "host_resources.host_memory_budget_policy",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable",
+          "notes": "1 là candidate cho máy 18 GB, không phải giới hạn an toàn cố định."
+        },
+        {
+          "id": "vm_runtime_backend",
+          "label_vi": "Backend runtime",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "qemu_android_arm64",
+              "custom_hvf_android",
+              "virtualization_framework_guest"
+            ]
+          },
+          "default_candidate": "qemu_android_arm64",
+          "purpose": "Chọn lớp chạy Android ARM64.",
+          "applicability": "Profile VM mới.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "vm_boot_mode",
+          "label_vi": "Chế độ boot",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "cold_boot",
+              "quick_boot",
+              "restored_snapshot"
+            ]
+          },
+          "default_candidate": "quick_boot",
+          "purpose": "Chọn boot sạch hay khôi phục.",
+          "applicability": "Mỗi lần start VM.",
+          "depends_on": "storage_snapshots.snapshot_mode",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "vm_pause_resume",
+          "label_vi": "Cho phép pause/resume VM",
+          "control_class": "tool_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": true,
+          "purpose": "Tạm dừng và tiếp tục VM.",
+          "applicability": "Runtime có hỗ trợ pause/resume.",
+          "depends_on": "vm_runtime.vm_runtime_backend",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "vm_instance_isolation",
+          "label_vi": "Mức cô lập instance",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "strict",
+              "shared_readonly_artifacts",
+              "developer_shared_state"
+            ]
+          },
+          "default_candidate": "strict",
+          "purpose": "Tách dữ liệu, cổng và quyền giữa instance.",
+          "applicability": "Khi có từ hai VM hoặc clone.",
+          "depends_on": "storage_snapshots.clone_strategy",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "vm_console_mode",
+          "label_vi": "Chế độ console",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "gui",
+              "headless",
+              "debug_console"
+            ]
+          },
+          "default_candidate": "gui",
+          "purpose": "Chọn UI chơi, chạy nền hoặc debug.",
+          "applicability": "Launcher/runtime.",
+          "depends_on": "vm_runtime.vm_runtime_backend",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        }
+      ]
+    },
+    {
+      "id": "host_resources",
+      "title_vi": "CPU, RAM và ngân sách host",
+      "purpose": "Điều phối tài nguyên trên MacBook Pro M3 Pro 18 GB.",
+      "source_ids": [
+        "apple_virtualization",
+        "apple_hypervisor",
+        "android_acceleration",
+        "mumu_multi"
+      ],
+      "settings": [
+        {
+          "id": "host_vcpu_count",
+          "label_vi": "Số vCPU mỗi VM",
+          "control_class": "host_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 1,
+            "max": "host_available_vcpu",
+            "unit": "vCPU",
+            "constraints": [
+              "default candidate 4",
+              "re-evaluate against active VM count"
+            ]
+          },
+          "default_candidate": 4,
+          "purpose": "Cấp CPU cho guest.",
+          "applicability": "Mỗi VM.",
+          "depends_on": "vm_runtime.vm_active_instance_count",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "guest_memory_mib",
+          "label_vi": "RAM guest mỗi VM",
+          "control_class": "host_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 2048,
+            "max": "host_memory_budget_mib",
+            "unit": "MiB",
+            "constraints": [
+              "default candidate 4096",
+              "must leave host headroom"
+            ]
+          },
+          "default_candidate": 4096,
+          "purpose": "Cấp RAM Android guest.",
+          "applicability": "Mỗi VM.",
+          "depends_on": "host_resources.host_memory_budget_policy",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "Không khóa cứng mức tối đa trên host 18 GB."
+        },
+        {
+          "id": "host_memory_budget_policy",
+          "label_vi": "Chính sách ngân sách RAM host",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "auto_free_memory_guard",
+              "manual_budget",
+              "conservative_18gb_profile"
+            ]
+          },
+          "default_candidate": "auto_free_memory_guard",
+          "purpose": "Tính ngân sách theo RAM trống/workload.",
+          "applicability": "Toàn launcher.",
+          "depends_on": "host_resources.guest_memory_mib",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "host_cpu_scheduler_policy",
+          "label_vi": "Scheduler host",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "balanced",
+              "performance_while_focused",
+              "background_efficiency"
+            ]
+          },
+          "default_candidate": "balanced",
+          "purpose": "Cân bằng frame time, nhiệt và pin.",
+          "applicability": "Foreground/background VM.",
+          "depends_on": "vm_runtime.vm_active_instance_count",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "guest_memory_ballooning",
+          "label_vi": "Cho phép ballooning RAM",
+          "control_class": "host_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": true,
+          "purpose": "Thu hồi/cấp RAM động.",
+          "applicability": "Backend có memory balloon.",
+          "depends_on": "host_resources.guest_memory_mib",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "host_power_policy",
+          "label_vi": "Chính sách điện/nhiệt",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "balanced",
+              "plugged_performance",
+              "battery_efficiency"
+            ]
+          },
+          "default_candidate": "balanced",
+          "purpose": "Điều chỉnh ưu tiên hiệu năng/nhiệt.",
+          "applicability": "VM foreground.",
+          "depends_on": "host_resources.host_cpu_scheduler_policy",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "host_free_memory_guard",
+          "label_vi": "Bảo vệ RAM trống",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "auto_os_aware",
+              "warn_then_pause_new_vm",
+              "never_start_if_low"
+            ]
+          },
+          "default_candidate": "auto_os_aware",
+          "purpose": "Ngăn mở thêm VM khi host thiếu RAM.",
+          "applicability": "Trước start/clone.",
+          "depends_on": "host_resources.host_memory_budget_policy",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        }
+      ]
+    },
+    {
+      "id": "android_image_model",
+      "title_vi": "Android image, ABI và model cơ sở",
+      "purpose": "Chọn image có root/debug phù hợp; thuộc tính thực tế phải đọc từ image.",
+      "source_ids": [
+        "android_avd",
+        "android_acceleration",
+        "android_page_sizes",
+        "android_abis",
+        "aosp_build",
+        "aosp_selinux",
+        "aosp_verified_boot",
+        "aosp_compatibility"
+      ],
+      "settings": [
+        {
+          "id": "android_api_level",
+          "label_vi": "Android API level",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              33,
+              34,
+              35
+            ]
+          },
+          "default_candidate": 35,
+          "purpose": "Chọn API target image.",
+          "applicability": "Image mới; LQM cần benchmark.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "API 35 là candidate chưa benchmark."
+        },
+        {
+          "id": "system_image_source",
+          "label_vi": "Nguồn system image",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "aosp_arm64_userdebug",
+              "aosp_arm64_eng",
+              "google_apis_arm64",
+              "google_play_arm64",
+              "vendor_oem_image"
+            ]
+          },
+          "default_candidate": "aosp_arm64_userdebug",
+          "purpose": "Chọn image kiểm soát root hoặc có GMS.",
+          "applicability": "Import/build image.",
+          "depends_on": "android_image_model.android_api_level",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "external_dependency",
+          "notes": "GMS và quyền phân phối là dependency riêng."
+        },
+        {
+          "id": "guest_abi",
+          "label_vi": "ABI guest thực tế",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "arm64-v8a",
+              "unknown",
+              "incompatible"
+            ]
+          },
+          "default_candidate": "arm64-v8a",
+          "purpose": "Hiển thị ABI image thật.",
+          "applicability": "Sau boot; không sửa bằng text.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "guest_page_size",
+          "label_vi": "Page size guest thực tế",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "4KiB",
+              "16KiB",
+              "unknown"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Hiển thị page size kernel/image.",
+          "applicability": "Sau boot; không suy trực tiếp từ host.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "security_patch_level",
+          "label_vi": "Android security patch level",
+          "control_class": "read_only_status",
+          "type": "string",
+          "options_or_range": {
+            "kind": "derived_from_image"
+          },
+          "default_candidate": null,
+          "purpose": "Hiển thị patch level của image.",
+          "applicability": "Sau boot; chỉ đọc.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "kernel_variant",
+          "label_vi": "Biến thể kernel",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "generic_android",
+              "project_debug_kernel",
+              "vendor_kernel"
+            ]
+          },
+          "default_candidate": "project_debug_kernel",
+          "purpose": "Chọn kernel/driver cần cho VM.",
+          "applicability": "Image build.",
+          "depends_on": "vm_runtime.vm_runtime_backend",
+          "hot_change": "image_rebuild",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "root_image_flavor",
+          "label_vi": "Flavor image root",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "userdebug",
+              "eng",
+              "release_signed"
+            ]
+          },
+          "default_candidate": "userdebug",
+          "purpose": "Chọn userdebug/eng có đường root chủ đích.",
+          "applicability": "Image build; release_signed không mặc định cho root.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "selinux_policy_source",
+          "label_vi": "Nguồn SELinux policy",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "project_memory_service_policy",
+              "aosp_default_policy",
+              "vendor_policy"
+            ]
+          },
+          "default_candidate": "project_memory_service_policy",
+          "purpose": "Gắn policy cho memory service.",
+          "applicability": "Image/service build.",
+          "depends_on": "root_memory_access.memory_service_domain",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "verified_boot_state",
+          "label_vi": "Verified Boot state",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "green",
+              "yellow",
+              "orange",
+              "red",
+              "unknown"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Hiển thị boot state thật.",
+          "applicability": "Sau boot; không chỉnh verdict.",
+          "depends_on": "android_image_model.root_image_flavor",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        }
+      ]
+    },
+    {
+      "id": "device_model_profile",
+      "title_vi": "Model máy và simulated profile",
+      "purpose": "Model nhất quán để test API/display/capability, không giả OEM.",
+      "source_ids": [
+        "android_avd",
+        "android_abis",
+        "mumu_multi",
+        "mumu_developer",
+        "play_integrity_verdicts",
+        "android_camera"
+      ],
+      "settings": [
+        {
+          "id": "model_preset",
+          "label_vi": "Model preset mô phỏng",
+          "control_class": "simulated_profile",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "pixel_8_api35_like",
+              "pixel_7a_api34_like",
+              "galaxy_s23_api34_like",
+              "xiaomi_13_api33_like",
+              "generic_tablet_api35",
+              "custom_profile"
+            ]
+          },
+          "default_candidate": "custom_profile",
+          "purpose": "Chọn tập thuộc tính model.",
+          "applicability": "Profile guest; không tạo firmware/chứng nhận.",
+          "depends_on": "android_image_model.android_api_level",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "proposed_implementable",
+          "notes": "Tên model chỉ là simulated profile."
+        },
+        {
+          "id": "device_profile_origin",
+          "label_vi": "Nguồn profile",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "synthetic_profile",
+              "image_derived",
+              "actual_oem_image",
+              "unknown"
+            ]
+          },
+          "default_candidate": "synthetic_profile",
+          "purpose": "Cho biết profile mô phỏng hay image-derived.",
+          "applicability": "Sau load profile/image.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "manufacturer_label",
+          "label_vi": "Nhãn manufacturer mô phỏng",
+          "control_class": "simulated_profile",
+          "type": "string",
+          "options_or_range": {
+            "kind": "derived_or_custom_with_consistency_check",
+            "constraints": [
+              "agree with model_preset unless custom_profile"
+            ]
+          },
+          "default_candidate": "Generic",
+          "purpose": "Nhãn manufacturer cho compatibility test.",
+          "applicability": "Simulated profile; không phải OEM identity.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "brand_label",
+          "label_vi": "Nhãn brand mô phỏng",
+          "control_class": "simulated_profile",
+          "type": "string",
+          "options_or_range": {
+            "kind": "derived_or_custom_with_consistency_check",
+            "constraints": [
+              "agree with model_preset unless custom_profile"
+            ]
+          },
+          "default_candidate": "generic",
+          "purpose": "Nhãn brand nhất quán model.",
+          "applicability": "Simulated profile; không phải certification.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "model_label",
+          "label_vi": "Nhãn model mô phỏng",
+          "control_class": "simulated_profile",
+          "type": "string",
+          "options_or_range": {
+            "kind": "derived_or_custom_with_consistency_check",
+            "constraints": [
+              "agree with model_preset unless custom_profile"
+            ]
+          },
+          "default_candidate": "Custom Android (simulated)",
+          "purpose": "Nhãn model cho compatibility test.",
+          "applicability": "Không phải firmware Pixel thật.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "screen_profile",
+          "label_vi": "Hình học màn hình theo model",
+          "control_class": "simulated_profile",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "phone_20_9",
+              "phone_19_9",
+              "tablet_16_10",
+              "custom_derived"
+            ]
+          },
+          "default_candidate": "custom_derived",
+          "purpose": "Chọn tỷ lệ màn hình/capability.",
+          "applicability": "Cùng display profile.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "device_nickname",
+          "label_vi": "Tên VM",
+          "control_class": "host_setting",
+          "type": "string",
+          "options_or_range": {
+            "kind": "freeform",
+            "constraints": [
+              "non-empty",
+              "unique among profiles"
+            ]
+          },
+          "default_candidate": "LienQuan-Dev",
+          "purpose": "Tên launcher/ADB list.",
+          "applicability": "Metadata host.",
+          "depends_on": "vm_runtime.vm_active_instance_count",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "profile_consistency_check",
+          "label_vi": "Kiểm tra profile nhất quán",
+          "control_class": "tool_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": true,
+          "purpose": "Cảnh báo model/display/capability mâu thuẫn.",
+          "applicability": "Trước boot/trong status.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "per_app_compatibility_profile",
+          "label_vi": "Compatibility profile theo từng app",
+          "control_class": "simulated_profile",
+          "type": "object",
+          "options_or_range": {
+            "kind": "profile_map",
+            "modes": [
+              "inherit_global",
+              "versioned_per_package"
+            ],
+            "object_fields": [
+              "mode",
+              "rules"
+            ],
+            "constraints": [
+              "keys are observed package names",
+              "values reference existing simulated profile IDs",
+              "must not alter read_only trust status"
+            ]
+          },
+          "default_candidate": {
+            "mode": "inherit_global",
+            "rules": []
+          },
+          "purpose": "Cho phép package dùng compatibility profile riêng khi cần, với fallback về model global.",
+          "applicability": "Khi package được launch; không có override thì dùng model_preset.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable",
+          "notes": "Local MuMu observation thấy static app-device-prop config và package mappings; precedence/active values chưa được xác minh và chưa thấy rule cho com.garena.game.kgvn."
+        },
+        {
+          "id": "effective_app_device_profile",
+          "label_vi": "Device profile hiệu lực theo app",
+          "control_class": "read_only_status",
+          "type": "object",
+          "options_or_range": {
+            "kind": "derived_status",
+            "fields": [
+              "package_name",
+              "profile_id",
+              "effective_values",
+              "source",
+              "precedence",
+              "observed_at"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Hiển thị profile và giá trị device hiệu lực sau khi resolve package mapping.",
+          "applicability": "Diagnostics sau khi package chạy.",
+          "depends_on": "device_model_profile.per_app_compatibility_profile",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable",
+          "notes": "Chỉ là diagnostic provenance; không tự tạo OEM identity, attestation hoặc Play Integrity pass."
+        }
+      ]
+    },
+    {
+      "id": "identity_telephony",
+      "title_vi": "IdentityBundle, modem logic và thuê bao guest",
+      "purpose": "Mô hình hóa identity theo logical modem/per-slot record với lifecycle rõ ràng; không lấy ID thật từ máy người dùng và không biến nó thành chứng nhận Google.",
+      "source_ids": [
+        "android_telephony_manager",
+        "android_subscription_manager",
+        "android_subscription_info",
+        "android_user_data_ids",
+        "android_app_set_id",
+        "android_android_id",
+        "android_bluetooth_mac",
+        "android_wifi_mac_randomization",
+        "gsma_imei_database"
+      ],
+      "settings": [
+        {
+          "id": "identity_telephony_bundle",
+          "label_vi": "IdentityBundle / logical modem và SIM records",
+          "control_class": "simulated_profile",
+          "type": "object",
+          "options_or_range": {
+            "kind": "IdentityBundleSpec",
+            "compiled_output_reference": {
+              "kind": "compiled_contract_reference",
+              "type": "IdentityBundle",
+              "owner_structure_id": "S11",
+              "readonly": true,
+              "schema_ref": "architecture/contracts/identity-bundle.schema.json",
+              "descriptor_fields": [
+                "bundle_id",
+                "instance_id",
+                "config_revision"
+              ],
+              "notes": "ProfileCompiler tạo output graph và descriptor từ spec; các descriptor/output fields không phải editable configuration fields."
+            },
+            "record_types": {
+              "bundle_fields": [
+                "identity_epoch",
+                "model_ref",
+                "hardware",
+                "logical_modems",
+                "sim_slots",
+                "sim_profiles",
+                "links",
+                "app_scope_policy",
+                "provenance"
+              ],
+              "compiler_input_policy_fields": [
+                "identity_provider",
+                "slot_subscription_mode",
+                "lifecycle"
+              ],
+              "logical_modem_record_fields": [
+                "modem_id",
+                "imei",
+                "ui_alias",
+                "imeisv",
+                "meid",
+                "tac_evidence",
+                "radio_firmware_version",
+                "radio_capabilities",
+                "identity_provenance"
+              ],
+              "hardware_record_fields": [
+                "serial",
+                "serial_aliases",
+                "hardware_identity_epoch",
+                "source_status"
+              ],
+              "sim_slot_record_fields": [
+                "slot_id",
+                "slot_index",
+                "modem_ref",
+                "port_index",
+                "inserted",
+                "uicc_profile_ref",
+                "subscription_ref",
+                "slot_state"
+              ],
+              "sim_profile_record_fields": [
+                "sim_profile_id",
+                "profile_type",
+                "iccid",
+                "imsi",
+                "msisdn",
+                "mcc",
+                "mnc",
+                "operator_name",
+                "eid",
+                "profile_provenance"
+              ],
+              "subscription_record_fields": [
+                "subscription_id",
+                "slot_ref",
+                "sim_profile_ref",
+                "active",
+                "sim_operator_mccmnc",
+                "network_operator_mccmnc",
+                "default_data_or_sms"
+              ],
+              "link_record_fields": [
+                "link_id",
+                "interface_kind",
+                "guest_mac",
+                "randomization_policy",
+                "host_mac_exposure"
+              ],
+              "app_scope_policy_fields": [
+                "android_id_scope",
+                "android_id_reset_policy",
+                "gaid_policy",
+                "app_set_id_policy",
+                "gsf_android_id_policy",
+                "app_sdk_id_policy"
+              ],
+              "provenance_record_fields": [
+                "field_path",
+                "origin",
+                "source_ref",
+                "format_valid",
+                "allocation_verified"
+              ]
+            },
+            "field_aliases": {
+              "IMEI1": "logical_modems[0].imei",
+              "IMEI2": "logical_modems[1].imei",
+              "sim_state": "sim_slots[].slot_state",
+              "operator": "sim_profiles[].operator_name",
+              "wifi_mac": "links[interface_kind=wifi].guest_mac",
+              "bluetooth_mac": "links[interface_kind=bluetooth].guest_mac"
+            },
+            "enums": {
+              "identity_provider": [
+                "virtual_backend",
+                "image_derived",
+                "external_modem",
+                "unavailable"
+              ],
+              "source_status": [
+                "virtual",
+                "physical_backed",
+                "unknown"
+              ],
+              "slot_subscription_mode": [
+                "single_sim",
+                "dual_sim",
+                "subscription_mapped"
+              ],
+              "imei_input_mode": [
+                "manual",
+                "generated_virtual",
+                "external_provider",
+                "null_until_resolved"
+              ],
+              "identity_provenance": [
+                "generated_virtual",
+                "user_supplied",
+                "verified_allocation",
+                "unknown"
+              ],
+              "profile_type": [
+                "physical_sim_like",
+                "euicc_profile"
+              ],
+              "slot_state": [
+                "empty",
+                "ready",
+                "locked",
+                "disabled",
+                "unknown"
+              ],
+              "link_interface_kind": [
+                "wifi",
+                "bluetooth",
+                "ethernet",
+                "other"
+              ],
+              "randomization_policy": [
+                "stable_instance",
+                "per_network",
+                "per_session",
+                "provider_defined"
+              ],
+              "host_mac_exposure": [
+                "never",
+                "diagnostic_only"
+              ],
+              "android_id_scope": [
+                "signing_key_user_device",
+                "provider_defined",
+                "unavailable"
+              ],
+              "android_id_reset_policy": [
+                "android_framework_semantics",
+                "provider_defined",
+                "unavailable"
+              ]
+            },
+            "field_controls": [
+              {
+                "path": "hardware.serial",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart",
+                "requires": [
+                  "explicit_IdentityChangePlan",
+                  "new_identity_epoch",
+                  "guest_stopped",
+                  "reboot_before_expose"
+                ]
+              },
+              {
+                "path": "logical_modems[].imei",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart",
+                "requires": [
+                  "explicit_IdentityChangePlan",
+                  "new_identity_epoch",
+                  "guest_stopped",
+                  "reboot_before_expose"
+                ]
+              },
+              {
+                "path": "logical_modems[].imeisv",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart",
+                "requires": [
+                  "explicit_IdentityChangePlan",
+                  "new_identity_epoch",
+                  "guest_stopped",
+                  "reboot_before_expose"
+                ]
+              },
+              {
+                "path": "logical_modems[].ui_alias",
+                "input_modes": [
+                  "derived",
+                  "read_only"
+                ],
+                "mutability": "derived",
+                "apply_phase": "readonly"
+              },
+              {
+                "path": "logical_modems[].tac_evidence",
+                "input_modes": [
+                  "read_only"
+                ],
+                "mutability": "read_only",
+                "apply_phase": "readonly"
+              },
+              {
+                "path": "slot_subscription_mode",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "sim_slots[].slot_state",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "read_only"
+                ],
+                "mutability": "live_or_read_only_by_backend",
+                "apply_phase": "runtime"
+              },
+              {
+                "path": "sim_slots[].subscription_ref",
+                "input_modes": [
+                  "read_only"
+                ],
+                "mutability": "derived",
+                "apply_phase": "readonly"
+              },
+              {
+                "path": "sim_profiles[].iccid",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "sim_profiles[].imsi",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "sim_profiles[].msisdn",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "sim_profiles[].mcc",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "sim_profiles[].mnc",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "sim_profiles[].operator_name",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "external_provider",
+                  "null_until_resolved"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "links[interface_kind=wifi].guest_mac",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "read_only"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "links[interface_kind=wifi].randomization_policy",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "provider_defined"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "links[interface_kind=bluetooth].guest_mac",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "read_only"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "links[interface_kind=bluetooth].randomization_policy",
+                "input_modes": [
+                  "manual",
+                  "generated_virtual",
+                  "provider_defined"
+                ],
+                "mutability": "stopped_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "app_scope_policy.android_id_scope",
+                "input_modes": [
+                  "policy_select"
+                ],
+                "mutability": "policy_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "app_scope_policy.android_id_reset_policy",
+                "input_modes": [
+                  "policy_select"
+                ],
+                "mutability": "policy_only",
+                "apply_phase": "restart"
+              },
+              {
+                "path": "app_scope_policy.gaid_policy",
+                "input_modes": [
+                  "read_only",
+                  "provider_defined"
+                ],
+                "mutability": "read_only",
+                "apply_phase": "readonly"
+              },
+              {
+                "path": "app_scope_policy.app_set_id_policy",
+                "input_modes": [
+                  "read_only",
+                  "provider_defined"
+                ],
+                "mutability": "read_only",
+                "apply_phase": "readonly"
+              },
+              {
+                "path": "app_scope_policy.gsf_android_id_policy",
+                "input_modes": [
+                  "read_only",
+                  "provider_defined"
+                ],
+                "mutability": "read_only",
+                "apply_phase": "readonly"
+              },
+              {
+                "path": "app_scope_policy.app_sdk_id_policy",
+                "input_modes": [
+                  "read_only",
+                  "provider_defined"
+                ],
+                "mutability": "read_only",
+                "apply_phase": "readonly"
+              },
+              {
+                "path": "provenance[]",
+                "input_modes": [
+                  "read_only"
+                ],
+                "mutability": "read_only",
+                "apply_phase": "readonly"
+              }
+            ],
+            "field_input_policy_schema": {
+              "key_semantics": "Resolved record paths use concrete indexes such as logical_modems[0].imei; sim_profiles[new].* supplies defaults for a newly created SIM record.",
+              "fields": [
+                "mode",
+                "source_ref",
+                "stability",
+                "nullable"
+              ],
+              "modes": [
+                "manual",
+                "generated_virtual",
+                "external_provider",
+                "null_until_resolved",
+                "read_only"
+              ],
+              "stability_values": [
+                "identity_epoch",
+                "identity_epoch_and_image_revision",
+                "profile_ref",
+                "provider_defined",
+                "framework_defined",
+                "not_applicable"
+              ],
+              "generation_rule": "generated_virtual values derive from identity_seed_ref and declared epoch/revision; they do not randomize on every boot."
+            },
+            "validation": [
+              "manual and generated_virtual IMEI values must be exactly 15 ASCII digits with TAC 8 + serial 6 + check digit 1 and pass Luhn before compile",
+              "IMEI1 and IMEI2 are UI aliases of logical_modems[0].imei and logical_modems[1].imei; they are not SIM identity values",
+              "IMEISV, when present, is 16 digits with 14 IMEI-base digits plus SVN 00-98; 99 is reserved",
+              "ICCID/IMSI/MSISDN/MCC/MNC/operator_name live in sim_profiles; slot_state/subscription_id remain graph/framework fields",
+              "format-valid is not GSMA allocation-verified; tac_evidence and provenance stay explicit",
+              "host NIC MAC is outside this bundle; guest link MAC policy is per interface",
+              "Android ID scope is signing key + Android user + device; provider IDs stay observations and are never written back into hardware fields"
+            ],
+            "change_policy": {
+              "stage_when": "guest_stopped",
+              "apply_at": "identity_change_plan_then_reboot",
+              "persistent_across": "normal_reboot_and_same_device_snapshot_restore",
+              "same_device_factory_reset": "keep_equipment_imei_and_serial_reset_guest_userdata_and_provider_scoped_ids",
+              "new_device_clone": "new_identity_epoch_and_identity_bundle",
+              "identity_edit_requires": [
+                "explicit_IdentityChangePlan",
+                "new_identity_epoch",
+                "guest_stopped",
+                "reboot_before_expose"
+              ]
+            }
+          },
+          "default_candidate": {
+            "identity_epoch": 1,
+            "identity_provider": "virtual_backend",
+            "slot_subscription_mode": "single_sim",
+            "model_ref": {
+              "profile_id": "custom_profile",
+              "source": "device_model_profile"
+            },
+            "hardware": {
+              "serial": null,
+              "serial_aliases": [],
+              "hardware_identity_epoch": 1,
+              "source_status": "virtual"
+            },
+            "logical_modems": [
+              {
+                "modem_id": "modem0",
+                "imei": null,
+                "ui_alias": "IMEI1",
+                "imeisv": null,
+                "meid": null,
+                "tac_evidence": null,
+                "radio_firmware_version": null,
+                "radio_capabilities": {
+                  "gsm": false,
+                  "lte": false,
+                  "five_g": false,
+                  "cdma": false,
+                  "voice": false,
+                  "sms": false,
+                  "ims": false
+                },
+                "identity_provenance": "unknown"
+              }
+            ],
+            "sim_slots": [
+              {
+                "slot_id": "slot0",
+                "modem_ref": "modem0",
+                "port_index": null,
+                "inserted": false,
+                "uicc_profile_ref": null,
+                "subscription_ref": null,
+                "slot_state": "empty",
+                "slot_index": 0
+              }
+            ],
+            "sim_profiles": [],
+            "links": [
+              {
+                "link_id": "wifi0",
+                "interface_kind": "wifi",
+                "guest_mac": null,
+                "randomization_policy": "stable_instance",
+                "host_mac_exposure": "never"
+              },
+              {
+                "link_id": "bluetooth0",
+                "interface_kind": "bluetooth",
+                "guest_mac": null,
+                "randomization_policy": "stable_instance",
+                "host_mac_exposure": "never"
+              }
+            ],
+            "app_scope_policy": {
+              "android_id_scope": "signing_key_user_device",
+              "android_id_reset_policy": "android_framework_semantics",
+              "gaid_policy": "provider_observation",
+              "app_set_id_policy": "provider_observation",
+              "gsf_android_id_policy": "provider_observation",
+              "app_sdk_id_policy": "provider_observation"
+            },
+            "provenance": [],
+            "field_input_policies": {
+              "hardware.serial": {
+                "mode": "generated_virtual",
+                "source_ref": "identity_seed_ref",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "logical_modems[0].imei": {
+                "mode": "generated_virtual",
+                "source_ref": "identity_seed_ref",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "logical_modems[0].imeisv": {
+                "mode": "generated_virtual",
+                "source_ref": "identity_seed_ref+image_revision",
+                "stability": "identity_epoch_and_image_revision",
+                "nullable": true
+              },
+              "logical_modems[0].meid": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "sim_slots[0].slot_state": {
+                "mode": "manual",
+                "source_ref": "identity_change_plan",
+                "stability": "identity_epoch",
+                "nullable": false
+              },
+              "sim_slots[0].subscription_ref": {
+                "mode": "read_only",
+                "source_ref": "framework_subscription_manager",
+                "stability": "framework_defined",
+                "nullable": true
+              },
+              "sim_profiles[new].iccid": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].imsi": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].msisdn": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].mcc": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].mnc": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "sim_profiles[new].operator_name": {
+                "mode": "null_until_resolved",
+                "source_ref": null,
+                "stability": "profile_ref",
+                "nullable": true
+              },
+              "links[0].guest_mac": {
+                "mode": "null_until_resolved",
+                "source_ref": "virtual_link_backend",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "links[0].randomization_policy": {
+                "mode": "manual",
+                "source_ref": "identity_change_plan",
+                "stability": "provider_defined",
+                "nullable": false
+              },
+              "links[1].guest_mac": {
+                "mode": "null_until_resolved",
+                "source_ref": "virtual_link_backend",
+                "stability": "identity_epoch",
+                "nullable": true
+              },
+              "links[1].randomization_policy": {
+                "mode": "manual",
+                "source_ref": "identity_change_plan",
+                "stability": "provider_defined",
+                "nullable": false
+              },
+              "app_scope_policy.android_id_scope": {
+                "mode": "manual",
+                "source_ref": "android_framework_settings_provider",
+                "stability": "framework_defined",
+                "nullable": false
+              },
+              "app_scope_policy.android_id_reset_policy": {
+                "mode": "manual",
+                "source_ref": "android_framework_settings_provider",
+                "stability": "framework_defined",
+                "nullable": false
+              },
+              "app_scope_policy.gaid_policy": {
+                "mode": "external_provider",
+                "source_ref": "gms_or_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              },
+              "app_scope_policy.app_set_id_policy": {
+                "mode": "external_provider",
+                "source_ref": "gms_or_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              },
+              "app_scope_policy.gsf_android_id_policy": {
+                "mode": "external_provider",
+                "source_ref": "gms_or_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              },
+              "app_scope_policy.app_sdk_id_policy": {
+                "mode": "external_provider",
+                "source_ref": "app_or_sdk_provider",
+                "stability": "provider_defined",
+                "nullable": true
+              }
+            },
+            "lifecycle": {
+              "normal_reboot": "preserve_identity_and_app_scope",
+              "same_device_factory_reset": "keep_equipment_identity_reset_guest_userdata_scoped_ids",
+              "clone_new_device": "new_identity_epoch_and_identity_bundle",
+              "snapshot_restore_same_device": "restore_identity_and_userdata_state",
+              "identity_change": "new_identity_epoch_reboot_required"
+            }
+          },
+          "purpose": "Cho phép user chọn manual test fixture hoặc generated virtual identity có format/Luhn/provenance trong canonical graph; thay đổi stage khi guest dừng, dùng IdentityChangePlan + reboot, giữ equipment IMEI/serial qua normal reboot và same-device factory reset, đồng thời reset guest userdata/provider-scoped IDs theo Android lifecycle.",
+          "applicability": "Guest telephony/identity services và compiler của image; có thể thiếu khi không có modem/provider.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "IMEI/IMEISV/thuê bao để null cho tới khi compiler/provider resolve; đây là test identity có provenance, không phải TAC/certification, telecom service thật hoặc hardware-backed attestation. IMEI1/IMEI2 chỉ là alias UI theo logical_modems order; factory reset cùng thiết bị giữ equipment IMEI/serial và reset userdata/provider scope. field_input_policies được lưu cùng spec; compiler phát primitive values + provenance từ seed/epoch ổn định, không random mỗi boot; compiled descriptor chỉ đọc."
+        },
+        {
+          "id": "external_identifier_status",
+          "label_vi": "Trạng thái identifier từ provider bên ngoài",
+          "control_class": "read_only_status",
+          "type": "object",
+          "options_or_range": {
+            "kind": "derived_status",
+            "fields": [
+              "android_id_ssaid",
+              "gsf_android_id",
+              "app_set_id",
+              "gaid",
+              "app_sdk_id",
+              "identifier_kind",
+              "provider",
+              "scope",
+              "api_surface",
+              "caller_context",
+              "permission_state",
+              "availability",
+              "privacy_state",
+              "reset_triggers",
+              "session"
+            ],
+            "provider_variants": [
+              "guest_framework",
+              "gms_play_services",
+              "app_or_sdk_provider",
+              "unavailable"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Báo cáo SSAID, GSF Android ID, App Set ID, GAID/Advertising ID và app SDK/FID theo provider/scope; phân biệt giá trị read-only với IdentityBundle hardware.",
+          "applicability": "Telemetry sau khi guest/app/provider truy vấn; AOSP hoặc GMS chưa được cấp có thể trả unavailable.",
+          "depends_on": "identity_telephony.identity_telephony_bundle",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency",
+          "notes": "Không cho sửa tay hoặc nối GAID/App Set ID/FID với identifier bền vững; GSF Android ID chỉ là tùy chọn provider observation và không phải Play Integrity verdict. Baseline API32 dùng GMS AdvertisingIdClient/AppSetIdClient khi có provider; absent trả unavailable/unknown."
+        }
+      ]
+    },
+    {
+      "id": "root_memory_access",
+      "title_vi": "Root và đọc process memory cùng session",
+      "purpose": "Root có chủ đích và memory service chỉ đọc, bounded, có audit.",
+      "source_ids": [
+        "android_avd",
+        "aosp_build",
+        "aosp_selinux",
+        "aosp_selinux_validate",
+        "linux_process_vm_readv",
+        "linux_proc_mem",
+        "android_adb",
+        "mumu_developer"
+      ],
+      "settings": [
+        {
+          "id": "root_mode",
+          "label_vi": "Root guest",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "enabled",
+              "disabled"
+            ]
+          },
+          "default_candidate": "enabled",
+          "purpose": "Bật root cho game session và memory service.",
+          "applicability": "Image/profile; không tách session.",
+          "depends_on": "android_image_model.root_image_flavor",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "adbd_privilege",
+          "label_vi": "Quyền adbd",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "root",
+              "shell"
+            ]
+          },
+          "default_candidate": "root",
+          "purpose": "Cho phép ADB root trong userdebug/eng.",
+          "applicability": "adbd/image.",
+          "depends_on": "root_memory_access.root_mode",
+          "hot_change": "service_restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "su_interface",
+          "label_vi": "Giao diện su",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "explicit_root_service",
+              "app_grant_prompt"
+            ]
+          },
+          "default_candidate": "explicit_root_service",
+          "purpose": "Cấp root cho service được chọn.",
+          "applicability": "Guest service/policy.",
+          "depends_on": "root_memory_access.root_mode",
+          "hot_change": "service_restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "selinux_enforcement",
+          "label_vi": "SELinux enforcement",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "enforcing",
+              "permissive_dev_only"
+            ]
+          },
+          "default_candidate": "enforcing",
+          "purpose": "Giữ policy enforcing; permissive chỉ bring-up.",
+          "applicability": "Toàn guest; không âm thầm permissive.",
+          "depends_on": "android_image_model.selinux_policy_source",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "Root vẫn bị SELinux; permissive không dành cho production."
+        },
+        {
+          "id": "memory_service_enabled",
+          "label_vi": "Memory service bật",
+          "control_class": "guest_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": true,
+          "purpose": "Bật privileged service đọc process memory cùng session.",
+          "applicability": "Trước mở app/game.",
+          "depends_on": "root_memory_access.root_mode",
+          "hot_change": "service_restart",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_service_domain",
+          "label_vi": "SELinux domain memory service",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "dedicated_memory_reader_domain",
+              "root_shell_domain"
+            ]
+          },
+          "default_candidate": "dedicated_memory_reader_domain",
+          "purpose": "Giới hạn service bằng domain riêng.",
+          "applicability": "SELinux/image build.",
+          "depends_on": "root_memory_access.selinux_enforcement",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "memory_target_process_selection",
+          "label_vi": "Cách chọn process",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "package_name",
+              "pid",
+              "foreground_pid",
+              "uid"
+            ]
+          },
+          "default_candidate": "package_name",
+          "purpose": "Chọn đúng process để tránh đọc nhầm.",
+          "applicability": "Memory tool.",
+          "depends_on": "root_memory_access.memory_service_enabled",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_read_method",
+          "label_vi": "Phương thức đọc",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "process_vm_readv",
+              "proc_pid_mem",
+              "fallback_both"
+            ]
+          },
+          "default_candidate": "fallback_both",
+          "purpose": "Chọn API read phù hợp policy/kernel.",
+          "applicability": "Memory service.",
+          "depends_on": "root_memory_access.memory_service_domain",
+          "hot_change": "service_restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "memory_region_filter",
+          "label_vi": "Bộ lọc region",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "readable_private",
+              "readable_all_mapped",
+              "heap_stack_modules_only",
+              "custom_maps_filter"
+            ]
+          },
+          "default_candidate": "readable_private",
+          "purpose": "Giới hạn scan/dump theo maps/quyền read.",
+          "applicability": "Process virtual memory.",
+          "depends_on": "root_memory_access.memory_target_process_selection",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_scan_budget",
+          "label_vi": "Ngân sách scan",
+          "control_class": "tool_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 64,
+            "max": 2048,
+            "unit": "MiB",
+            "constraints": [
+              "<= guest_memory_mib",
+              "<= host scan budget"
+            ]
+          },
+          "default_candidate": 256,
+          "purpose": "Tổng dung lượng bytes được phép đọc trong mỗi lần scan; không phải kích thước một chunk.",
+          "applicability": "Scan/dump; không giới hạn tổng guest.",
+          "depends_on": "root_memory_access.memory_region_filter",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_scan_rate_limit",
+          "label_vi": "Giới hạn tốc độ scan",
+          "control_class": "tool_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 1,
+            "max": 64,
+            "unit": "MiB/s",
+            "constraints": [
+              "applies to aggregate scan reads",
+              "must yield to foreground VM scheduling"
+            ]
+          },
+          "default_candidate": 8,
+          "purpose": "Giảm tranh chấp memory bandwidth khi vừa scan vừa chơi.",
+          "applicability": "Scan/dump/watch; candidate chưa benchmark.",
+          "depends_on": "root_memory_access.memory_scan_budget",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable",
+          "notes": "8 MiB/s là mức khởi đầu bảo thủ, không phải cam kết hiệu năng."
+        },
+        {
+          "id": "memory_scan_time_slice",
+          "label_vi": "Time slice tối đa mỗi lượt scan",
+          "control_class": "tool_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 10,
+            "max": 1000,
+            "unit": "ms",
+            "constraints": [
+              "scheduler may yield before the limit",
+              "must remain below the configured session responsiveness budget"
+            ]
+          },
+          "default_candidate": 50,
+          "purpose": "Chia scan thành lượt ngắn thay vì burst 256 MiB.",
+          "applicability": "Scan/dump/watch.",
+          "depends_on": "root_memory_access.memory_scan_rate_limit",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_scan_backpressure_policy",
+          "label_vi": "Backpressure khi game foreground",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "yield_to_game",
+              "pause_scan_on_overrun",
+              "bounded_queue"
+            ]
+          },
+          "default_candidate": "yield_to_game",
+          "purpose": "Ưu tiên frame/input của game khi scan chạm ngân sách thời gian.",
+          "applicability": "Scan/dump/watch trong foreground session.",
+          "depends_on": "root_memory_access.memory_scan_time_slice",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_chunk_size",
+          "label_vi": "Kích thước chunk",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "64KiB",
+              "256KiB",
+              "1MiB"
+            ]
+          },
+          "default_candidate": "256KiB",
+          "purpose": "Điều chỉnh throughput/partial read.",
+          "applicability": "Process read.",
+          "depends_on": "root_memory_access.memory_read_method",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_partial_read_policy",
+          "label_vi": "Xử lý partial read",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "report_and_continue",
+              "fail_region",
+              "zero_fill_for_export"
+            ]
+          },
+          "default_candidate": "report_and_continue",
+          "purpose": "Ghi nhận vùng lỗi, không giả dữ liệu đầy đủ.",
+          "applicability": "Scan/dump.",
+          "depends_on": "root_memory_access.memory_read_method",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_consistency_policy",
+          "label_vi": "Memory consistency",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "best_effort",
+              "double_sample_same_region",
+              "stop_on_maps_change"
+            ]
+          },
+          "default_candidate": "double_sample_same_region",
+          "purpose": "Phát hiện region đổi khi đọc.",
+          "applicability": "Read/dump/watch.",
+          "depends_on": "root_memory_access.memory_region_filter",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "Double read chỉ là phát hiện race best-effort; không tạo snapshot nguyên tử cho object hoặc region thay đổi đồng thời."
+        },
+        {
+          "id": "memory_watch_interval",
+          "label_vi": "Chu kỳ watch",
+          "control_class": "tool_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 50,
+            "max": 10000,
+            "unit": "ms",
+            "constraints": [
+              ">= scheduler tick"
+            ]
+          },
+          "default_candidate": 250,
+          "purpose": "Theo dõi địa chỉ đã chọn.",
+          "applicability": "Watch tool.",
+          "depends_on": "root_memory_access.memory_consistency_policy",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_watch_target_limit",
+          "label_vi": "Số địa chỉ watch",
+          "control_class": "tool_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 1,
+            "max": 10000,
+            "unit": "targets",
+            "constraints": [
+              "bounded by host/UI"
+            ]
+          },
+          "default_candidate": 256,
+          "purpose": "Giới hạn target để tránh load vô hạn.",
+          "applicability": "Watch tool.",
+          "depends_on": "root_memory_access.memory_watch_interval",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_dump_format",
+          "label_vi": "Định dạng dump",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "raw_with_manifest",
+              "raw_only",
+              "compressed_zstd"
+            ]
+          },
+          "default_candidate": "raw_with_manifest",
+          "purpose": "Xuất bytes kèm maps/PID/time/lỗi.",
+          "applicability": "Dump host.",
+          "depends_on": "root_memory_access.memory_partial_read_policy",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "memory_write_or_injection",
+          "label_vi": "Write/injection process memory",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "blocked"
+            ]
+          },
+          "default_candidate": "blocked",
+          "purpose": "Memory tooling chỉ read-only.",
+          "applicability": "Mọi profile/session.",
+          "depends_on": "root_memory_access.memory_service_enabled",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "unsupported",
+          "notes": "Không có write, code injection hoặc hook API."
+        }
+      ]
+    },
+    {
+      "id": "play_integrity_status",
+      "title_vi": "Play Integrity, license, patch và attestation",
+      "purpose": "Tín hiệu trust chỉ đọc, có provenance; không chỉnh verdict.",
+      "source_ids": [
+        "play_integrity_overview",
+        "play_integrity_verdicts",
+        "play_protect_certification",
+        "android_key_attestation",
+        "widevine",
+        "android_avd",
+        "aosp_compatibility"
+      ],
+      "settings": [
+        {
+          "id": "gms_distribution_mode",
+          "label_vi": "Chế độ Google services",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "licensed_google_play",
+              "google_apis_developer_image",
+              "aosp_no_gms"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Chọn image/GMS path cho Play Store/Integrity.",
+          "applicability": "Image; license/redistribution external.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "external_dependency",
+          "notes": "Rooted debug image và licensed Play trust có thể xung đột; phải hiển thị status thật."
+        },
+        {
+          "id": "play_integrity_probe",
+          "label_vi": "Probe Play Integrity read-only",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "standard_api_read_only",
+              "classic_api_read_only"
+            ]
+          },
+          "default_candidate": "standard_api_read_only",
+          "purpose": "Ghi nhận token/verdict qua flow hợp lệ.",
+          "applicability": "Dev tooling; cần project/server verification.",
+          "depends_on": "play_integrity_status.gms_distribution_mode",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "integrity_verdict_capture",
+          "label_vi": "Payload verdict xác minh",
+          "control_class": "read_only_status",
+          "type": "object",
+          "options_or_range": {
+            "kind": "derived_status",
+            "fields": [
+              "requestDetails",
+              "appIntegrity",
+              "deviceIntegrity",
+              "accountDetails",
+              "environmentDetails"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Hiển thị payload sau server/probe verify.",
+          "applicability": "Request cụ thể; null nếu chưa có.",
+          "depends_on": "play_integrity_status.play_integrity_probe",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "device_recognition_verdict",
+          "label_vi": "Device recognition verdict",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "MEETS_DEVICE_INTEGRITY",
+              "MEETS_BASIC_INTEGRITY",
+              "MEETS_VIRTUAL_INTEGRITY",
+              "blank",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị label Google trả về.",
+          "applicability": "Request có deviceIntegrity.",
+          "depends_on": "play_integrity_status.integrity_verdict_capture",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency",
+          "notes": "VIRTUAL có ngữ cảnh Google Play Games on PC; không tự bật cho emulator."
+        },
+        {
+          "id": "app_recognition_verdict",
+          "label_vi": "App recognition verdict",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "PLAY_RECOGNIZED",
+              "UNRECOGNIZED_VERSION",
+              "UNEVALUATED",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị app có được Play nhận diện.",
+          "applicability": "App/request cụ thể.",
+          "depends_on": "play_integrity_status.gms_distribution_mode",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "app_license_verdict",
+          "label_vi": "App license verdict",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "LICENSED",
+              "UNLICENSED",
+              "UNEVALUATED",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị entitlement từ Google.",
+          "applicability": "User/app cụ thể.",
+          "depends_on": "play_integrity_status.gms_distribution_mode",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "play_protect_certification",
+          "label_vi": "Play Protect certification",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "certified",
+              "not_certified",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị certification quan sát được.",
+          "applicability": "Guest/Play Store status.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "hardware_key_attestation_status",
+          "label_vi": "Hardware key attestation",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "verified",
+              "unavailable",
+              "failed",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị chain/security level nếu query thật.",
+          "applicability": "Keystore request.",
+          "depends_on": "android_image_model.verified_boot_state",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "widevine_security_level",
+          "label_vi": "Widevine security level",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "L1",
+              "L3",
+              "unavailable",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị DRM level nếu query/license trả về.",
+          "applicability": "Guest/GMS/DRM stack.",
+          "depends_on": "play_integrity_status.gms_distribution_mode",
+          "hot_change": "readonly",
+          "priority": "P1",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "garena_lienquan_acceptance",
+          "label_vi": "Garena Liên Quân acceptance",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "accepted",
+              "rejected",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Ghi nhận kết quả publisher/session thực tế.",
+          "applicability": "App/version/server thật.",
+          "depends_on": "play_integrity_status.integrity_verdict_capture",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency",
+          "notes": "Probe nội bộ không được gắn nhãn verdict của Garena."
+        }
+      ]
+    },
+    {
+      "id": "graphics_rendering",
+      "title_vi": "GPU, GLES/Vulkan và frame pacing",
+      "purpose": "Tách renderer, FPS request và FPS game quan sát được.",
+      "source_ids": [
+        "android_acceleration",
+        "android_emulator_cli",
+        "apple_metal",
+        "mumu_graphics"
+      ],
+      "settings": [
+        {
+          "id": "graphics_backend",
+          "label_vi": "Graphics backend",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "auto",
+              "gfxstream",
+              "angle_moltenvk",
+              "swiftshader",
+              "software_fallback"
+            ]
+          },
+          "default_candidate": "auto",
+          "purpose": "Chọn đường render guest-to-Mac.",
+          "applicability": "Mỗi VM; cần benchmark.",
+          "depends_on": "vm_runtime.vm_runtime_backend",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "Gfxstream/ANGLE/MoltenVK là candidate paths, không ngụ ý tích hợp hoàn chỉnh."
+        },
+        {
+          "id": "gles_api_level",
+          "label_vi": "GLES API capability",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "3.0",
+              "3.1",
+              "3.2"
+            ]
+          },
+          "default_candidate": "3.2",
+          "purpose": "Chọn GLES capability khai báo.",
+          "applicability": "Image/renderer tương ứng.",
+          "depends_on": "graphics_rendering.graphics_backend",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "vulkan_path",
+          "label_vi": "Vulkan path",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "gfxstream_vulkan",
+              "moltenvk_host",
+              "auto"
+            ]
+          },
+          "default_candidate": "auto",
+          "purpose": "Chọn Vulkan transport nếu hỗ trợ.",
+          "applicability": "Image/renderer.",
+          "depends_on": "graphics_rendering.graphics_backend",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "render_scale",
+          "label_vi": "Render scale",
+          "control_class": "host_setting",
+          "type": "number",
+          "options_or_range": {
+            "kind": "range",
+            "min": 0.5,
+            "max": 2,
+            "step": "coarse_supported_values",
+            "unit": "multiplier",
+            "constraints": [
+              "clamp to backend-supported values"
+            ]
+          },
+          "default_candidate": 1,
+          "purpose": "Đổi render nội bộ với UI resolution.",
+          "applicability": "Surface render.",
+          "depends_on": "display_window.guest_resolution",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "shader_cache_policy",
+          "label_vi": "Shader cache",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "persistent",
+              "session_only",
+              "disabled"
+            ]
+          },
+          "default_candidate": "persistent",
+          "purpose": "Giảm compile stutter.",
+          "applicability": "Renderer/cache dir.",
+          "depends_on": "graphics_rendering.graphics_backend",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "frame_pacing_target",
+          "label_vi": "FPS request/frame pacing",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              30,
+              60,
+              90,
+              120,
+              144,
+              "custom"
+            ]
+          },
+          "default_candidate": 60,
+          "purpose": "Yêu cầu pacing; không ép game quảng cáo FPS.",
+          "applicability": "Surface/scheduler.",
+          "depends_on": "graphics_rendering.graphics_backend",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "Requested target khác FPS game thực tế."
+        },
+        {
+          "id": "game_reported_fps_status",
+          "label_vi": "FPS game báo cáo",
+          "control_class": "read_only_status",
+          "type": "object",
+          "options_or_range": {
+            "kind": "derived_status",
+            "fields": [
+              "reported_fps",
+              "source",
+              "sample_window",
+              "app_version"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Hiển thị FPS game/overlay báo cáo.",
+          "applicability": "App/session sau đo.",
+          "depends_on": "graphics_rendering.frame_pacing_target",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "force_fps_unlock",
+          "label_vi": "Force unlock FPS",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "blocked"
+            ]
+          },
+          "default_candidate": "blocked",
+          "purpose": "Chặn sửa APK/hook/force unlock.",
+          "applicability": "Mọi game profile.",
+          "depends_on": "graphics_rendering.frame_pacing_target",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "unsupported"
+        }
+      ]
+    },
+    {
+      "id": "display_window",
+      "title_vi": "Display, DPI và cửa sổ macOS",
+      "purpose": "Màn hình guest và presentation Retina.",
+      "source_ids": [
+        "android_emulator_cli",
+        "mumu_multi",
+        "mumu_gestures",
+        "apple_virtualization"
+      ],
+      "settings": [
+        {
+          "id": "guest_resolution",
+          "label_vi": "Độ phân giải guest",
+          "control_class": "guest_setting",
+          "type": "object",
+          "options_or_range": {
+            "kind": "preset_or_pair",
+            "presets": [
+              "1280x720",
+              "1600x900",
+              "1920x1080",
+              "custom"
+            ],
+            "constraints": [
+              "custom preserves supported aspect ratio"
+            ]
+          },
+          "default_candidate": {
+            "width": 1600,
+            "height": 900
+          },
+          "purpose": "Độ phân giải chơi candidate.",
+          "applicability": "Android display surface.",
+          "depends_on": "device_model_profile.screen_profile",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "guest_dpi",
+          "label_vi": "DPI guest",
+          "control_class": "guest_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 120,
+            "max": 560,
+            "unit": "dpi",
+            "constraints": [
+              "supported by image/display service"
+            ]
+          },
+          "default_candidate": 320,
+          "purpose": "Mật độ UI/touch coordinates.",
+          "applicability": "Android display.",
+          "depends_on": "display_window.guest_resolution",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "guest_orientation",
+          "label_vi": "Orientation",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "landscape",
+              "portrait",
+              "auto"
+            ]
+          },
+          "default_candidate": "landscape",
+          "purpose": "Hướng chính cho Liên Quân.",
+          "applicability": "Guest/window.",
+          "depends_on": "display_window.guest_resolution",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "window_mode",
+          "label_vi": "Window mode",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "windowed",
+              "fullscreen",
+              "borderless_fullscreen"
+            ]
+          },
+          "default_candidate": "windowed",
+          "purpose": "Cửa sổ hoặc full screen macOS.",
+          "applicability": "Host window.",
+          "depends_on": "display_window.guest_resolution",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "retina_scale",
+          "label_vi": "Retina scale",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "1x",
+              "2x",
+              "match_host"
+            ]
+          },
+          "default_candidate": "match_host",
+          "purpose": "Giữ pixel density trên Retina.",
+          "applicability": "Host presentation.",
+          "depends_on": "display_window.window_mode",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        }
+      ]
+    },
+    {
+      "id": "controls_mapping",
+      "title_vi": "Input mapping cho MOBA",
+      "purpose": "Press/release, cancel-aim, multi-touch và gamepad.",
+      "source_ids": [
+        "android_input",
+        "android_game_controller",
+        "mumu_mapping",
+        "mumu_gestures",
+        "apple_gamecontroller"
+      ],
+      "settings": [
+        {
+          "id": "mapping_profile",
+          "label_vi": "Mapping profile",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "lienquan_vn_default",
+              "generic_moba",
+              "custom"
+            ]
+          },
+          "default_candidate": "lienquan_vn_default",
+          "purpose": "Bộ mapping ban đầu.",
+          "applicability": "App profile; user chỉnh.",
+          "depends_on": "display_window.guest_resolution",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "left_stick_mapping",
+          "label_vi": "Mapping joystick trái",
+          "control_class": "tool_setting",
+          "type": "object",
+          "options_or_range": {
+            "kind": "gesture_mapping",
+            "fields": [
+              "center",
+              "radius",
+              "deadzone",
+              "touch_slot"
+            ]
+          },
+          "default_candidate": {
+            "preset_id": "lienquan_vn_default",
+            "source": "proposed_mapping_asset",
+            "revision": "unimplemented"
+          },
+          "purpose": "Map WASD/left stick thành touch joystick.",
+          "applicability": "Landscape touch surface.",
+          "depends_on": "controls_mapping.mapping_profile",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "Preset reference là design-only; mapping asset chưa implement và cần hiệu chỉnh theo surface thực tế."
+        },
+        {
+          "id": "right_stick_aim_mapping",
+          "label_vi": "Mapping aim/skill phải",
+          "control_class": "tool_setting",
+          "type": "object",
+          "options_or_range": {
+            "kind": "gesture_mapping",
+            "fields": [
+              "center",
+              "radius",
+              "sensitivity",
+              "touch_slot"
+            ]
+          },
+          "default_candidate": {
+            "preset_id": "lienquan_vn_default",
+            "source": "proposed_mapping_asset",
+            "revision": "unimplemented"
+          },
+          "purpose": "Map chuột/gamepad thành vùng aim.",
+          "applicability": "Pointer capture.",
+          "depends_on": "controls_mapping.mapping_profile",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "integration_required",
+          "notes": "Preset reference là design-only; mapping asset chưa implement và cần hiệu chỉnh theo surface thực tế."
+        },
+        {
+          "id": "press_release_semantics",
+          "label_vi": "Ngữ nghĩa press/release",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "touch_down_up",
+              "key_hold",
+              "hybrid"
+            ]
+          },
+          "default_candidate": "hybrid",
+          "purpose": "Giữ event touch đúng khi nhấn/thả skill.",
+          "applicability": "Key binding.",
+          "depends_on": "controls_mapping.mapping_profile",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "cancel_aim_gesture",
+          "label_vi": "Gesture hủy aim",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "right_click",
+              "escape",
+              "secondary_touch",
+              "custom"
+            ]
+          },
+          "default_candidate": "right_click",
+          "purpose": "Hủy aim bằng thao tác chọn.",
+          "applicability": "Skill/aim mapping.",
+          "depends_on": "controls_mapping.right_stick_aim_mapping",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "multi_touch_slot_limit",
+          "label_vi": "Số touch slot",
+          "control_class": "tool_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 2,
+            "max": 10,
+            "unit": "simultaneous pointers",
+            "constraints": [
+              "<= guest input capability"
+            ]
+          },
+          "default_candidate": 10,
+          "purpose": "Nhiều ngón/joystick/skill.",
+          "applicability": "Input injector.",
+          "depends_on": "controls_mapping.mapping_profile",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "mouse_capture_mode",
+          "label_vi": "Mouse capture",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "absolute",
+              "relative_locked",
+              "pass_through"
+            ]
+          },
+          "default_candidate": "relative_locked",
+          "purpose": "Chuột aim tương đối/pass-through.",
+          "applicability": "Host input permission.",
+          "depends_on": "controls_mapping.right_stick_aim_mapping",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "gamepad_profile",
+          "label_vi": "Gamepad profile",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "none",
+              "xbox_layout",
+              "dualsense_layout",
+              "custom"
+            ]
+          },
+          "default_candidate": "none",
+          "purpose": "Nhận controller host.",
+          "applicability": "Controller availability.",
+          "depends_on": "controls_mapping.mapping_profile",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "input_latency_overlay",
+          "label_vi": "Overlay input latency",
+          "control_class": "tool_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": false,
+          "purpose": "Timestamp/event latency.",
+          "applicability": "Diagnostic overlay.",
+          "depends_on": "game_profiles_diagnostics.input_event_trace",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "automation_macro_engine",
+          "label_vi": "Macro/combo automation",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "blocked"
+            ]
+          },
+          "default_candidate": "blocked",
+          "purpose": "Chặn bot combo/auto-aim/scripted play.",
+          "applicability": "Mọi game profile.",
+          "depends_on": "controls_mapping.mapping_profile",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "unsupported"
+        }
+      ]
+    },
+    {
+      "id": "storage_snapshots",
+      "title_vi": "Storage, shared folder và snapshots",
+      "purpose": "Data guest bền vững, clone/snapshot rõ ràng.",
+      "source_ids": [
+        "android_snapshots",
+        "android_storage",
+        "android_backup",
+        "apple_virtualization",
+        "mumu_files",
+        "mumu_storage"
+      ],
+      "settings": [
+        {
+          "id": "data_disk_capacity",
+          "label_vi": "Dung lượng data disk",
+          "control_class": "host_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 32,
+            "max": 256,
+            "unit": "GiB",
+            "constraints": [
+              "sparse allocation allowed",
+              "fit host volume"
+            ]
+          },
+          "default_candidate": 64,
+          "purpose": "Dung lượng logical cho app/game.",
+          "applicability": "VM disk.",
+          "depends_on": "storage_snapshots.storage_backend",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "storage_backend",
+          "label_vi": "Backend storage",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "sparse_apfs",
+              "raw_apfs",
+              "external_volume"
+            ]
+          },
+          "default_candidate": "sparse_apfs",
+          "purpose": "Disk image/vị trí lưu.",
+          "applicability": "VM creation.",
+          "depends_on": "storage_snapshots.data_disk_capacity",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "shared_folder_mode",
+          "label_vi": "Shared folder host↔guest",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "off",
+              "read_only",
+              "read_write"
+            ]
+          },
+          "default_candidate": "read_only",
+          "purpose": "Trao đổi file Finder/Android.",
+          "applicability": "Guest mount.",
+          "depends_on": "storage_snapshots.storage_backend",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "snapshot_mode",
+          "label_vi": "Snapshot capability",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "quick_boot",
+              "full_vm_state"
+            ]
+          },
+          "default_candidate": "quick_boot",
+          "purpose": "Quick boot/full state nếu hỗ trợ.",
+          "applicability": "VM lifecycle.",
+          "depends_on": "vm_runtime.vm_boot_mode",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "clone_strategy",
+          "label_vi": "Chiến lược clone",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "copy_on_write",
+              "full_copy",
+              "export_import"
+            ]
+          },
+          "default_candidate": "copy_on_write",
+          "purpose": "Clone nhanh, tách write layer.",
+          "applicability": "Clone profile.",
+          "depends_on": "storage_snapshots.storage_backend",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "backup_schedule",
+          "label_vi": "Lịch backup",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "manual",
+              "daily",
+              "weekly"
+            ]
+          },
+          "default_candidate": "manual",
+          "purpose": "Backup profile/data.",
+          "applicability": "Host scheduler.",
+          "depends_on": "storage_snapshots.data_disk_capacity",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "fsync_policy",
+          "label_vi": "Chính sách sync disk",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "safe",
+              "balanced",
+              "performance"
+            ]
+          },
+          "default_candidate": "safe",
+          "purpose": "Độ bền data/throughput.",
+          "applicability": "Block storage.",
+          "depends_on": "storage_snapshots.storage_backend",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        }
+      ]
+    },
+    {
+      "id": "networking",
+      "title_vi": "Mạng, throttle và proxy dev",
+      "purpose": "Mạng per-instance; proxy chỉ cho traffic được phép.",
+      "source_ids": [
+        "android_networking",
+        "android_proxy",
+        "android_emulator_cli",
+        "mumu_developer",
+        "mumu_ca"
+      ],
+      "settings": [
+        {
+          "id": "network_mode",
+          "label_vi": "Network mode",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "nat",
+              "bridged",
+              "host_only",
+              "offline"
+            ]
+          },
+          "default_candidate": "nat",
+          "purpose": "Guest ra mạng qua virtual router.",
+          "applicability": "Mỗi VM.",
+          "depends_on": "vm_runtime.vm_instance_isolation",
+          "hot_change": "restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "dns_mode",
+          "label_vi": "DNS mode",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "host_resolved",
+              "custom_servers",
+              "guest_default"
+            ]
+          },
+          "default_candidate": "host_resolved",
+          "purpose": "Chọn DNS.",
+          "applicability": "Network stack.",
+          "depends_on": "networking.network_mode",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "ipv6_mode",
+          "label_vi": "IPv6",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "auto",
+              "enabled",
+              "disabled"
+            ]
+          },
+          "default_candidate": "auto",
+          "purpose": "Bật/tắt IPv6.",
+          "applicability": "Network stack.",
+          "depends_on": "networking.network_mode",
+          "hot_change": "restart",
+          "priority": "P2",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "network_throttle_profile",
+          "label_vi": "Network speed profile",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "full",
+              "lte",
+              "3g",
+              "custom"
+            ]
+          },
+          "default_candidate": "full",
+          "purpose": "Mô phỏng băng thông test.",
+          "applicability": "Network simulator.",
+          "depends_on": "networking.network_mode",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "network_latency_profile",
+          "label_vi": "Network latency profile",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "none",
+              "lte_like",
+              "3g_like",
+              "custom"
+            ]
+          },
+          "default_candidate": "none",
+          "purpose": "Mô phỏng latency.",
+          "applicability": "Network simulator.",
+          "depends_on": "networking.network_mode",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "instance_interconnect",
+          "label_vi": "Interconnect giữa VM",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "isolated",
+              "shared_virtual_wifi",
+              "explicit_port_forward"
+            ]
+          },
+          "default_candidate": "isolated",
+          "purpose": "Cô lập hoặc nối VM cho test.",
+          "applicability": "Multi-instance.",
+          "depends_on": "vm_runtime.vm_active_instance_count",
+          "hot_change": "restart",
+          "priority": "P2",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "developer_http_proxy",
+          "label_vi": "HTTP proxy dev",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "off",
+              "host_proxy",
+              "custom_proxy"
+            ]
+          },
+          "default_candidate": "off",
+          "purpose": "Proxy traffic dev.",
+          "applicability": "App/network; không tự giải mã HTTPS.",
+          "depends_on": "networking.network_mode",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "proxy_ca_installation",
+          "label_vi": "Cài CA proxy",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "blocked_by_default",
+              "explicit_dev_only"
+            ]
+          },
+          "default_candidate": "blocked_by_default",
+          "purpose": "CA sau thao tác dev rõ ràng.",
+          "applicability": "Image/policy; không phải certification.",
+          "depends_on": "networking.developer_http_proxy",
+          "hot_change": "service_restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        }
+      ]
+    },
+    {
+      "id": "audio_camera",
+      "title_vi": "Audio, microphone và camera",
+      "purpose": "Media host↔Android với quyền rõ ràng.",
+      "source_ids": [
+        "android_camera",
+        "android_audio",
+        "android_permissions",
+        "android_emulator_cli",
+        "apple_avfoundation",
+        "apple_coreaudio",
+        "mumu_audio"
+      ],
+      "settings": [
+        {
+          "id": "audio_output_route",
+          "label_vi": "Audio output route",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "host_default",
+              "headphones",
+              "custom_device"
+            ]
+          },
+          "default_candidate": "host_default",
+          "purpose": "Định tuyến audio guest.",
+          "applicability": "Audio backend.",
+          "depends_on": "vm_runtime.vm_runtime_backend",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "audio_input_route",
+          "label_vi": "Audio input route",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "host_default_microphone",
+              "custom_device"
+            ]
+          },
+          "default_candidate": "host_default_microphone",
+          "purpose": "Đưa mic host vào guest.",
+          "applicability": "Capture permission.",
+          "depends_on": "audio_camera.audio_sample_rate",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "audio_sample_rate",
+          "label_vi": "Sample rate",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              44100,
+              48000,
+              96000
+            ]
+          },
+          "default_candidate": 48000,
+          "purpose": "Sample rate guest/host.",
+          "applicability": "Audio device.",
+          "depends_on": "audio_camera.audio_output_route",
+          "hot_change": "restart",
+          "priority": "P2",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "audio_latency_profile",
+          "label_vi": "Audio latency",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "low",
+              "balanced",
+              "compatibility"
+            ]
+          },
+          "default_candidate": "balanced",
+          "purpose": "Cân bằng delay/ổn định.",
+          "applicability": "Audio backend.",
+          "depends_on": "audio_camera.audio_sample_rate",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "guest_output_volume",
+          "label_vi": "Volume guest",
+          "control_class": "guest_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 0,
+            "max": 100,
+            "unit": "percent"
+          },
+          "default_candidate": 80,
+          "purpose": "Âm lượng guest.",
+          "applicability": "Runtime audio.",
+          "depends_on": "audio_camera.audio_output_route",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "host_input_gain",
+          "label_vi": "Mic gain host",
+          "control_class": "host_setting",
+          "type": "integer",
+          "options_or_range": {
+            "kind": "range",
+            "min": 0,
+            "max": 100,
+            "unit": "percent"
+          },
+          "default_candidate": 50,
+          "purpose": "Gain mic host.",
+          "applicability": "Capture path.",
+          "depends_on": "audio_camera.audio_input_route",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "camera_source",
+          "label_vi": "Camera source",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "host_webcam",
+              "video_file",
+              "virtual_camera"
+            ]
+          },
+          "default_candidate": "host_webcam",
+          "purpose": "Cấp camera host/test source.",
+          "applicability": "Camera HAL/backend.",
+          "depends_on": "audio_camera.camera_resolution",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "camera_resolution",
+          "label_vi": "Camera resolution",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "720p",
+              "1080p",
+              "custom"
+            ]
+          },
+          "default_candidate": "720p",
+          "purpose": "Output camera guest.",
+          "applicability": "Camera source capability.",
+          "depends_on": "audio_camera.camera_source",
+          "hot_change": "restart",
+          "priority": "P2",
+          "support_status": "integration_required"
+        }
+      ]
+    },
+    {
+      "id": "sensors_location",
+      "title_vi": "Sensors và location",
+      "purpose": "Mô phỏng sensor/location cho app, không biến thành trust identity.",
+      "source_ids": [
+        "android_sensors",
+        "android_location",
+        "android_emulator_cli",
+        "mumu_developer"
+      ],
+      "settings": [
+        {
+          "id": "location_mode",
+          "label_vi": "Location mode",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "fixed",
+              "route_replay",
+              "host_location"
+            ]
+          },
+          "default_candidate": "disabled",
+          "purpose": "Nguồn location.",
+          "applicability": "Guest provider.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "fixed_location",
+          "label_vi": "Tọa độ cố định",
+          "control_class": "tool_setting",
+          "type": "object",
+          "options_or_range": {
+            "kind": "lat_lon",
+            "constraints": [
+              "valid latitude/longitude",
+              "null unless fixed"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Vị trí test cụ thể.",
+          "applicability": "location_mode=fixed.",
+          "depends_on": "sensors_location.location_mode",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "route_replay_source",
+          "label_vi": "Route replay source",
+          "control_class": "tool_setting",
+          "type": "path",
+          "options_or_range": {
+            "kind": "file_path",
+            "constraints": [
+              "user-selected",
+              "null unless route_replay"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Route đã chọn cho test.",
+          "applicability": "location_mode=route_replay.",
+          "depends_on": "sensors_location.location_mode",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "accelerometer_profile",
+          "label_vi": "Accelerometer profile",
+          "control_class": "simulated_profile",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "none",
+              "phone_default",
+              "custom_sensor_model"
+            ]
+          },
+          "default_candidate": "phone_default",
+          "purpose": "Capability/value profile accelerometer.",
+          "applicability": "Sensor HAL.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "gyroscope_profile",
+          "label_vi": "Gyroscope profile",
+          "control_class": "simulated_profile",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "none",
+              "phone_default",
+              "custom_sensor_model"
+            ]
+          },
+          "default_candidate": "phone_default",
+          "purpose": "Capability/value profile gyro.",
+          "applicability": "Sensor HAL.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "sensor_event_rate",
+          "label_vi": "Sensor event rate",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "low",
+              "game",
+              "custom"
+            ]
+          },
+          "default_candidate": "game",
+          "purpose": "Tốc độ event sensor.",
+          "applicability": "Sensor listeners.",
+          "depends_on": "sensors_location.accelerometer_profile",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "manual_shake_action",
+          "label_vi": "Manual shake action",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "host_gesture"
+            ]
+          },
+          "default_candidate": "host_gesture",
+          "purpose": "Shake thủ công test app.",
+          "applicability": "Sensor injection hợp lệ.",
+          "depends_on": "sensors_location.accelerometer_profile",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        }
+      ]
+    },
+    {
+      "id": "ime_accessibility",
+      "title_vi": "IME, locale và accessibility",
+      "purpose": "Nhập tiếng Việt, clipboard và accessibility theo quyền user.",
+      "source_ids": [
+        "android_ime",
+        "android_accessibility",
+        "android_permissions",
+        "mumu_gestures"
+      ],
+      "settings": [
+        {
+          "id": "guest_locale",
+          "label_vi": "Locale guest",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "vi-VN",
+              "en-US",
+              "custom"
+            ]
+          },
+          "default_candidate": "vi-VN",
+          "purpose": "Ngôn ngữ/locale Android.",
+          "applicability": "Guest system.",
+          "depends_on": "device_model_profile.model_preset",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "guest_timezone",
+          "label_vi": "Timezone guest",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "Asia/Ho_Chi_Minh",
+              "host_timezone",
+              "UTC",
+              "custom"
+            ]
+          },
+          "default_candidate": "Asia/Ho_Chi_Minh",
+          "purpose": "Giờ địa phương app.",
+          "applicability": "Guest system.",
+          "depends_on": "vm_runtime.vm_runtime_backend",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "ime_mode",
+          "label_vi": "IME input mode",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "android_ime",
+              "host_text_input",
+              "passthrough"
+            ]
+          },
+          "default_candidate": "android_ime",
+          "purpose": "Đường nhập keyboard/text.",
+          "applicability": "Keyboard bridge.",
+          "depends_on": "ime_accessibility.guest_locale",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "vietnamese_input_method",
+          "label_vi": "Kiểu gõ tiếng Việt",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "none",
+              "telex",
+              "vni",
+              "auto"
+            ]
+          },
+          "default_candidate": "telex",
+          "purpose": "Text input tiếng Việt.",
+          "applicability": "IME.",
+          "depends_on": "ime_accessibility.ime_mode",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "clipboard_sharing",
+          "label_vi": "Chia sẻ clipboard",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "off",
+              "host_to_guest",
+              "two_way"
+            ]
+          },
+          "default_candidate": "two_way",
+          "purpose": "Trao đổi text Mac/guest.",
+          "applicability": "Bridge/instance isolation.",
+          "depends_on": "security_isolation.clipboard_isolation",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "accessibility_services_mode",
+          "label_vi": "Accessibility services",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "manual_permission",
+              "dev_test_only"
+            ]
+          },
+          "default_candidate": "manual_permission",
+          "purpose": "Service user cấp quyền.",
+          "applicability": "Android permission model.",
+          "depends_on": "ime_accessibility.guest_locale",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "font_scale",
+          "label_vi": "Font scale",
+          "control_class": "guest_setting",
+          "type": "number",
+          "options_or_range": {
+            "kind": "range",
+            "min": 0.85,
+            "max": 1.3,
+            "step": "coarse_supported_values",
+            "unit": "scale"
+          },
+          "default_candidate": 1,
+          "purpose": "Cỡ chữ UI.",
+          "applicability": "Android display.",
+          "depends_on": "display_window.guest_dpi",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "talkback_audio",
+          "label_vi": "TalkBack/accessibility audio",
+          "control_class": "guest_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": false,
+          "purpose": "Hỗ trợ accessibility test.",
+          "applicability": "Android permission.",
+          "depends_on": "ime_accessibility.accessibility_services_mode",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "integration_required"
+        }
+      ]
+    },
+    {
+      "id": "adb_debug_logs",
+      "title_vi": "ADB, logs và profiling",
+      "purpose": "Điều khiển, quan sát và xuất log guest.",
+      "source_ids": [
+        "android_adb",
+        "android_logcat",
+        "aosp_build",
+        "android_emulator_cli",
+        "mumu_developer"
+      ],
+      "settings": [
+        {
+          "id": "adb_enabled",
+          "label_vi": "ADB enabled",
+          "control_class": "guest_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": true,
+          "purpose": "ADB cho root/service/debug.",
+          "applicability": "Guest image.",
+          "depends_on": "root_memory_access.adbd_privilege",
+          "hot_change": "service_restart",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "adb_transport_auth",
+          "label_vi": "ADB transport auth",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "required",
+              "disabled_dev_only"
+            ]
+          },
+          "default_candidate": "required",
+          "purpose": "Giữ xác thực ADB.",
+          "applicability": "ADB transport.",
+          "depends_on": "adb_debug_logs.adb_enabled",
+          "hot_change": "service_restart",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "adb_root_status",
+          "label_vi": "ADB root status",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "available",
+              "unavailable",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Kết quả adb root thật.",
+          "applicability": "Sau boot/userdebug check.",
+          "depends_on": "adb_debug_logs.adb_enabled",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "logcat_buffer_size",
+          "label_vi": "Logcat buffer",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "1MiB",
+              "4MiB",
+              "16MiB",
+              "64MiB"
+            ]
+          },
+          "default_candidate": "16MiB",
+          "purpose": "Giữ log crash/memory service.",
+          "applicability": "logd.",
+          "depends_on": "adb_debug_logs.adb_enabled",
+          "hot_change": "service_restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "log_verbosity",
+          "label_vi": "Log verbosity",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "error",
+              "warn",
+              "info",
+              "debug",
+              "trace"
+            ]
+          },
+          "default_candidate": "info",
+          "purpose": "Giảm noise/chẩn đoán.",
+          "applicability": "Launcher/service logs.",
+          "depends_on": "adb_debug_logs.logcat_buffer_size",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "perfetto_trace_mode",
+          "label_vi": "Perfetto/trace mode",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "off",
+              "on_demand",
+              "continuous"
+            ]
+          },
+          "default_candidate": "off",
+          "purpose": "Trace frame/input/CPU.",
+          "applicability": "Tracing backend.",
+          "depends_on": "adb_debug_logs.adb_enabled",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "bugreport_export",
+          "label_vi": "Bugreport export",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "manual",
+              "auto_on_crash",
+              "disabled"
+            ]
+          },
+          "default_candidate": "manual",
+          "purpose": "Xuất log/bundle khi hỗ trợ.",
+          "applicability": "Crash handler.",
+          "depends_on": "adb_debug_logs.logcat_buffer_size",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "port_forwarding",
+          "label_vi": "ADB/port forwarding",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "adb_only",
+              "explicit_allowlist"
+            ]
+          },
+          "default_candidate": "adb_only",
+          "purpose": "Mở kênh service theo allowlist.",
+          "applicability": "ADB/instance isolation.",
+          "depends_on": "vm_runtime.vm_instance_isolation",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        }
+      ]
+    },
+    {
+      "id": "security_isolation",
+      "title_vi": "Cô lập host/guest và bảo vệ data",
+      "purpose": "Root có chủ đích nhưng giới hạn capability/mount/data.",
+      "source_ids": [
+        "aosp_selinux",
+        "aosp_verified_boot",
+        "android_storage",
+        "apple_sandbox",
+        "apple_virtualization"
+      ],
+      "settings": [
+        {
+          "id": "host_file_access_scope",
+          "label_vi": "Host file access scope",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "app_data_only",
+              "selected_user_dirs",
+              "user_selected_paths"
+            ]
+          },
+          "default_candidate": "user_selected_paths",
+          "purpose": "Chỉ cấp path user chọn.",
+          "applicability": "macOS controller.",
+          "depends_on": "security_isolation.host_app_sandbox_mode",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "clipboard_isolation",
+          "label_vi": "Clipboard theo instance",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "per_instance",
+              "shared",
+              "disabled"
+            ]
+          },
+          "default_candidate": "per_instance",
+          "purpose": "Ngăn rò clipboard giữa VM.",
+          "applicability": "Multi-instance bridge.",
+          "depends_on": "vm_runtime.vm_instance_isolation",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "guest_shared_folder_mount",
+          "label_vi": "Mount shared folder guest",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "none",
+              "read_only",
+              "read_write"
+            ]
+          },
+          "default_candidate": "read_only",
+          "purpose": "Kiểm soát mount host folder.",
+          "applicability": "Guest mount.",
+          "depends_on": "storage_snapshots.shared_folder_mode",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "guest_data_encryption",
+          "label_vi": "Guest data encryption",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "file_based_encryption",
+              "host_volume_only",
+              "disabled_dev_only"
+            ]
+          },
+          "default_candidate": "file_based_encryption",
+          "purpose": "Bảo vệ data guest.",
+          "applicability": "Image/volume.",
+          "depends_on": "storage_snapshots.storage_backend",
+          "hot_change": "image_rebuild",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "verified_boot_policy",
+          "label_vi": "Verified Boot policy",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "enforce",
+              "developer_warning",
+              "disabled_dev_only"
+            ]
+          },
+          "default_candidate": "developer_warning",
+          "purpose": "Hiển thị rõ dev boot state.",
+          "applicability": "Image boot.",
+          "depends_on": "android_image_model.verified_boot_state",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "privileged_service_capabilities",
+          "label_vi": "Capabilities memory service",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "minimal_read_only",
+              "broad_root_dev_only"
+            ]
+          },
+          "default_candidate": "minimal_read_only",
+          "purpose": "Giới hạn service theo read-only scope.",
+          "applicability": "SELinux/capabilities.",
+          "depends_on": "root_memory_access.memory_service_domain",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "host_app_sandbox_mode",
+          "label_vi": "macOS app sandbox",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "sandboxed_user_selected",
+              "developer_unsandboxed_with_warning"
+            ]
+          },
+          "default_candidate": "sandboxed_user_selected",
+          "purpose": "Kiểm soát entitlement/file access.",
+          "applicability": "Mac controller.",
+          "depends_on": "platform_requirement: com.apple.security.app-sandbox and user-selected file entitlement",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "integration_required"
+        }
+      ]
+    },
+    {
+      "id": "game_profiles_diagnostics",
+      "title_vi": "Game profile Liên Quân và diagnostics",
+      "purpose": "Profile thao tác/chẩn đoán; không tự động hóa gameplay.",
+      "source_ids": [
+        "mumu_mapping",
+        "mumu_graphics",
+        "android_logcat",
+        "android_emulator_cli"
+      ],
+      "settings": [
+        {
+          "id": "game_profile_name",
+          "label_vi": "Tên game profile",
+          "control_class": "tool_setting",
+          "type": "string",
+          "options_or_range": {
+            "kind": "freeform",
+            "constraints": [
+              "non-empty"
+            ]
+          },
+          "default_candidate": "Lien Quan Mobile VN",
+          "purpose": "Tên profile launcher.",
+          "applicability": "Host UI.",
+          "depends_on": "device_model_profile.device_nickname",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "game_package_target",
+          "label_vi": "Package target",
+          "control_class": "tool_setting",
+          "type": "string",
+          "options_or_range": {
+            "kind": "package_name_or_null",
+            "constraints": [
+              "observed from installed app",
+              "null until confirmed"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Chọn package cho process/log tools.",
+          "applicability": "Process selection/logs.",
+          "depends_on": "root_memory_access.memory_target_process_selection",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable",
+          "notes": "Không hardcode package khi chưa quan sát install."
+        },
+        {
+          "id": "game_orientation_lock",
+          "label_vi": "Khóa orientation",
+          "control_class": "guest_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "landscape",
+              "portrait",
+              "auto"
+            ]
+          },
+          "default_candidate": "landscape",
+          "purpose": "Layout chơi Liên Quân.",
+          "applicability": "Guest display.",
+          "depends_on": "display_window.guest_orientation",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "fps_overlay",
+          "label_vi": "FPS overlay",
+          "control_class": "tool_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": true,
+          "purpose": "Hiển thị FPS render/pacing.",
+          "applicability": "Host overlay.",
+          "depends_on": "graphics_rendering.frame_pacing_target",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "frame_time_capture",
+          "label_vi": "Frame-time capture",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "off",
+              "session",
+              "continuous"
+            ]
+          },
+          "default_candidate": "session",
+          "purpose": "Ghi frame time/stutter.",
+          "applicability": "Diagnostics.",
+          "depends_on": "graphics_rendering.graphics_backend",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "input_event_trace",
+          "label_vi": "Input event trace",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "off",
+              "session",
+              "continuous"
+            ]
+          },
+          "default_candidate": "session",
+          "purpose": "Ghi event/timestamp.",
+          "applicability": "Input bridge.",
+          "depends_on": "controls_mapping.mapping_profile",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "network_stats_overlay",
+          "label_vi": "Network stats overlay",
+          "control_class": "tool_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": false,
+          "purpose": "Hiển thị RTT/loss/throughput.",
+          "applicability": "Network diagnostics.",
+          "depends_on": "networking.network_mode",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "screen_recording",
+          "label_vi": "Screen recording",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "manual",
+              "continuous"
+            ]
+          },
+          "default_candidate": "manual",
+          "purpose": "Ghi session khi user bật.",
+          "applicability": "Host capture permission.",
+          "depends_on": "mac_integration.host_input_permission",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "integration_required"
+        }
+      ]
+    },
+    {
+      "id": "updates_rollback",
+      "title_vi": "Update, pin và rollback",
+      "purpose": "Giữ runtime/image ổn định cho regression.",
+      "source_ids": [
+        "android_avd",
+        "aosp_build",
+        "android_snapshots",
+        "mumu_storage"
+      ],
+      "settings": [
+        {
+          "id": "update_channel",
+          "label_vi": "Update channel",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "stable",
+              "preview",
+              "pinned"
+            ]
+          },
+          "default_candidate": "stable",
+          "purpose": "Nguồn update runtime.",
+          "applicability": "Launcher/updater.",
+          "depends_on": "updates_rollback.compatibility_profile_version",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "runtime_update_policy",
+          "label_vi": "Runtime update policy",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "manual",
+              "notify",
+              "auto_when_idle"
+            ]
+          },
+          "default_candidate": "notify",
+          "purpose": "Báo thay đổi runtime.",
+          "applicability": "Host updater.",
+          "depends_on": "updates_rollback.update_channel",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "image_update_policy",
+          "label_vi": "Image update policy",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "manual",
+              "notify",
+              "auto_when_idle"
+            ]
+          },
+          "default_candidate": "notify",
+          "purpose": "Kiểm soát Android image/patch.",
+          "applicability": "Image manager.",
+          "depends_on": "android_image_model.system_image_source",
+          "hot_change": "image_rebuild",
+          "priority": "P0",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "rollback_slot",
+          "label_vi": "Rollback slot",
+          "control_class": "image_build",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "none",
+              "last_known_good",
+              "retained_versions"
+            ]
+          },
+          "default_candidate": "last_known_good",
+          "purpose": "Giữ image/runtime cuối chạy được.",
+          "applicability": "Image/VM storage.",
+          "depends_on": "updates_rollback.image_update_policy",
+          "hot_change": "restart",
+          "priority": "P1",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "compatibility_profile_version",
+          "label_vi": "Compatibility profile version",
+          "control_class": "tool_setting",
+          "type": "string",
+          "options_or_range": {
+            "kind": "version_label",
+            "constraints": [
+              "new value creates regression record"
+            ]
+          },
+          "default_candidate": "lqm-vn-unbenchmarked",
+          "purpose": "Gắn version test với image/runtime/settings.",
+          "applicability": "Diagnostics/update.",
+          "depends_on": "game_profiles_diagnostics.game_profile_name",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "post_update_smoke_test",
+          "label_vi": "Smoke test sau update",
+          "control_class": "tool_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "disabled",
+              "quick",
+              "full"
+            ]
+          },
+          "default_candidate": "quick",
+          "purpose": "Test boot/root/memory/graphics/input.",
+          "applicability": "Updater pipeline.",
+          "depends_on": "updates_rollback.rollback_slot",
+          "hot_change": "runtime",
+          "priority": "P0",
+          "support_status": "proposed_implementable"
+        }
+      ]
+    },
+    {
+      "id": "mac_integration",
+      "title_vi": "Tích hợp macOS",
+      "purpose": "Quyền host, window, hotkey và thiết bị Mac.",
+      "source_ids": [
+        "apple_virtualization",
+        "apple_sandbox",
+        "apple_avfoundation",
+        "apple_coreaudio",
+        "apple_gamecontroller"
+      ],
+      "settings": [
+        {
+          "id": "virtualization_entitlement_status",
+          "label_vi": "Virtualization entitlement",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "granted",
+              "missing",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị entitlement thật.",
+          "applicability": "Mac app/runtime.",
+          "depends_on": "vm_runtime.vm_runtime_backend",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "host_input_permission",
+          "label_vi": "Host input permission",
+          "control_class": "read_only_status",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "granted",
+              "missing",
+              "unknown"
+            ]
+          },
+          "default_candidate": "unknown",
+          "purpose": "Hiển thị quyền mouse/global hotkey.",
+          "applicability": "macOS Privacy.",
+          "depends_on": "controls_mapping.mouse_capture_mode",
+          "hot_change": "readonly",
+          "priority": "P0",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "camera_mic_permission_status",
+          "label_vi": "Camera/mic permission",
+          "control_class": "read_only_status",
+          "type": "object",
+          "options_or_range": {
+            "kind": "derived_status",
+            "fields": [
+              "camera",
+              "microphone"
+            ]
+          },
+          "default_candidate": null,
+          "purpose": "Hiển thị quyền media host.",
+          "applicability": "Camera/audio source.",
+          "depends_on": "audio_camera.camera_source",
+          "hot_change": "readonly",
+          "priority": "P1",
+          "support_status": "external_dependency"
+        },
+        {
+          "id": "mac_notifications",
+          "label_vi": "macOS notifications",
+          "control_class": "host_setting",
+          "type": "boolean",
+          "options_or_range": {
+            "kind": "boolean"
+          },
+          "default_candidate": true,
+          "purpose": "Thông báo crash/update/status.",
+          "applicability": "Launcher.",
+          "depends_on": "updates_rollback.runtime_update_policy",
+          "hot_change": "runtime",
+          "priority": "P2",
+          "support_status": "proposed_implementable"
+        },
+        {
+          "id": "drag_drop_files",
+          "label_vi": "Drag/drop Finder↔guest",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "off",
+              "read_only",
+              "read_write"
+            ]
+          },
+          "default_candidate": "read_only",
+          "purpose": "Kéo file qua shared-folder policy.",
+          "applicability": "Storage/security permissions.",
+          "depends_on": "security_isolation.host_file_access_scope",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        },
+        {
+          "id": "native_hotkey_scope",
+          "label_vi": "Phạm vi hotkey",
+          "control_class": "host_setting",
+          "type": "enum",
+          "options_or_range": {
+            "kind": "enum",
+            "options": [
+              "app_only",
+              "global_with_permission",
+              "disabled"
+            ]
+          },
+          "default_candidate": "app_only",
+          "purpose": "Hotkey trong app hay toàn Mac.",
+          "applicability": "Host input permission.",
+          "depends_on": "mac_integration.host_input_permission",
+          "hot_change": "runtime",
+          "priority": "P1",
+          "support_status": "integration_required"
+        }
+      ]
+    }
+  ],
+  "validation_contract": {
+    "required_fields_per_setting": [
+      "id",
+      "label_vi",
+      "control_class",
+      "type",
+      "options_or_range",
+      "default_candidate",
+      "purpose",
+      "applicability",
+      "depends_on",
+      "hot_change",
+      "priority",
+      "support_status"
+    ],
+    "id_constraints": [
+      "unique across all groups",
+      "lower_snake_case",
+      "stable after first implementation"
+    ],
+    "source_constraints": [
+      "every group has source_ids",
+      "every source_id resolves in sources"
+    ],
+    "setting_dependency_constraints": [
+      "every depends_on value must resolve to group.setting_id or begin with platform_requirement:"
+    ],
+    "count_target": {
+      "min": 100,
+      "max": 160
+    },
+    "required_invariants": [
+      "root_mode=enabled and memory_service_enabled=true are configured in the same profile/session.",
+      "memory_write_or_injection remains blocked; no process write/injection API exists.",
+      "No setting edits Play Integrity, attestation keys, certification or publisher acceptance.",
+      "Model selection remains a simulated_profile and cannot rewrite read_only_status trust fields.",
+      "Resource maxima consult current host state; 18 GB is not a universal hard ceiling.",
+      "FPS request and game_reported_fps_status remain separate.",
+      "No anti-cheat bypass, combo bot or synchronized automated gameplay is exposed."
+    ],
+    "observed_groups": 20,
+    "observed_settings": 160,
+    "unique_setting_ids": 160
+  }
+}

@@ -1,0 +1,169 @@
+{
+  "aosp_tag": "android-16.0.0_r4",
+  "composition": {
+    "build_sequence": [
+      "apply-quickstep-hidden-navigation.py",
+      "apply-quickstep-config-preload-readiness.py"
+    ],
+    "clean_source_reset_forbidden": true,
+    "combined_source_after_sha256": "e9bd91c6abb3b2d313a4011d8c7ef6408c0a006e827a5090e774d0153981aa45",
+    "required_previous_helper": {
+      "path": "GuestOS/navigation/apply-quickstep-hidden-navigation.py",
+      "sha256": "0fcae636eb9cb53c0b66b8359f771517bbc67bdd0b54ea4e0890888d3f55a41d"
+    },
+    "required_previous_patch": {
+      "path": "GuestOS/navigation/quickstep-hidden-navigation.patch",
+      "sha256": "bc1d3e7cef950566150cc84de250329450afb67816ff052a5c4231513c6129e5"
+    },
+    "required_previous_receipt": {
+      "dynamic_report_hash_not_pinned": true,
+      "explicit_argument": "--previous-report",
+      "keys": [
+        "aosp_tag",
+        "patch",
+        "runtime_verified",
+        "schema",
+        "source_after_sha256",
+        "source_before_sha256",
+        "source_blob_sha1",
+        "source_file",
+        "source_project",
+        "source_project_revision",
+        "source_project_tag_object",
+        "status"
+      ],
+      "runtime_verified": false,
+      "schema": "meomeoplayer.quickstep-hidden-navigation-patch.v1",
+      "source_after_sha256": "3cac74ac934a10e512aee9ab4598d5e953fb32de73660f748eb15e062a1ee2ea",
+      "status": [
+        "applied",
+        "already_applied"
+      ]
+    },
+    "required_previous_source": {
+      "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java",
+      "sha256": "3cac74ac934a10e512aee9ab4598d5e953fb32de73660f748eb15e062a1ee2ea"
+    }
+  },
+  "config_change_preload": {
+    "activity": "com.android.quickstep.RecentsActivity",
+    "configuration_bits_hex": {
+      "density": "0x1000",
+      "fontScale": "0x40000000"
+    },
+    "configuration_recreation_preserves_animation_handler": true,
+    "destroy_classification_log": "AbsSwipeUpHandler changingConfigurations/handlerPreserved",
+    "direct_state_recheck": true,
+    "existing_preload_guards_preserved": [
+      "user_unlocked",
+      "device_state_user_unlocked",
+      "restore_pending",
+      "setup_in_progress",
+      "UI_HELPER_EXECUTOR"
+    ],
+    "first_boot_home_overview_gate": {
+      "bypass": "only dedicated unhandled density/font-scale TIS path",
+      "initialization_and_suw_paths_preserved": true
+    },
+    "framework_cached_process_skip_masked": false,
+    "matching_configuration_required": true,
+    "new_container_required": true,
+    "old_container_ignored": false,
+    "ordinary_destroy_invalidates_animation_handler": true,
+    "preload_acknowledgement": "none; native API is a void binder call",
+    "preload_entrypoint": "ActivityPreloadUtil.preloadOverviewForTISConfigChange",
+    "rapid_configuration_updates_retarget_pending": true,
+    "replacement_container_started_required": true,
+    "replacement_started_event": "RecentsViewContainer.addEventCallback(BaseActivity.EVENT_STARTED)",
+    "same_container_is_never_ready": true,
+    "started_recents_lifecycle_boundary": "TaskAnimationManager.startRecentsAnimation -> SystemUiProxy.startRecentsTransition",
+    "stopped_recents_lifecycle_boundary": "ActivityPreloadUtil.preloadOverviewForTISConfigChange -> ActivityManagerWrapper.preloadRecentsActivity",
+    "trigger": "RecentsActivity with unhandled CONFIG_DENSITY or CONFIG_FONT_SCALE",
+    "user_overview_foreground_request": "OverviewCommandHelper.startRecentsTransitionWithEndTarget -> TaskAnimationManager.startRecentsAnimation -> SystemUiProxy.startRecentsTransition"
+  },
+  "existing_lifecycle_path": [
+    "src/com/android/launcher3/BaseActivity.java",
+    "src/com/android/launcher3/util/ContextTracker.java",
+    "quickstep/src/com/android/quickstep/BaseContainerInterface.java",
+    "quickstep/src/com/android/quickstep/FallbackActivityInterface.java",
+    "quickstep/src/com/android/quickstep/RecentsActivity.java",
+    "quickstep/src/com/android/quickstep/views/RecentsViewContainer.java",
+    "quickstep/src/com/android/quickstep/OverviewComponentObserver.java",
+    "quickstep/src/com/android/quickstep/TouchInteractionService.java",
+    "quickstep/src/com/android/quickstep/util/ContextInitListener.java",
+    "quickstep/src/com/android/quickstep/util/ActivityPreloadUtil.kt",
+    "quickstep/src/com/android/quickstep/OverviewCommandHelper.kt"
+  ],
+  "legacy_v6": {
+    "helper_sha256": "9e7c1a5be70673effad1b9d26cc3c902aad425a7a178606d905d05505cd8aadb",
+    "patch_sha256": "694b4da0e20f7a56ca60ae5267bc8c2b8b0794174f004d1d52601374909c0494",
+    "provenance_sha256": "e76ca32b52a87039248f95f7827318ee9b3763b1e47ab5fe019cad561ac753c6",
+    "record": "GuestOS/navigation/quickstep-config-preload-readiness-v6-legacy.json",
+    "source_after_sha256": [
+      "b043614d4bcbcc47345ddcbd2cb9dafe44a396fc69875362960124a89e171122",
+      "8cc51a20e883c9e43ae4bc4b8a46967b8ed126450f98d0ab6f537d8bc14e216b",
+      "fe2e96b338c4b574c5e5457c5c3eaa8dcab166c5138c7ec5b70fdb619579dfb4"
+    ]
+  },
+  "patch": {
+    "path": "GuestOS/navigation/quickstep-config-preload-readiness.patch",
+    "sha256": "1a31600b8746e22d984a1dd47ecba5886f00fb6f7419d8ae0a9f5a2b4b6ad16e"
+  },
+  "readiness_gate": {
+    "activity_creation_source": "ContextTracker via ContextInitListener",
+    "arbitrary_delay_poll_retry": false,
+    "blind_recents_activity_recreate": false,
+    "configuration_recreation_preserves_animation_handler": true,
+    "direct_state_recheck": true,
+    "existing_command_cancellation_removes_callback": true,
+    "existing_command_timeout_ms": 5000,
+    "expected_density_font_scale_required": true,
+    "generation_diagnostics": true,
+    "native_foreground_request_waits_for_latest_generation": true,
+    "new_container_identity_required": true,
+    "old_container_identity_ignored": false,
+    "ordinary_destroy_invalidates_animation_handler": true,
+    "pending_command_source": "OverviewCommandHelper.executeWhenRecentsIsNotVisible",
+    "pending_overview_command_uses_native_foreground_request": true,
+    "rapid_configuration_updates_retarget_pending": true,
+    "replacement_container_started_required": true,
+    "replacement_started_event": "RecentsViewContainer.addEventCallback(BaseActivity.EVENT_STARTED)",
+    "runtime_process_cache_skip_requires_runtime_diagnosis": true,
+    "same_container_is_never_ready": true
+  },
+  "runtime_verified": false,
+  "schema": "meomeoplayer.quickstep-config-preload-readiness-provenance.v8",
+  "source_after_sha256": "e9bd91c6abb3b2d313a4011d8c7ef6408c0a006e827a5090e774d0153981aa45",
+  "source_before_sha256": "3cac74ac934a10e512aee9ab4598d5e953fb32de73660f748eb15e062a1ee2ea",
+  "source_blob_sha1": "1cebd811f9dbc34bfacaf694232b3b6d40a709b8",
+  "source_file": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java",
+  "source_files": [
+    {
+      "after_sha256": "b043614d4bcbcc47345ddcbd2cb9dafe44a396fc69875362960124a89e171122",
+      "before_sha256": "7a277481790455ec61bac38b01da0f2b0d733010d277e9bb23a88d84bde7991a",
+      "blob_sha1": "8110f27da613cb8e2715fe75a589b44bb3321850",
+      "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/util/ActivityPreloadUtil.kt"
+    },
+    {
+      "after_sha256": "46655537353915d506114f5ccfa573fd95ec70410e6de5790f793a4bd62685c9",
+      "before_sha256": "a470ee93f6a780c6b425c5c0a7a048663cea1710be946696ffcfdd70a7191169",
+      "blob_sha1": "d32e1226ef3988f4b6329542f9445ff8cfcaf0a9",
+      "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/OverviewCommandHelper.kt"
+    },
+    {
+      "after_sha256": "e9bd91c6abb3b2d313a4011d8c7ef6408c0a006e827a5090e774d0153981aa45",
+      "before_sha256": "3cac74ac934a10e512aee9ab4598d5e953fb32de73660f748eb15e062a1ee2ea",
+      "blob_sha1": "1cebd811f9dbc34bfacaf694232b3b6d40a709b8",
+      "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java"
+    },
+    {
+      "after_sha256": "34fe9ee871460feb46f941b420666a464d7554956e5b31d1b8336dd24b6a7187",
+      "before_sha256": "353ae952f6d1e90413cffc48cb4a1fe1794a593e8fd82891f8b1694ed5bfb44c",
+      "blob_sha1": "cac4a95ded0bf599c855f45a09e8015be00a4d52",
+      "path": "packages/apps/Launcher3/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java"
+    }
+  ],
+  "source_project": "packages/apps/Launcher3",
+  "source_project_revision": "bbd0e27be08cf2f957b62f5af95669b3203b92a0",
+  "source_project_tag_object": "d4462e983b65f0eed7c570b70b2ce172bfc8ad7e"
+}

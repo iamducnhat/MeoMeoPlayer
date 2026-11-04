@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AOSP android-16.0.0_r4 unqualified SystemUI footer resources. -->
+    <dimen name="qs_footer_padding">20dp</dimen>
+    <dimen name="qs_footer_action_button_size">48dp</dimen>
+    <dimen name="footer_actions_height">60dp</dimen>
+</resources>

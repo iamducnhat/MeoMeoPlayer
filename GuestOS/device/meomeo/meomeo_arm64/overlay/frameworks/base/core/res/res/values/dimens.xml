@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SystemBarUtils owns the status-bar window height and the AOSP r4 contract
+     is a fixed 24dp.  Keep the host's rectangular system chrome on that
+     geometry even when an accessibility font scale is applied to app
+     content.  Using sp here makes the whole status-bar window grow with the
+     user's font setting and clips the clock and system icons at the guest's
+     high logical density.
+
+     This product override is intentionally limited to the default input of
+     SystemBarUtils.  The portrait/landscape aliases remain AOSP-owned, so
+     the framework continues to derive their insets from the display cutout.
+-->
+<resources>
+    <dimen name="status_bar_height_default">24dp</dimen>
+    <!-- AOSP names this resource *_sp because phones may scale notification
+         icon slots with accessibility text.  The MeoMeo rectangular display
+         keeps status-bar chrome fixed; app and notification body text still
+         follows the platform font scale. -->
+    <dimen name="status_bar_icon_size_sp">22dp</dimen>
+</resources>

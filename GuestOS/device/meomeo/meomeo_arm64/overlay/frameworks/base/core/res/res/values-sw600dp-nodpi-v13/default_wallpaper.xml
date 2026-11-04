@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Keep the tablet-width qualifier on the single reviewed JPEG. -->
+    <item type="drawable" name="default_wallpaper">@drawable/meomeo_default_wallpaper</item>
+</resources>

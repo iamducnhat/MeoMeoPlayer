@@ -1,0 +1,125 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0044-pointer-touch-coexist.patch",
+  "candidate": "GPU0044",
+  "change_scope": {
+    "added_device_count": 11,
+    "added_device_names": "virtio_input_multi_touch_pci_1 through virtio_input_multi_touch_pci_11",
+    "display_mapping": "preserves the existing id=1..VIRTIO_INPUT_MAX_NUM loop and display-index convention",
+    "existing_mouse_device": "virtio-dual-mode-mouse-pci",
+    "function": "initialize_virtio_input_devs",
+    "guard": "fc::VirtioInput && fc::VirtioMouse && fc::VirtioDualModeMouse && androidHwConfig_isScreenMultiTouch(hw)",
+    "host_gpu_or_rendering_changed": false,
+    "other_sources_changed": false,
+    "source_lines": "850-890 preimage; new block anchored at 854-867",
+    "tablet_branch_unchanged": true,
+    "touch_id_range": [
+      1,
+      11
+    ]
+  },
+  "created_at": "2026-10-25T15:47:25Z",
+  "files": [
+    {
+      "path": "android-qemu2-glue/main.cpp",
+      "postimage_sha256": "764d50ec261dd5c17a0b0130d30a322b669d905bf0579570b1beab85b1a1750b",
+      "postimage_size_bytes": 143924,
+      "preimage_present": true,
+      "preimage_sha256": "54bacb3fe214e49a3410b376d3ae69380aeba47d54f8578a204b0972a0271ff8",
+      "preimage_size_bytes": 143274
+    }
+  ],
+  "incremental_build_contract": {
+    "affected_link_targets": [
+      "qemu/darwin-aarch64/qemu-system-aarch64",
+      "qemu/darwin-aarch64/qemu-system-aarch64-headless"
+    ],
+    "affected_objects": [
+      "CMakeFiles/qemu-system-aarch64.dir/android-qemu2-glue/main.cpp.o",
+      "CMakeFiles/qemu-system-aarch64-headless.dir/android-qemu2-glue/main.cpp.o"
+    ],
+    "affected_source": "android-qemu2-glue/main.cpp",
+    "build_system": "CMake/Ninja",
+    "canonical_build_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs",
+    "canonical_cache_present": false,
+    "command_transcript": {
+      "compile_headless_line": 6239,
+      "compile_standard_line": 6001,
+      "link_headless_line": 6244,
+      "link_standard_line": 6008,
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/private-ninja-commands-20261017.txt",
+      "sha256": "b9e66f98561e1018479782237b8994bd3533dd54204821c7343208c391b7e5be"
+    },
+    "eligibility": "not_proven; the canonical build/objs and .ninja_deps are absent, and the transcript is historical command evidence only",
+    "expected_incremental_scope": "two main.cpp object compilations followed by two executable relinks, subject to the live Ninja dependency graph",
+    "jobs_recommendation": 1,
+    "ninja_graph_present": false,
+    "no_build_performed": true,
+    "static_archive_relink": false
+  },
+  "input_contract": {
+    "features_required": [
+      "VirtioInput",
+      "VirtioMouse",
+      "VirtioDualModeMouse"
+    ],
+    "legacy_multitouch_branch_unchanged": true,
+    "normal_mouse_branch_unchanged": true,
+    "tablet_branch_unchanged": true,
+    "touch_device_count": 11,
+    "touch_gate": "androidHwConfig_isScreenMultiTouch(hw)",
+    "touch_id_range": [
+      1,
+      11
+    ],
+    "virtio_mouse_mode": "dual-mode mouse remains the existing virtio-dual-mode-mouse-pci device"
+  },
+  "limitations": [
+    "No compiler, linker, package, VM, ADB, GUI, or runtime mutation is part of this candidate.",
+    "The patch fixes QEMU device creation topology only; it does not prove Android guest REL_WHEEL capability or Play Integrity behavior.",
+    "A later native build must validate both qemu-system-aarch64 targets because the source is compiled into both executables.",
+    "The patch must be composed with a managed launch policy that does not append duplicate multitouch -device arguments."
+  ],
+  "managed_workaround_interaction": {
+    "candidate_policy": "This patch is source-candidate only and does not alter or replace the current QA policy",
+    "current_qa_policy": "Sources/EmulatorPlatform/AndroidRuntimeInputDevicePolicy.swift appends VirtioMouse,VirtioDualModeMouse,-VirtioTablet plus eleven -device arguments after -qemu for an explicit managed QA environment selector",
+    "duplicate_device_warning": "Do not apply this native patch while retaining those explicit eleven -device arguments; choose one owner of the touch-device creation path"
+  },
+  "next_build_contract": {
+    "compile": "re-use a live matching CMake/Ninja build graph if .ninja_deps and both existing objects are present; otherwise stop and require a newly provisioned bounded build",
+    "postbuild": "verify arm64 Mach-O, link outputs, signatures, and exact source/postimage hashes before any package or runtime use",
+    "preflight": "run the helper in --check mode against an isolated QEMU worktree at the pinned commit",
+    "source_overlay": "copy external/qemu into a create-only candidate overlay; never patch the canonical checkout",
+    "targets": [
+      "qemu-system-aarch64",
+      "qemu-system-aarch64-headless"
+    ]
+  },
+  "patch_sha256": "476e24cef4fef0eb9532b9222642871dbe56b201d8c9b8322134eca9cdaf1ff1",
+  "schema": "meomeoplayer.android-engine.gpu0044-pointer-touch-coexist.v1",
+  "scope_status": "prepared_not_applied",
+  "source_checkout": {
+    "baseline_commit": "f0c183f1cc7456ecd6f3607f2f47893768ae4334",
+    "preimage_matches_HEAD": true,
+    "preimage_sha256": "54bacb3fe214e49a3410b376d3ae69380aeba47d54f8578a204b0972a0271ff8",
+    "project": "external/qemu",
+    "source_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source",
+    "target": "android-qemu2-glue/main.cpp"
+  },
+  "status": "prepared_not_applied",
+  "target_project": "external/qemu",
+  "verification": {
+    "focused_tests": {
+      "command": "python3 -m unittest -v Tests/AndroidEngine/test_gpu0044_pointer_touch_coexist.py",
+      "result": "pass: 5 tests",
+      "test_path": "Tests/AndroidEngine/test_gpu0044_pointer_touch_coexist.py"
+    },
+    "helper_syntax": "pass: python3 -m py_compile Scripts/apply-gpu0044-pointer-touch-coexist.py Tests/AndroidEngine/test_gpu0044_pointer_touch_coexist.py",
+    "native_link": "not_run",
+    "native_translation_unit_compile": "not_run",
+    "patch_dry_run": "pass: git apply --check --whitespace=error -p1 and reverse-check in a temporary pinned fixture",
+    "runtime_launch": "not_run",
+    "software_rendering_fallback": "not_introduced",
+    "source_preimage_hash_check": "pass: helper classified canonical external/qemu main.cpp as exact preimage",
+    "vm_adb_gui": "not_used"
+  }
+}

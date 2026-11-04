@@ -1,0 +1,60 @@
+--- a/host/render_window.h
++++ b/host/render_window.h
+@@ -174,6 +174,10 @@
+ 
+    private:
+     bool processMessage(const RenderWindowMessage& msg);
++    // Stop the repost worker exactly once.  The non-threaded dispatcher can
++    // stop accepting work while one command is still executing, so teardown
++    // must join before the FrameBuffer capture service is destroyed.
++    void joinRepostThread();
+     bool useThread() const { return mThread != nullptr; }
+ 
+     bool mValid = false;
+--- a/host/render_window.cpp
++++ b/host/render_window.cpp
+@@ -631,10 +631,15 @@
+ #if defined(__APPLE__) && GFXSTREAM_ENABLE_HOST_GLES
+     if (mCurrentFrameDispatcher) {
+         // For the non-threaded path this drains ordinary/current repost work
+-        // before stopping its channel. The threaded path has no local queue;
+-        // all in-flight current commands have already returned by this point.
++        // before stopping its channel. The threaded path has no local repost
++        // queue; its render channel is finalized by mThread below and is
++        // outside this local worker join.
+         mCurrentFrameDispatcher->stopQueue();
+         mCurrentFrameDispatcher->waitForEnqueuers();
++        // MessageChannel::waitForEmpty() only observes queued messages.  The
++        // repost worker may still be executing a current-frame command, so it
++        // must finish before capture service teardown/finalize.
++        joinRepostThread();
+         if (FrameBuffer* fb = FrameBuffer::getFB()) {
+             // Close the authenticated Mach service before dropping the
+             // dispatcher weak reference. A teardown-time capability request
+@@ -656,6 +661,12 @@
+         delete mThread;
+         delete mChannel;
+     } else {
++        joinRepostThread();
++    }
++}
++
++void RenderWindow::joinRepostThread() {
++    if (mRepostThread && mRepostThread->joinable()) {
+         mRepostThread->join();
+     }
+ }
+--- a/host/frame_buffer.cpp
++++ b/host/frame_buffer.cpp
+@@ -3623,6 +3623,11 @@
+ }
+ 
+ void FrameBuffer::Impl::stopIOSurfaceCaptureService() {
++    // Match the producer path's FrameBuffer lock scope while stopping the
++    // capture service.  Impl::~Impl() resets m_iosurfaceCapture directly while
++    // already holding m_lock, so keep this wrapper separate to avoid recursive
++    // locking there.
++    AutoLock fbLock(m_lock);
+     if (m_iosurfaceCapture) {
+         m_iosurfaceCapture->stopService();
+     }

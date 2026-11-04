@@ -1,0 +1,12 @@
+diff --git a/src/libANGLE/renderer/metal/RenderTargetMtl.mm b/src/libANGLE/renderer/metal/RenderTargetMtl.mm
+--- a/src/libANGLE/renderer/metal/RenderTargetMtl.mm
++++ b/src/libANGLE/renderer/metal/RenderTargetMtl.mm
+@@ -21,7 +21,8 @@
+       mImplicitMSTexture(std::move(other.mImplicitMSTexture)),
+       mLevelIndex(other.mLevelIndex),
+-      mLayerIndex(other.mLayerIndex)
++      mLayerIndex(other.mLayerIndex),
++      mFormat(other.mFormat)
+ {}
+
+ void RenderTargetMtl::set(const mtl::TextureRef &texture,

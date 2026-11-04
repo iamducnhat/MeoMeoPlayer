@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Narrow product privilege contract for the preinstalled, platform-signed
+    MeoMeoHome launcher. Android 16 protects WallpaperManager#getDrawable
+    behind READ_WALLPAPER_INTERNAL; keep the grant scoped to this package and
+    to the product partition where the APK is installed.
+-->
+<permissions>
+    <privapp-permissions package="dev.meomeoplayer.home">
+        <permission name="android.permission.READ_WALLPAPER_INTERNAL" />
+    </privapp-permissions>
+</permissions>

@@ -1,0 +1,589 @@
+{
+  "schema": "meomeoplayer.android16-systemui-continuous-corners-provenance.v1",
+  "aosp_tag": "android-16.0.0_r4",
+  "aosp_project": "frameworks/base",
+  "aosp_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners.patch",
+    "sha256": "545740e56dee8f97fc6af07a5ee508127184d39df608925617e962327ec078d2"
+  },
+  "composition": {
+    "required_order": [
+      "volume-panel-accessibility",
+      "compact-qs",
+      "compact-notification-width",
+      "continuous-corners"
+    ],
+    "source_evidence": {
+      "checkout": "/srv/meomeoplayer/aosp-android-16",
+      "access": "read-only source inspection",
+      "captured_utc": "2026-10-29"
+    },
+    "reviewed_preimages": [
+      {
+        "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+        "sha256": "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51",
+        "provided_by": "GuestOS/systemui/patch-volume-panel.py",
+        "preserved_contract": [
+          "heightIn minimum of 80dp",
+          "48dp icon size and full-width row"
+        ],
+        "continuous_corner_postimage_sha256": "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea"
+      },
+      {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+        "sha256": "2d639edb9b8639238c27da11e204647329b8d89df0f00c2d9b81fdc020812cda",
+        "provided_by": "GuestOS/systemui/apply-compact-notification-width-patch.py",
+        "preserved_contract": [
+          "skinny landscape early return keeps the compact notification width policy"
+        ],
+        "continuous_corner_postimage_sha256": "b1e324b417f9a7caf35c3d02f225cb1713d84324553bf549e0d910d6a88125f8"
+      },
+      {
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+        "sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2",
+        "provided_by": "GuestOS/systemui/apply-compact-qs-patch.py",
+        "preserved_contract": [
+          "heightIn minimum of 72dp allows native scaled tile content to determine height",
+          "the 48dp interaction target remains unchanged",
+          "font scale and density remain unclamped"
+        ],
+        "continuous_corner_postimage_sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d"
+      }
+    ],
+    "volume_panel_root": {
+      "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/ui/composable/VolumePanelRoot.kt",
+      "postimage_sha256": "f06c97d88af100cbe223ae7b52b0e4f27025d0e7734ace5c049efaad2b448100",
+      "preserved_contract": [
+        "fontScale greater than 1f selects the vertical scrollable layout",
+        "normal font scale keeps the existing two-column layout",
+        "font clamping remains disabled"
+      ]
+    },
+    "restore_api": {
+      "command": "--restore-composed-preimage",
+      "purpose": "restore the continuous-corners postimage before rerunning upstream helpers",
+      "reverse_fuzz": 0,
+      "accepted_statuses": [
+        "restored",
+        "already_preimage",
+        "not_applied",
+        "would_restore"
+      ],
+      "unknown_or_mixed_state": "reject",
+      "legacy_composed_preimage_state": "legacy_composed_preimage_v1",
+      "accepted_source_states": {
+        "continuous_postimage": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+            "sha256": "65c2244a095f50aa8ab619a56a4a0e626458d2d5390f99d12b2cc089f7639df1"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+            "sha256": "e64e0627c02b41515ee8b3a7a1df38d1debd979de35cd4e2e0a7afe195f67517"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+            "sha256": "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+            "sha256": "1e88f736c9475db845d135765970a297192d9e552d402fce53bab8ecda3364f5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+            "sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+            "sha256": "b08a9e3d955107b88c978e817ab5af98abbda2a8d6eb37cf81480f4a153ec8c2"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+            "sha256": "f1117417a4fa4f848edfd06a4e6cb834e428c50f7573c50ad87b63faf9bde360"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+            "sha256": "b1e324b417f9a7caf35c3d02f225cb1713d84324553bf549e0d910d6a88125f8"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+            "sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+            "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31"
+          }
+        ],
+        "composed_preimage": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "3e8c54b08778f6e12524f74fa27575a7b625f7e5dfa34f330b456fce46a17bae"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+            "sha256": "c554912c803afeeb898831191c453ef27c7333f77fb424ab25a857e90f0c7c16"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+            "sha256": "f16252b6a36c58b50eb6a726344a2daff579f1f0ec3384cf5be56365040044fc"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+            "sha256": "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+            "sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+            "sha256": "3e555626e4d053495bbcfd7e1314899ad54052785551da3d8b6276e5b584dbe5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+            "sha256": "d90b726bae84b73fb9f11cce7abc736d7c8ef321439d8b8d755cefc916b4cc4b"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+            "sha256": "2d639edb9b8639238c27da11e204647329b8d89df0f00c2d9b81fdc020812cda"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+            "sha256": null
+          }
+        ],
+        "upstream_pristine_preimage_v1": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "3e8c54b08778f6e12524f74fa27575a7b625f7e5dfa34f330b456fce46a17bae"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+            "sha256": "c554912c803afeeb898831191c453ef27c7333f77fb424ab25a857e90f0c7c16"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+            "sha256": "f16252b6a36c58b50eb6a726344a2daff579f1f0ec3384cf5be56365040044fc"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+            "sha256": "ada1a9f3d09cecaf9334e39f70075fcba3cec184e9beccba058e03260e05cc8d"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+            "sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+            "sha256": "3e555626e4d053495bbcfd7e1314899ad54052785551da3d8b6276e5b584dbe5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+            "sha256": "d90b726bae84b73fb9f11cce7abc736d7c8ef321439d8b8d755cefc916b4cc4b"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+            "sha256": "a214a9c99ddcaf19d89933b145225cc57f843eeed4139455563eee6f25268970"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+            "sha256": null
+          }
+        ],
+        "legacy_composed_preimage_v1": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "3e8c54b08778f6e12524f74fa27575a7b625f7e5dfa34f330b456fce46a17bae"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+            "sha256": "c554912c803afeeb898831191c453ef27c7333f77fb424ab25a857e90f0c7c16"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+            "sha256": "f16252b6a36c58b50eb6a726344a2daff579f1f0ec3384cf5be56365040044fc"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+            "sha256": "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+            "sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+            "sha256": "3e555626e4d053495bbcfd7e1314899ad54052785551da3d8b6276e5b584dbe5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+            "sha256": "d90b726bae84b73fb9f11cce7abc736d7c8ef321439d8b8d755cefc916b4cc4b"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+            "sha256": "2d639edb9b8639238c27da11e204647329b8d89df0f00c2d9b81fdc020812cda"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+            "sha256": null
+          }
+        ],
+        "legacy_continuous_postimage_v1": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+            "sha256": "65c2244a095f50aa8ab619a56a4a0e626458d2d5390f99d12b2cc089f7639df1"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+            "sha256": "e64e0627c02b41515ee8b3a7a1df38d1debd979de35cd4e2e0a7afe195f67517"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+            "sha256": "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+            "sha256": "dacd9040b751e05fb4c71cda900a605189766e531165d703e56d7e72c6b04797"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+            "sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+            "sha256": "9b3ae0da937113e904137aeabc79372ead3377d8f89c2cc6b4de39b90362b003"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+            "sha256": "bdb312a2003d908081356f7bd25e821a93af9f2d668ec62832b4b3e312a0ec82"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+            "sha256": "27165a841ec4138f7a9bb0fe2f6e1fda79329f4303f744375c81716d299eeb9b"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+            "sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+            "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31"
+          }
+        ],
+        "legacy_continuous_postimage_v12": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "eb1143e135a7e28572192249dc06ee7b0c7f03a49bfe6c544e2767a212ac68b7"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+            "sha256": "65c2244a095f50aa8ab619a56a4a0e626458d2d5390f99d12b2cc089f7639df1"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+            "sha256": "e64e0627c02b41515ee8b3a7a1df38d1debd979de35cd4e2e0a7afe195f67517"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+            "sha256": "298316b6f722a02468619f38849bc50498f1af2d7ba9ad4ebb7cda84a0a6e9ea"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+            "sha256": "dacd9040b751e05fb4c71cda900a605189766e531165d703e56d7e72c6b04797"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+            "sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+            "sha256": "9b3ae0da937113e904137aeabc79372ead3377d8f89c2cc6b4de39b90362b003"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+            "sha256": "107ab7dae1b17cfea33ed0e91156353c78f85e53d09287eac9adbdcffa9dd448"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+            "sha256": "27165a841ec4138f7a9bb0fe2f6e1fda79329f4303f744375c81716d299eeb9b"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+            "sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+            "sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31"
+          }
+        ],
+        "footer_successor_precompact_qs_v1": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "0b9f9a64891d926a4ef593556a6838449e937c231c71db00992e9fb58488b802"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+            "sha256": "c554912c803afeeb898831191c453ef27c7333f77fb424ab25a857e90f0c7c16"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+            "sha256": "f16252b6a36c58b50eb6a726344a2daff579f1f0ec3384cf5be56365040044fc"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt",
+            "sha256": "d7d1717940b5e11265458187bc7aa904483f71bfc996fa745906f3f692a1bd51"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+            "sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+            "sha256": "3e555626e4d053495bbcfd7e1314899ad54052785551da3d8b6276e5b584dbe5"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+            "sha256": "d90b726bae84b73fb9f11cce7abc736d7c8ef321439d8b8d755cefc916b4cc4b"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+            "sha256": "2d639edb9b8639238c27da11e204647329b8d89df0f00c2d9b81fdc020812cda"
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+            "sha256": null
+          },
+          {
+            "path": "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java",
+            "sha256": null
+          }
+        ]
+      },
+      "footer_successor_state": {
+        "postimage_state": "footer_successor_postimage_v1",
+        "postimage_inherits": "continuous_postimage",
+        "postimage_overrides": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "9791c80d2e745a630e3a3429d0beb332987d977a8608e400df92353a9dcbe2e5"
+          }
+        ],
+        "restore_target_state": "footer_successor_composed_preimage_v1",
+        "restore_target_inherits": "composed_preimage",
+        "restore_target_overrides": [
+          {
+            "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+            "sha256": "0b9f9a64891d926a4ef593556a6838449e937c231c71db00992e9fb58488b802"
+          }
+        ],
+        "reverse_fuzz": 0,
+        "unknown_or_mixed_state": "reject"
+      },
+      "legacy_continuous_postimage_state": "legacy_continuous_postimage_v1",
+      "legacy_continuous_postimage_patch": {
+        "path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners-v1.patch",
+        "sha256": "5009157ad157694b8ae717e852701c059937b31d0e5f9e898fe49f0cec53fc7f",
+        "reverse_fuzz": 0,
+        "migration": "reverse_to_composed_preimage_then_apply_current_patch"
+      },
+      "legacy_continuous_postimage_patches": [
+        {
+          "state": "legacy_continuous_postimage_v1",
+          "path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners-v1.patch",
+          "sha256": "5009157ad157694b8ae717e852701c059937b31d0e5f9e898fe49f0cec53fc7f",
+          "reverse_fuzz": 0,
+          "migration": "reverse_to_composed_preimage_then_apply_current_patch"
+        },
+        {
+          "state": "legacy_continuous_postimage_v12",
+          "path": "GuestOS/systemui/patches/android-16.0.0_r4-continuous-corners-v12.patch",
+          "sha256": "5020314cd4fff6e83e153ecc83b78215abfce302278f3248bd30384430f7eebd",
+          "reverse_fuzz": 0,
+          "migration": "reverse_to_composed_preimage_then_apply_current_patch"
+        }
+      ],
+      "interrupted_precompact_qs": {
+        "state": "footer_successor_precompact_qs_v1",
+        "status": "not_applied",
+        "mutates_sources": false,
+        "next_step": "normal upstream and compact-QS helpers run before continuous corners",
+        "observed_failure_run": "794eb44a-6122-45ea-b8f8-0962aa8bcf83",
+        "observation_sha256": "04e00693c1c83080439680745fdfdce0451b888cf20c56b21dc6651200b0ac5e",
+        "runtime_verified": false
+      }
+    },
+    "unknown_preimages_rejected": true
+  },
+  "geometry": {
+    "source": "GuestTools/MeoMeoUI/src/dev/meomeoplayer/ui",
+    "smoothing_fraction": 0.6,
+    "path_adapter": "MeoMeoCornerPath",
+    "geometry_sha256": "b937f3beb9c502c4dd7581f131a7ea2fbb68a4a5a00dd0dd12889c8055b829d5",
+    "path_adapter_sha256": "cd806f93af53c6bb73026e6ec3670ad09d5e0056c9dd59d9b7380d35fee7bd31",
+    "systemui_staged_paths": [
+      "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java",
+      "frameworks/base/packages/SystemUI/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java"
+    ]
+  },
+  "consumers": [
+    {
+      "surface": "notifications",
+      "paths": [
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java"
+      ],
+      "behavior": "Replace row and stack rounded paths with the shared continuous-corner path while retaining the existing bounds, roundness state, clipping, and interaction model."
+    },
+    {
+      "surface": "quick_settings",
+      "paths": [
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt",
+        "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt"
+      ],
+      "behavior": "Use the shared Compose shape for tile and footer surfaces; tile state, animation, adaptive height, semantics, and touch bounds remain AOSP-owned."
+    },
+    {
+      "surface": "volume_and_media_output",
+      "paths": [
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/BottomComponentButtonSurface.kt",
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/button/ui/composable/ButtonComponent.kt",
+        "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/mediaoutput/ui/composable/MediaOutputComponent.kt"
+      ],
+      "behavior": "Use the shared Compose shape for existing button, panel, card, and icon surfaces without changing their state or accessibility semantics."
+    }
+  ],
+  "source_scope": {
+    "full_activity_clip": false,
+    "launcher_or_quickstep": false,
+    "third_party_canvas_interception": false,
+    "font_scale_clamping": false,
+    "touch_target_changes": false,
+    "adaptive_qs_tile_height": true,
+    "runtime_verified": false
+  },
+  "limitations": [
+    "This record proves pinned source and patch provenance only.",
+    "AOSP compilation, booted rendering, dynamic color, accessibility traversal, and animation smoothness require a subsequent guest build and runtime QA.",
+    "The shared geometry is product-owned Figma-style continuous-corner math; it does not claim to copy a private Pixel or Apple implementation."
+  ],
+  "animation_boundaries": [
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/meomeo/ui/MeoMeoContinuousCornerShape.kt",
+      "method": "createOutline"
+    },
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/ExpandableOutlineView.java",
+      "method": "getClipPath"
+    },
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+      "method": "setRadius"
+    },
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+      "method": "updateBackgroundRadii"
+    },
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/row/NotificationBackgroundView.java",
+      "method": "updateFocusOverlayRadii"
+    },
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+      "method": "setClippingShape"
+    },
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+      "method": "setNegativeClippingShape"
+    },
+    {
+      "sanitizer": "sanitizeAnimatedCornerRadius",
+      "finite_policy": "preserve",
+      "negative_policy": "clamp_to_zero",
+      "non_finite_policy": "clamp_to_zero",
+      "raw_animation_inputs_preserved": true,
+      "strict_geometry_contract_preserved": true,
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java",
+      "method": "updateRoundedClipPath"
+    }
+  ]
+}

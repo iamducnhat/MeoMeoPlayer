@@ -1,0 +1,580 @@
+--- a/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
++++ b/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
+@@ -8,12 +8,16 @@
+ #ifndef LIBANGLE_RENDERER_METAL_MEOMEO_METAL_PROBE_H_
+ #define LIBANGLE_RENDERER_METAL_MEOMEO_METAL_PROBE_H_
+ 
++#import <Metal/Metal.h>
++
+ #include <algorithm>
+ #include <atomic>
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
++#include <functional>
++#include <thread>
+ 
+ namespace rx
+ {
+@@ -151,8 +155,180 @@
+ inline bool isReplayTargetSize(uint32_t width, uint32_t height)
+ {
+     return width == 160u && height == 90u;
++}
++
++inline unsigned long long ptr(const void *value);
++
++// GPU0038 is a read-only identity/lifetime trace for the external 160x90
++// render target.  It is deliberately separate from the replay probe: the
++// trace must be disabled in normal rendering and must not consume any of the
++// earlier probe budgets.  The event cap is process-wide and the sequence is
++// monotonic across ANGLE worker threads.
++inline bool identityProbeEnabled()
++{
++    static const bool value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE");
++        const bool on   = raw != nullptr && std::strcmp(raw, "1") == 0;
++        if (on)
++        {
++            const char *limitRaw =
++                std::getenv("MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE_LIMIT");
++            std::fprintf(stderr,
++                         "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE event=armed guard=1 "
++                         "limit=%s max_events=512\n",
++                         limitRaw != nullptr ? limitRaw : "default");
++            std::fflush(stderr);
++        }
++        return on;
++    }();
++    return value;
++}
++
++inline uint32_t identityProbeLimit()
++{
++    static const uint32_t value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE_LIMIT");
++        if (raw == nullptr || *raw == '\0')
++        {
++            return 512u;
++        }
++
++        char *end = nullptr;
++        const unsigned long parsed = std::strtoul(raw, &end, 10);
++        if (end == raw || *end != '\0')
++        {
++            return 512u;
++        }
++        return static_cast<uint32_t>(std::min<unsigned long>(parsed, 512ul));
++    }();
++    return value;
++}
++
++inline std::atomic<uint64_t> &identityProbeEventCounter()
++{
++    static std::atomic<uint64_t> counter{0};
++    return counter;
++}
++
++inline uint64_t identityProbeThreadID()
++{
++    return static_cast<uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
++}
++
++inline bool isIdentityTargetTexture(id<MTLTexture> texture)
++{
++    return texture != nil && texture.width == 160 && texture.height == 90;
++}
++
++// Check the target dimensions before taking the event budget.  Lifecycle
++// calls may have nil on one side after a reset, so callers pass the known
++// dimensions separately when they have them.
++inline bool allowIdentityEvent(id<MTLTexture> oldTexture,
++                               id<MTLTexture> newTexture,
++                               uint32_t knownWidth = 0,
++                               uint32_t knownHeight = 0,
++                               uint64_t *sequenceOut = nullptr)
++{
++    if (!identityProbeEnabled())
++    {
++        return false;
++    }
++
++    const bool target = isIdentityTargetTexture(oldTexture) ||
++                        isIdentityTargetTexture(newTexture) ||
++                        isReplayTargetSize(knownWidth, knownHeight);
++    if (!target)
++    {
++        return false;
++    }
++
++    const uint64_t sequence =
++        identityProbeEventCounter().fetch_add(1, std::memory_order_relaxed) + 1;
++    if (sequence > identityProbeLimit())
++    {
++        return false;
++    }
++    if (sequenceOut != nullptr)
++    {
++        *sequenceOut = sequence;
++    }
++    return true;
+ }
+ 
++inline unsigned long long identityMTLTextureParent(id<MTLTexture> texture)
++{
++    return texture != nil ? ptr(texture.parentTexture) : 0ull;
++}
++
++inline unsigned long long identityMTLTextureIOSurface(id<MTLTexture> texture)
++{
++    return texture != nil ? ptr(texture.iosurface) : 0ull;
++}
++
++inline unsigned long long identityMTLTextureBuffer(id<MTLTexture> texture)
++{
++    return texture != nil ? ptr(texture.buffer) : 0ull;
++}
++
++inline unsigned long long identityMTLTextureBufferOffset(id<MTLTexture> texture)
++{
++    return texture != nil ? static_cast<unsigned long long>(texture.bufferOffset) : 0ull;
++}
++
++inline unsigned long long identityMTLTextureUsage(id<MTLTexture> texture)
++{
++    return texture != nil ? static_cast<unsigned long long>(texture.usage) : 0ull;
++}
++
++inline unsigned long long identityMTLTextureStorageMode(id<MTLTexture> texture)
++{
++    return texture != nil ? static_cast<unsigned long long>(texture.storageMode)
++                          : 0ull;
++}
++
++inline void writeIdentityTexture(FILE *stream, const char *label, id<MTLTexture> texture)
++{
++    const unsigned long long native = ptr(texture);
++    std::fprintf(stream,
++                 "%s_native=0x%llx %s_width=%u %s_height=%u %s_depth=%u "
++                 "%s_parent=0x%llx %s_parent_level=%lu %s_parent_slice=%lu "
++                 "%s_iosurface=0x%llx %s_iosurface_plane=%lu %s_buffer=0x%llx "
++                 "%s_buffer_offset=%llu %s_buffer_row_bytes=%llu %s_usage=0x%llx "
++                 "%s_storage_mode=%llu %s_format=0x%lx %s_type=%lu ",
++                 label,
++                 native,
++                 label,
++                 texture != nil ? static_cast<unsigned int>(texture.width) : 0u,
++                 label,
++                 texture != nil ? static_cast<unsigned int>(texture.height) : 0u,
++                 label,
++                 texture != nil ? static_cast<unsigned int>(texture.depth) : 0u,
++                 label,
++                 identityMTLTextureParent(texture),
++                 label,
++                 texture != nil ? static_cast<unsigned long>(texture.parentRelativeLevel) : 0ul,
++                 label,
++                 texture != nil ? static_cast<unsigned long>(texture.parentRelativeSlice) : 0ul,
++                 label,
++                 identityMTLTextureIOSurface(texture),
++                 label,
++                 texture != nil ? static_cast<unsigned long>(texture.iosurfacePlane) : 0ul,
++                 label,
++                 identityMTLTextureBuffer(texture),
++                 label,
++                 identityMTLTextureBufferOffset(texture),
++                 label,
++                 texture != nil ? static_cast<unsigned long long>(texture.bufferBytesPerRow) : 0ull,
++                 label,
++                 identityMTLTextureUsage(texture),
++                 label,
++                 identityMTLTextureStorageMode(texture),
++                 label,
++                 texture != nil ? static_cast<unsigned long>(texture.pixelFormat) : 0ul,
++                 label,
++                 texture != nil ? static_cast<unsigned long>(texture.textureType) : 0ul);
++}
++
+ // Defined by the Metal command-buffer translation unit.  FramebufferMtl uses
+ // the same thread-local value to correlate a post-fence readback observation
+ // with the replay transaction that produced the most recent target draw.
+--- a/src/libANGLE/renderer/metal/FrameBufferMtl.mm
++++ b/src/libANGLE/renderer/metal/FrameBufferMtl.mm
+@@ -65,6 +65,52 @@
+ {
+     return renderTarget != nullptr && renderTarget->getFormat() != nullptr &&
+            renderTarget->getTexture() != nullptr;
++}
++
++void RecordIdentityFramebufferEvent(const char *event,
++                                    const FramebufferMtl *framebuffer,
++                                    const gl::Context *context,
++                                    const RenderTargetMtl *cachedTarget,
++                                    const RenderTargetMtl *resolvedTarget,
++                                    bool cacheUsable,
++                                    size_t readIndex)
++{
++    const mtl::TextureRef cachedRef = cachedTarget != nullptr ? cachedTarget->getTexture() : nullptr;
++    const mtl::TextureRef resolvedRef =
++        resolvedTarget != nullptr ? resolvedTarget->getTexture() : nullptr;
++    id<MTLTexture> cachedTexture = cachedRef != nullptr ? cachedRef->get() : nil;
++    id<MTLTexture> resolvedTexture = resolvedRef != nullptr ? resolvedRef->get() : nil;
++    const gl::Extents extents = framebuffer->getState().getExtents();
++    uint64_t sequence = 0;
++    if (!meomeo_metal_probe::allowIdentityEvent(cachedTexture, resolvedTexture,
++                                                static_cast<uint32_t>(extents.width),
++                                                static_cast<uint32_t>(extents.height), &sequence))
++    {
++        return;
++    }
++
++    std::fprintf(stderr,
++                 "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE event=%s seq=%llu thread=%llu "
++                 "context=0x%llx framebuffer=0x%llx fbo_id=%u fbo_serial=%llu "
++                 "read_index=%zu cache_usable=%d cached_rt=0x%llx cached_wrapper=0x%llx "
++                 "resolved_rt=0x%llx resolved_wrapper=0x%llx ",
++                 event,
++                 static_cast<unsigned long long>(sequence),
++                 static_cast<unsigned long long>(meomeo_metal_probe::identityProbeThreadID()),
++                 meomeo_metal_probe::ptr(context),
++                 meomeo_metal_probe::ptr(framebuffer),
++                 framebuffer->getState().id().value,
++                 static_cast<unsigned long long>(framebuffer->getState().getFramebufferSerial().getValue()),
++                 readIndex,
++                 cacheUsable ? 1 : 0,
++                 meomeo_metal_probe::ptr(cachedTarget),
++                 meomeo_metal_probe::ptr(cachedRef.get()),
++                 meomeo_metal_probe::ptr(resolvedTarget),
++                 meomeo_metal_probe::ptr(resolvedRef.get()));
++    meomeo_metal_probe::writeIdentityTexture(stderr, "cached", cachedTexture);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "resolved", resolvedTexture);
++    std::fprintf(stderr, "extent_width=%d extent_height=%d\n", extents.width, extents.height);
++    std::fflush(stderr);
+ }
+ 
+ class MeoMeoAngleGpuDiagnostics final
+@@ -869,6 +915,8 @@
+     // Non-default framebuffers keep the existing cache when it is complete.
+     if (!mBackbuffer && IsUsableColorRenderTarget(cachedRenderTarget))
+     {
++        RecordIdentityFramebufferEvent("read_cache_hit", this, context, cachedRenderTarget,
++                                       cachedRenderTarget, true, readIndex);
+         return cachedRenderTarget;
+     }
+ 
+@@ -885,6 +933,8 @@
+                                             &currentTarget)) ||
+         !IsUsableColorRenderTarget(currentTarget))
+     {
++        RecordIdentityFramebufferEvent("read_resolve_failed", this, context, cachedRenderTarget,
++                                       currentTarget, false, readIndex);
+         MeoMeoAngleGpuDiagnostics::record(
+             MeoMeoAngleGpuDiagnostics::Event::kTargetUnusable);
+         return nullptr;
+@@ -894,6 +944,8 @@
+     // the render-target array is an implementation cache whose refreshed value
+     // is the only state changed here.
+     const_cast<FramebufferMtl *>(this)->mColorRenderTargets[readIndex] = currentTarget;
++    RecordIdentityFramebufferEvent("read_resolve", this, context, cachedRenderTarget,
++                                   currentTarget, false, readIndex);
+     return currentTarget;
+ }
+ 
+@@ -935,10 +987,16 @@
+                                             &currentTarget)) ||
+         !IsUsableColorRenderTarget(currentTarget))
+     {
++        RecordIdentityFramebufferEvent("read_nocache_resolve_failed", this, context,
++                                       mColorRenderTargets[mState.getReadIndex()], currentTarget,
++                                       false, mState.getReadIndex());
+         MeoMeoAngleGpuDiagnostics::record(
+             MeoMeoAngleGpuDiagnostics::Event::kTargetUnusable);
+         return nullptr;
+     }
++    RecordIdentityFramebufferEvent("read_nocache_resolve", this, context,
++                                   mColorRenderTargets[mState.getReadIndex()], currentTarget,
++                                   false, mState.getReadIndex());
+     return currentTarget;
+ }
+ 
+@@ -1126,6 +1184,7 @@
+                                                        const gl::FramebufferAttachment *attachment,
+                                                        RenderTargetMtl **cachedRenderTarget)
+ {
++    RenderTargetMtl *oldRenderTarget = cachedRenderTarget != nullptr ? *cachedRenderTarget : nullptr;
+     RenderTargetMtl *newRenderTarget = nullptr;
+     if (attachment)
+     {
+@@ -1134,6 +1193,9 @@
+                                               &newRenderTarget));
+     }
+     *cachedRenderTarget = newRenderTarget;
++    RecordIdentityFramebufferEvent("cache_update", this, context, oldRenderTarget,
++                                   newRenderTarget, IsUsableColorRenderTarget(oldRenderTarget),
++                                   mState.getReadIndex());
+     return angle::Result::Continue;
+ }
+ 
+@@ -1243,6 +1305,8 @@
+         if (colorRenderTarget)
+         {
+             colorRenderTarget->toRenderPassAttachmentDesc(&colorAttachment);
++            RecordIdentityFramebufferEvent("prepare_render_pass", this, context, colorRenderTarget,
++                                           colorRenderTarget, true, colorIndexGL);
+ 
+             desc.numColorAttachments = std::max(desc.numColorAttachments, colorIndexGL + 1);
+             desc.sampleCount = std::max(desc.sampleCount, colorRenderTarget->getRenderSamples());
+--- a/src/libANGLE/renderer/metal/TextureMtl.mm
++++ b/src/libANGLE/renderer/metal/TextureMtl.mm
+@@ -35,6 +35,54 @@
+ namespace
+ {
+ 
++void RecordIdentityTextureEvent(const char *event,
++                                const TextureMtl *textureMtl,
++                                const gl::Context *context,
++                                const mtl::TextureRef &oldRef,
++                                const mtl::TextureRef &newRef,
++                                uint32_t knownWidth = 0,
++                                uint32_t knownHeight = 0,
++                                const RenderTargetMtl *oldTarget = nullptr,
++                                const RenderTargetMtl *newTarget = nullptr)
++{
++    id<MTLTexture> oldTexture = oldRef != nullptr ? oldRef->get() : nil;
++    id<MTLTexture> newTexture = newRef != nullptr ? newRef->get() : nil;
++    uint64_t sequence = 0;
++    if (!meomeo_metal_probe::allowIdentityEvent(oldTexture, newTexture, knownWidth, knownHeight,
++                                                &sequence))
++    {
++        return;
++    }
++
++    const mtl::TextureRef oldTargetRef =
++        oldTarget != nullptr ? oldTarget->getTexture() : nullptr;
++    const mtl::TextureRef newTargetRef =
++        newTarget != nullptr ? newTarget->getTexture() : nullptr;
++    std::fprintf(stderr,
++                 "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE event=%s seq=%llu thread=%llu "
++                 "context=0x%llx texture_mtl=0x%llx old_wrapper=0x%llx new_wrapper=0x%llx "
++                 "old_target=0x%llx new_target=0x%llx ",
++                 event,
++                 static_cast<unsigned long long>(sequence),
++                 static_cast<unsigned long long>(meomeo_metal_probe::identityProbeThreadID()),
++                 meomeo_metal_probe::ptr(context),
++                 meomeo_metal_probe::ptr(textureMtl),
++                 meomeo_metal_probe::ptr(oldRef.get()),
++                 meomeo_metal_probe::ptr(newRef.get()),
++                 meomeo_metal_probe::ptr(oldTarget),
++                 meomeo_metal_probe::ptr(newTarget));
++    meomeo_metal_probe::writeIdentityTexture(stderr, "old", oldTexture);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "new", newTexture);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "old_target", oldTargetRef != nullptr
++                                                           ? oldTargetRef->get()
++                                                           : nil);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "new_target", newTargetRef != nullptr
++                                                           ? newTargetRef->get()
++                                                           : nil);
++    std::fprintf(stderr, "known_width=%u known_height=%u\n", knownWidth, knownHeight);
++    std::fflush(stderr);
++}
++
+ gl::ImageIndex GetZeroLevelIndex(const mtl::TextureRef &image)
+ {
+     switch (image->textureType())
+@@ -645,6 +693,27 @@
+ 
+ void TextureMtl::releaseTexture(bool releaseImages, bool releaseTextureObjectsOnly)
+ {
++
++    const mtl::TextureRef oldNativeTexture = mNativeTexture;
++    RecordIdentityTextureEvent(releaseTextureObjectsOnly
++                                   ? "release_texture_objects_only"
++                                   : (releaseImages ? "release_texture_images"
++                                                     : "release_texture_keep_images"),
++                               this, nullptr, oldNativeTexture, nullptr);
++
++    // The per-image RenderTargetMtl objects are reset below.  Observe their
++    // old wrapper/native identity before reset so a later lazy getRenderTarget
++    // event can be compared with the exact object that was discarded.
++    for (auto &sliceRenderTargets : mPerLayerRenderTargets)
++    {
++        for (RenderTargetMtl &mipRenderTarget : sliceRenderTargets.second)
++        {
++            const mtl::TextureRef oldRenderTargetTexture = mipRenderTarget.getTexture();
++            RecordIdentityTextureEvent("release_render_target", this, nullptr,
++                                       oldRenderTargetTexture, nullptr, 0, 0, &mipRenderTarget,
++                                       nullptr);
++        }
++    }
+ 
+     if (releaseImages)
+     {
+@@ -997,6 +1066,7 @@
+            imageIndex.getType() == gl::TextureType::_2DMultisample || imageIndex.hasLayer());
+     GLuint layer         = GetImageLayerIndexFrom(imageIndex);
+     RenderTargetMtl &rtt = mPerLayerRenderTargets[layer][imageIndex.getLevelIndex()];
++    const mtl::TextureRef oldRenderTargetTexture = rtt.getTexture();
+     if (!rtt.getTexture())
+     {
+         // Lazy initialization of render target:
+@@ -1014,6 +1084,9 @@
+             }
+         }
+     }
++    const mtl::TextureRef newRenderTargetTexture = rtt.getTexture();
++    RecordIdentityTextureEvent("get_render_target", this, nullptr, oldRenderTargetTexture,
++                               newRenderTargetTexture, 0, 0, &rtt, &rtt);
+     return rtt;
+ }
+ 
+@@ -1235,6 +1308,7 @@
+                                             gl::TextureType type,
+                                             egl::Image *image)
+ {
++    const mtl::TextureRef oldNativeTexture = mNativeTexture;
+     releaseTexture(true);
+ 
+     ContextMtl *contextMtl = mtl::GetImpl(context);
+@@ -1246,6 +1320,8 @@
+     }
+ 
+     mNativeTexture = imageMtl->getTexture();
++    RecordIdentityTextureEvent("set_egl_image_target", this, context, oldNativeTexture,
++                               mNativeTexture);
+ 
+     const angle::FormatID angleFormatId =
+         angle::Format::InternalFormatToID(image->getFormat().info->sizedInternalFormat);
+@@ -1421,7 +1497,10 @@
+     ContextMtl *contextMtl = mtl::GetImpl(context);
+     ANGLE_MTL_TRY(contextMtl, mNativeTexture);
+ 
+-    *rtOut = &getRenderTarget(imageIndex);
++    RenderTargetMtl *renderTarget = &getRenderTarget(imageIndex);
++    *rtOut = renderTarget;
++    RecordIdentityTextureEvent("get_attachment_render_target", this, context, mNativeTexture,
++                               mNativeTexture, 0, 0, nullptr, renderTarget);
+ 
+     return angle::Result::Continue;
+ }
+--- a/src/libANGLE/renderer/metal/RenderTargetMtl.mm
++++ b/src/libANGLE/renderer/metal/RenderTargetMtl.mm
+@@ -8,9 +8,54 @@
+ //
+ 
+ #include "libANGLE/renderer/metal/RenderTargetMtl.h"
++#include "libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+ 
+ namespace rx
+ {
++namespace
++{
++void RecordIdentityRenderTargetEvent(const char *event,
++                                     const RenderTargetMtl *renderTarget,
++                                     const mtl::TextureRef &oldTexture,
++                                     const mtl::TextureRef &newTexture,
++                                     const mtl::TextureRef &oldImplicit,
++                                     const mtl::TextureRef &newImplicit,
++                                     const mtl::MipmapNativeLevel &level,
++                                     uint32_t layer)
++{
++    id<MTLTexture> oldNative = oldTexture != nullptr ? oldTexture->get() : nil;
++    id<MTLTexture> newNative = newTexture != nullptr ? newTexture->get() : nil;
++    uint64_t sequence = 0;
++    if (!meomeo_metal_probe::allowIdentityEvent(oldNative, newNative, 0, 0, &sequence))
++    {
++        return;
++    }
++
++    std::fprintf(stderr,
++                 "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE event=%s seq=%llu thread=%llu "
++                 "render_target=0x%llx old_wrapper=0x%llx new_wrapper=0x%llx "
++                 "old_implicit_wrapper=0x%llx new_implicit_wrapper=0x%llx level=%u layer=%u ",
++                 event,
++                 static_cast<unsigned long long>(sequence),
++                 static_cast<unsigned long long>(meomeo_metal_probe::identityProbeThreadID()),
++                 meomeo_metal_probe::ptr(renderTarget),
++                 meomeo_metal_probe::ptr(oldTexture.get()),
++                 meomeo_metal_probe::ptr(newTexture.get()),
++                 meomeo_metal_probe::ptr(oldImplicit.get()),
++                 meomeo_metal_probe::ptr(newImplicit.get()),
++                 level.get(),
++                 layer);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "old", oldNative);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "new", newNative);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "old_implicit",
++                                              oldImplicit != nullptr ? oldImplicit->get() : nil);
++    meomeo_metal_probe::writeIdentityTexture(stderr, "new_implicit",
++                                              newImplicit != nullptr ? newImplicit->get() : nil);
++    std::fprintf(stderr, "\n");
++    std::fflush(stderr);
++}
++}  // namespace
++
+ RenderTargetMtl::RenderTargetMtl() {}
+ 
+ RenderTargetMtl::~RenderTargetMtl()
+@@ -40,6 +85,10 @@
+                                                uint32_t layer,
+                                                const mtl::Format &format)
+ {
++    const mtl::TextureRef oldTexture = mTexture.lock();
++    const mtl::TextureRef oldImplicitMSTexture = mImplicitMSTexture.lock();
++    RecordIdentityRenderTargetEvent("render_target_set", this, oldTexture, texture,
++                                    oldImplicitMSTexture, implicitMSTexture, level, layer);
+     mTexture           = texture;
+     mImplicitMSTexture = implicitMSTexture;
+     mLevelIndex        = level;
+@@ -49,6 +98,10 @@
+ 
+ void RenderTargetMtl::setTexture(const mtl::TextureRef &texture)
+ {
++    const mtl::TextureRef oldTexture = mTexture.lock();
++    RecordIdentityRenderTargetEvent("render_target_set_texture", this, oldTexture, texture,
++                                    mImplicitMSTexture.lock(), mImplicitMSTexture.lock(),
++                                    mLevelIndex, mLayerIndex);
+     mTexture = texture;
+ }
+ 
+@@ -65,6 +118,10 @@
+ 
+ void RenderTargetMtl::reset()
+ {
++    const mtl::TextureRef oldTexture = mTexture.lock();
++    const mtl::TextureRef oldImplicitMSTexture = mImplicitMSTexture.lock();
++    RecordIdentityRenderTargetEvent("render_target_reset", this, oldTexture, nullptr,
++                                    oldImplicitMSTexture, nullptr, mLevelIndex, mLayerIndex);
+     mTexture.reset();
+     mImplicitMSTexture.reset();
+     mLevelIndex = mtl::kZeroNativeMipLevel;
+--- a/src/libANGLE/renderer/metal/mtl_resources.mm
++++ b/src/libANGLE/renderer/metal/mtl_resources.mm
+@@ -19,6 +19,7 @@
+ #include "libANGLE/renderer/metal/mtl_command_buffer.h"
+ #include "libANGLE/renderer/metal/mtl_context_device.h"
+ #include "libANGLE/renderer/metal/mtl_format_utils.h"
++#include "libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+ #include "libANGLE/renderer/metal/mtl_utils.h"
+ 
+ namespace rx
+@@ -876,6 +877,21 @@
+ 
+ void Texture::set(id<MTLTexture> metalTexture)
+ {
++    id<MTLTexture> oldTexture = get();
++    uint64_t sequence        = 0;
++    if (meomeo_metal_probe::allowIdentityEvent(oldTexture, metalTexture, 0, 0, &sequence))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_IDENTITY_PROBE event=mtl_texture_set "
++                     "seq=%llu thread=%llu wrapper=0x%llx ",
++                     static_cast<unsigned long long>(sequence),
++                     static_cast<unsigned long long>(meomeo_metal_probe::identityProbeThreadID()),
++                     meomeo_metal_probe::ptr(this));
++        meomeo_metal_probe::writeIdentityTexture(stderr, "old", oldTexture);
++        meomeo_metal_probe::writeIdentityTexture(stderr, "new", metalTexture);
++        std::fprintf(stderr, "\n");
++        std::fflush(stderr);
++    }
+     ParentClass::set(metalTexture);
+     // Reset stencil view
+     mStencilView     = nullptr;

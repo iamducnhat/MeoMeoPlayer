@@ -1,0 +1,45 @@
+{
+  "aosp_tag": "android-16.0.0_r4",
+  "artifact": {
+    "helper": "GuestOS/patches/apply-wms-boot-lock-patch.py",
+    "helper_sha256": "815510de17445e55083470ad556348391e8cb1d3ae17363f4b45ffe95b52e2cb",
+    "patch": "GuestOS/patches/new0012-wms-boot-lock.patch",
+    "patch_sha256": "1a133b7b66f80561efc7b0272e94dde2a8a2bbd16005891a2e4a5152a956dec6"
+  },
+  "design": {
+    "caller_outer_global_lock_required": false,
+    "exactly_one_in_flight_boot_finished_call": true,
+    "failed_attempt_waiters_re_evaluate": true,
+    "failure_clears_gate_and_notifies_waiters": true,
+    "global_lock_held_during_surface_flinger_wait": false,
+    "interrupted_wait_returns_and_restores_status": true,
+    "runtime_verified": false,
+    "two_phase_surface_flinger_call": true
+  },
+  "receipt_contract": {
+    "runtime_verified": false,
+    "schema": "meomeoplayer.wms-boot-lock-patch.v1",
+    "source_states": {
+      "already_applied": "patched",
+      "applied": "patched"
+    },
+    "statuses": [
+      "applied",
+      "already_applied"
+    ]
+  },
+  "schema": "meomeoplayer.wms-boot-lock-provenance.v1",
+  "source": {
+    "after_sha256": "0efe9616350e71c57a03efc1ba7db95399bb71c08874a4967f02bf8273a70df1",
+    "before_sha256": "a4f3890b225a6a1d5b6376d659caf353f55c37549185413ab2ce90f9009f1c4e",
+    "blob_sha1": "686a2208a14ea8c52697a9cc6185d727150aba4b",
+    "file": "frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java",
+    "project": "frameworks/base",
+    "revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4"
+  },
+  "verification": {
+    "build_verified": false,
+    "helper_structural_checks": "passed",
+    "runtime_verified": false
+  }
+}

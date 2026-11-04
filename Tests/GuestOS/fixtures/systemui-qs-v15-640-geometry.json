@@ -1,0 +1,37 @@
+{
+  "configuration": {
+    "physical_px": [1600, 900],
+    "logical_dp": [400, 225],
+    "density_dpi": 640,
+    "font_scale": 1.0,
+    "orientation": "landscape"
+  },
+  "evidence": {
+    "png_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/mumu-improvements-20261030/native-v15-aosp-runtime-20261031/full-900-disk8-retry2/aosp-dpi-640-quick-settings.png",
+    "png_sha256": "e1d77037dc5c9a6c56bffd5b4d1f07d881b317f65d24b2c3e772305fcdb6c3ee",
+    "xml_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/mumu-improvements-20261030/native-v15-aosp-runtime-20261031/full-900-disk8-retry2/aosp-quick-settings-AB1E9AF8-1027-4424-B02E-67B54DC280B0.xml",
+    "xml_sha256": "3f3119ae7151109e482c74a858a650098b371f8794315e98b8cd63860fc0cd6d",
+    "footer_observation": "Multiple transient state icons paint into the active-service label in the V15 640dpi capture."
+  },
+  "bounds_px": {
+    "brightness_slider": [64, 232, 1536, 424],
+    "qs_pager_viewport": [64, 464, 1536, 660],
+    "first_large_tile_raw": [64, 464, 784, 692],
+    "footer_root": [0, 660, 1600, 900],
+    "active_service_text": [248, 755, 984, 821],
+    "active_service_button": [64, 692, 1152, 884],
+    "settings_action": [1168, 692, 1360, 884],
+    "power_action": [1360, 692, 1552, 884]
+  },
+  "visual_predicate": {
+    "kind": "xml_notification_image_overlap_with_active_service_text",
+    "notification_image_bounds": [
+      [116, 756, 204, 852],
+      [204, 756, 292, 852],
+      [292, 756, 380, 852]
+    ],
+    "images_inside_active_service_button": 3,
+    "images_intersecting_active_service_text": 2,
+    "minimum_intersection_area_px": 2860
+  }
+}

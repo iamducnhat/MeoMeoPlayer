@@ -1,0 +1,103 @@
+{
+  "schema": "meomeoplayer.android-engine.gpu0046-empty-invalidation.v2",
+  "candidate": "GPU0046",
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0046-empty-invalidation/new0046-empty-invalidation.patch",
+  "created_at": "2026-10-29T23:59:00+07:00",
+  "scope_status": "prepared_not_applied",
+  "target_project": "hardware/google/gfxstream",
+  "source_checkout": {
+    "authoritative_recovery_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022",
+    "source_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream",
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "prepared_worktree_required": true,
+    "clean_upstream_preimage_rejected": true,
+    "target": "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp",
+    "canonical_source_mutated_by_gpu0046": false,
+    "source_overlay": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0046-empty-invalidation-20261029/source-overlay/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v30_imp.cpp"
+  },
+  "files": [
+    {
+      "path": "host/gl/glestranslator/gles_v2/gles_v30_imp.cpp",
+      "preimage_present": true,
+      "preimage_sha256": "c2a6619d203606f0b7467ed36b69b1f1afb247d95009406dd85993b114e9fca4",
+      "preimage_size_bytes": 50860,
+      "postimage_sha256": "8eb64f72fa36f3ee03593b8d2b22fb7020f5d05136cd92fc84c5fb5b7537614c",
+      "postimage_size_bytes": 51258
+    }
+  ],
+  "patch_sha256": "b21b6ea1e6e975844f3d455f46ceceb52484d69b2b802ee2d368b5b595fefb76",
+  "change_scope": {
+    "shared_helper": "guard numAttachments <= 0 and use vector::data() for positive copy",
+    "negative_numAttachments": "GL_INVALID_VALUE in both entry points before vector construction",
+    "zero_numAttachments": "valid no-op after target validation and (for sub) dimension validation; no empty vector index and no dispatcher call",
+    "subframe_dimensions": "GL_INVALID_VALUE for negative width or height remains before zero-count return",
+    "positive_path": "existing max-color-attachment checks, emulated attachment translation, and dispatcher order retained",
+    "native_default_framebuffer_branches_preserved": true,
+    "invalidated_only": "helper plus glInvalidateFramebuffer and glInvalidateSubFramebuffer; no DrawBuffers/ReadBuffer diff",
+    "discard_siblings_changed": false,
+    "host_gpu_backend_changed": false,
+    "software_rendering_fallback_introduced": false,
+    "readback_or_iosurface_changed": false,
+    "lock_order_changed": false,
+    "ANGLE_backend_changed": false
+  },
+  "source_line_map": {
+    "prepared_preimage_native_fbo_branches": [
+      588,
+      615
+    ],
+    "prepared_preimage_helper_empty_copy": [
+      639
+    ],
+    "prepared_preimage_framebuffer_empty_dispatch_index": [
+      673
+    ],
+    "prepared_preimage_subframebuffer_empty_dispatch_index": [
+      698
+    ],
+    "postimage_native_fbo_branches": [
+      588,
+      615
+    ],
+    "postimage_helper_guard": [
+      638
+    ],
+    "postimage_negative_count_guards": [
+      664,
+      693
+    ],
+    "postimage_subframe_dimension_guard": [
+      694
+    ],
+    "postimage_framebuffer_dispatch_data": [
+      682
+    ],
+    "postimage_subframebuffer_dispatch_data": [
+      712
+    ]
+  },
+  "runtime_evidence": {
+    "source": "QA/resident-freeze-20261029/native-ab/lldb-invalidate.txt",
+    "engine_pid": 69630,
+    "finding": "libc++ hardening assertion vector[] index out of bounds while glInvalidateFramebuffer executed; optimized LLDB line maps to the empty-vector dispatch index in the prepared preimage",
+    "runtime_fix_verified": false,
+    "iosurface_ab_note": "The same Resident reproduction with IOSurface transport recorded no capture cycles/frame count before the splash freeze; this candidate leaves transport/readback untouched"
+  },
+  "verification": {
+    "deriver_py_compile": "pass",
+    "regression_harness": "pass: 3 tests; exact extracted helper and both public invalidation functions compiled and executed with shims",
+    "patch_fixture_forward_apply": "pass against the c2a6619d prepared preimage",
+    "patch_fixture_reverse_check": "pass",
+    "native_translation_unit_compile": "not_run for corrected prepared overlay",
+    "engine_build": "not_run for corrected prepared overlay; previous clean-preimage build must not be reused",
+    "runtime_vm_adb": "not_run",
+    "resident_repro_after_patch": "not_run",
+    "long_soak": "not_run"
+  },
+  "limitations": [
+    "This is a corrected source candidate and not an installed engine.",
+    "The patch is intentionally not applicable to a clean upstream file; it requires the prepared GPU0045 preimage containing the native-default-framebuffer branches.",
+    "The parent build agent must rebuild the corrected overlay and rerun the Vinhomes Resident repro before claiming the freeze is fixed.",
+    "No claim is made about Play Integrity, GPU model identity, frame rate, or other emulator behavior."
+  ]
+}

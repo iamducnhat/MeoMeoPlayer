@@ -1,0 +1,1219 @@
+diff --git a/android-qemu2-glue/netsim/NetsimWifiForwarder.cpp b/android-qemu2-glue/netsim/NetsimWifiForwarder.cpp
+index 78affa3c..6a8f278f 100644
+--- a/android-qemu2-glue/netsim/NetsimWifiForwarder.cpp
++++ b/android-qemu2-glue/netsim/NetsimWifiForwarder.cpp
+@@ -28,6 +28,7 @@
+ #include <memory>
+ #include <mutex>               // for cond...
+ #include <optional>            // for opti...
++#include <queue>
+ #include <thread>
+ 
+ #include <random>
+@@ -41,6 +42,9 @@ using netsim::packet::PacketRequest;
+ using netsim::packet::PacketResponse;
+ using netsim::packet::PacketStreamer;
+ 
++using NetsimWifiBidiStream =
++        SimpleClientBidiStream<PacketResponse, PacketRequest>;
++
+ #define DEBUG 0
+ /* set  for very verbose debugging */
+ #if DEBUG < 1
+@@ -69,18 +73,21 @@ class NetsimWifiTransport;
+ 
+ // Default RX queue used by the virtio wifi driver.
+ static int kDefaultQueueIdx = 0;
+-static std::unique_ptr<NetsimWifiTransport> sTransport = nullptr;
+-static std::unique_ptr<PacketStreamer::Stub> sTransportStub = nullptr;
++static std::shared_ptr<NetsimWifiTransport> sTransport = nullptr;
++static std::shared_ptr<PacketStreamer::Stub> sTransportStub = nullptr;
++static std::mutex sTransportMutex;
+ 
+ class NetsimWifiTransport
+-    : public SimpleClientBidiStream<PacketResponse, PacketRequest> {
++    : public NetsimWifiBidiStream,
++      public std::enable_shared_from_this<NetsimWifiTransport> {
+ public:
+     NetsimWifiTransport(WifiService::OnReceiveCallback onRecv,
+                         WifiService::CanReceiveCallback canReceive)
+-        : mOnRecv(onRecv), mCanReceive(canReceive), mStopped(false) {
+-        mThread = std::thread(&NetsimWifiTransport::readThread, this);
++        : mOnRecv(onRecv), mCanReceive(canReceive), mStopped(false) {}
++    ~NetsimWifiTransport() {
++        cancel();
++        joinReadThread();
+     }
+-    ~NetsimWifiTransport() {}
+     void Read(const PacketResponse* read) override {
+         DD("Forwarding %s -> %s ", mContext.peer().c_str(),
+            read->ShortDebugString().c_str());
+@@ -95,6 +102,10 @@ public:
+     }
+ 
+     void OnDone(const grpc::Status& s) override {
++        // init()/stop() may release the global owner as soon as the callback
++        // reports completion.  Keep this reactor alive until all callback
++        // state has been updated and the reader has been notified.
++        auto keep_alive = shared_from_this();
+         dwarning("Netsim Wifi %s is gone due to %s", mContext.peer().c_str(),
+                  s.error_message().c_str());
+         {
+@@ -102,28 +113,221 @@ public:
+             mStopped = true;
+         }
+         mConVar.notify_one();
+-        mThread.join();
++        {
++            std::lock_guard<std::mutex> lock(mAwaitMutex);
++            mStatus = s;
++            mDone = true;
++        }
++        mAwaitCondition.notify_one();
++        mSelf.reset();
++        (void)keep_alive;
++    }
++
++    void OnReadDone(bool ok) override {
++        if (!ok) {
++            requestExternalStop();
++        }
++        NetsimWifiBidiStream::OnReadDone(ok);
++        // The first StartRead is issued by startCall() outside a reaction.
++        // Later reads are chained by WithSimpleReader itself.
++        releaseReadHold();
++    }
++
++    void OnWriteDone(bool ok) override {
++        if (!ok) {
++            requestExternalStop();
++        }
++        NetsimWifiBidiStream::OnWriteDone(ok);
+     }
+ 
+     // Blocks and waits until this connection has completed.
+     grpc::Status await() {
+         std::unique_lock<std::mutex> lock(mAwaitMutex);
+         mAwaitCondition.wait(lock, [this] { return mDone; });
+-        return std::move(mStatus);
++        return mStatus;
+     }
+ 
+-    void cancel() { mContext.TryCancel(); }
++    void cancel() {
++        bool defer_until_start = false;
++        {
++            std::lock_guard<std::mutex> lock(mLifecycleMutex);
++            mAcceptExternalOperations = false;
++            mCancelRequested = true;
++            defer_until_start = mStartInProgress;
++            if (!defer_until_start) {
++                mCancellationInProgress = true;
++            }
++        }
++
++        NetsimWifiBidiStream::CloseWrites();
++
++        if (defer_until_start) {
++            // startCall() finishes the mandatory StartCall/StartRead sequence
++            // before re-entering cancel().  Removing holds before they are
++            // installed would underflow the callback reactor's hold count.
++            return;
++        }
++
++        mContext.TryCancel();
++
++        bool read_hold = false;
++        bool external_hold = false;
++        {
++            std::lock_guard<std::mutex> lock(mLifecycleMutex);
++            mCancellationInProgress = false;
++            if (mReadHold) {
++                mReadHold = false;
++                read_hold = true;
++            }
++            if (mExternalOperations == 0 && mExternalHold) {
++                mExternalHold = false;
++                external_hold = true;
++            }
++        }
++        if (read_hold) {
++            RemoveHold();
++        }
++        if (external_hold) {
++            RemoveHold();
++        }
++    }
++
++    void joinReadThread() {
++        if (!mThread.joinable()) {
++            return;
++        }
++        if (mThread.get_id() == std::this_thread::get_id()) {
++            // The reader lambda owns a shared_ptr to this object, so it is
++            // safe to detach when teardown is initiated from that same
++            // thread.  Leaving the std::thread joinable would make the
++            // destructor call std::terminate.
++            mThread.detach();
++        } else {
++            mThread.join();
++        }
++    }
++
++    void write(const PacketRequest& packet) {
++        if (!beginExternalOperation()) {
++            return;
++        }
++        Write(packet);
++        endExternalOperation();
++    }
+ 
+     void startCall(PacketStreamer::Stub* stub) {
++        auto keep_alive = shared_from_this();
++        mSelf = keep_alive;
++        mThread = std::thread([keep_alive]() { keep_alive->readThread(); });
++
++        bool cancel_requested = false;
++        {
++            std::lock_guard<std::mutex> lock(mLifecycleMutex);
++            mStartInProgress = true;
++            cancel_requested = mCancelRequested;
++            mAcceptExternalOperations = !cancel_requested;
++            mExternalHold = true;
++            mReadHold = true;
++        }
+         stub->async()->StreamPackets(&mContext, this);
++        AddMultipleHolds(2);
+         StartCall();
+         StartRead();
++
++        {
++            std::lock_guard<std::mutex> lock(mLifecycleMutex);
++            mStartInProgress = false;
++            cancel_requested = mCancelRequested;
++        }
++        if (cancel_requested) {
++            cancel();
++        } else {
++            releaseReadHold();
++        }
+     };
+ 
+ protected:
+     grpc::ClientContext mContext;
+ 
+ private:
++    bool beginExternalOperation() {
++        std::lock_guard<std::mutex> lock(mLifecycleMutex);
++        if (!mAcceptExternalOperations) {
++            return false;
++        }
++        ++mExternalOperations;
++        return true;
++    }
++
++    void releaseReadHold() {
++        bool read_hold = false;
++        bool external_hold = false;
++        {
++            std::lock_guard<std::mutex> lock(mLifecycleMutex);
++            if (!mCancellationInProgress && !mStartInProgress && mReadHold) {
++                mReadHold = false;
++                read_hold = true;
++            }
++            if (!mCancellationInProgress && !mStartInProgress &&
++                !mAcceptExternalOperations && mExternalOperations == 0 &&
++                mExternalHold) {
++                mExternalHold = false;
++                external_hold = true;
++            }
++        }
++        if (read_hold) {
++            RemoveHold();
++        }
++        if (external_hold) {
++            RemoveHold();
++        }
++    }
++
++    void endExternalOperation() {
++        bool external_hold = false;
++        {
++            std::lock_guard<std::mutex> lock(mLifecycleMutex);
++            if (mExternalOperations == 0) {
++                return;
++            }
++            --mExternalOperations;
++            if (!mCancellationInProgress && !mStartInProgress &&
++                !mAcceptExternalOperations && mExternalOperations == 0 &&
++                mExternalHold) {
++                mExternalHold = false;
++                external_hold = true;
++            }
++        }
++        if (external_hold) {
++            RemoveHold();
++        }
++    }
++
++    void requestExternalStop() {
++        bool read_hold = false;
++        bool external_hold = false;
++        {
++            std::lock_guard<std::mutex> lock(mLifecycleMutex);
++            mAcceptExternalOperations = false;
++            if (!mCancellationInProgress && !mStartInProgress && mReadHold) {
++                mReadHold = false;
++                read_hold = true;
++            }
++            if (!mCancellationInProgress && !mStartInProgress &&
++                mExternalOperations == 0 && mExternalHold) {
++                mExternalHold = false;
++                external_hold = true;
++            }
++        }
++        NetsimWifiBidiStream::CloseWrites();
++        if (read_hold) {
++            RemoveHold();
++        }
++        if (external_hold) {
++            RemoveHold();
++        }
++    }
++
+     // Convert a protobuf bytes field into std::unique_ptr<vec<uint8_t>>.
+     //
+     // Release ownership of the bytes field and convert it to a vector using
+@@ -167,6 +371,20 @@ private:
+     std::condition_variable mAwaitCondition;
+     grpc::Status mStatus;
+     bool mDone = false;
++
++    std::mutex mLifecycleMutex;
++    size_t mExternalOperations = 0;
++    bool mAcceptExternalOperations = true;
++    bool mExternalHold = false;
++    bool mReadHold = false;
++    bool mCancellationInProgress = false;
++    bool mStartInProgress = false;
++    bool mCancelRequested = false;
++
++    // Holds the transport through the callback sequence.  The reader thread
++    // takes its own shared_ptr capture, so dropping the global owner cannot
++    // destroy the object while either callback path is still using it.
++    std::shared_ptr<NetsimWifiTransport> mSelf;
+ };
+ 
+ NetsimWifiForwarder::NetsimWifiForwarder(
+@@ -179,15 +397,28 @@ NetsimWifiForwarder::~NetsimWifiForwarder() {
+ }
+ 
+ bool NetsimWifiForwarder::init() {
++    std::shared_ptr<NetsimWifiTransport> oldTransport;
++    {
++        const std::lock_guard<std::mutex> lock(sTransportMutex);
++        oldTransport = std::move(sTransport);
++        sTransportStub.reset();
++    }
++    if (oldTransport) {
++        oldTransport->cancel();
++        oldTransport->await();
++        oldTransport->joinReadThread();
++    }
+     auto channel = netsim::packet::CreateChannel(get_netsim_options());
+     if (!channel) {
+         dwarning("Unable to establish gRPC connection with netsim.");
+         return false;
+     }
+-    sTransportStub = PacketStreamer::NewStub(channel);
+-
+-    sTransport = std::make_unique<NetsimWifiTransport>(mOnRecv, mCanReceive);
+-    sTransport->startCall(sTransportStub.get());
++    auto nextStubUnique = PacketStreamer::NewStub(channel);
++    auto nextStub = std::shared_ptr<PacketStreamer::Stub>(
++            std::move(nextStubUnique));
++    auto nextTransport = std::make_shared<NetsimWifiTransport>(
++            mOnRecv, mCanReceive);
++    nextTransport->startCall(nextStub.get());
+ 
+     PacketRequest initial_request;
+     auto initial_info = initial_request.mutable_initial_info();
+@@ -196,7 +427,12 @@ bool NetsimWifiForwarder::init() {
+     initial_info->mutable_chip()->set_kind(
+             netsim::common::ChipKind::WIFI);
+     initial_info->mutable_device_info()->CopyFrom(*device_info);
+-    sTransport->Write(initial_request);
++    nextTransport->write(initial_request);
++    {
++        const std::lock_guard<std::mutex> lock(sTransportMutex);
++        sTransportStub = nextStub;
++        sTransport = nextTransport;
++    }
+     auto* hostapd = android::emulation::HostapdController::getInstance();
+     if (hostapd)
+         hostapd->terminate();
+@@ -205,7 +441,12 @@ bool NetsimWifiForwarder::init() {
+ }
+ 
+ int NetsimWifiForwarder::send(const android::base::IOVector& iov) {
+-    if (!sTransport) {
++    std::shared_ptr<NetsimWifiTransport> transport;
++    {
++        const std::lock_guard<std::mutex> lock(sTransportMutex);
++        transport = sTransport;
++    }
++    if (!transport) {
+         return 0;
+     }
+     // Filter out spurious garbage data from the guest.
+@@ -215,7 +456,7 @@ int NetsimWifiForwarder::send(const android::base::IOVector& iov) {
+     }
+     PacketRequest toSend;
+     toSend.set_packet(std::string(msg.data(), msg.data() + msg.dataLen()));
+-    sTransport->Write(toSend);
++    transport->write(toSend);
+     return msg.dataLen();
+ }
+ 
+@@ -228,8 +469,16 @@ int NetsimWifiForwarder::libslirp_send(const android::base::IOVector& iov) {
+ }
+ 
+ void NetsimWifiForwarder::stop() {
+-    if (sTransport != nullptr)
+-        sTransport->cancel();
++    std::shared_ptr<NetsimWifiTransport> transport;
++    {
++        const std::lock_guard<std::mutex> lock(sTransportMutex);
++        transport = sTransport;
++    }
++    if (transport) {
++        transport->cancel();
++        transport->await();
++        transport->joinReadThread();
++    }
+ }
+ 
+ int NetsimWifiForwarder::recv(android::base::IOVector& iov) {
+diff --git a/android-qemu2-glue/netsim/PacketStreamTransport.cpp b/android-qemu2-glue/netsim/PacketStreamTransport.cpp
+index cc1a85f6..59732b55 100644
+--- a/android-qemu2-glue/netsim/PacketStreamTransport.cpp
++++ b/android-qemu2-glue/netsim/PacketStreamTransport.cpp
+@@ -49,18 +49,77 @@ namespace qemu2 {
+     printf("\n");
+ #endif
+ 
++PacketStreamConnectionState::PacketStreamConnectionState(
++        PacketStreamChardev* qemuDevice)
++    : mQemuDevice(qemuDevice) {}
++
++std::shared_ptr<PacketStreamerTransport>
++PacketStreamConnectionState::transport() const {
++    std::lock_guard<std::mutex> lock(mMutex);
++    return mTransport.lock();
++}
++
++bool PacketStreamConnectionState::publishTransport(
++        const std::shared_ptr<PacketStreamerTransport>& transport) {
++    std::lock_guard<std::mutex> lock(mMutex);
++    if (mClosed) {
++        return false;
++    }
++    mTransport = transport;
++    return true;
++}
++
++std::shared_ptr<PacketStreamerTransport> PacketStreamConnectionState::close() {
++    std::lock_guard<std::mutex> lock(mMutex);
++    mClosed = true;
++    mQemuDevice = nullptr;
++    auto transport = mTransport.lock();
++    mTransport.reset();
++    return transport;
++}
++
++std::string PacketStreamConnectionState::deviceLabel() const {
++    std::lock_guard<std::mutex> lock(mMutex);
++    if (mQemuDevice == nullptr || mQemuDevice->parent.label == nullptr) {
++        return {};
++    }
++    return mQemuDevice->parent.label;
++}
++
++void PacketStreamConnectionState::writeToQemu(uint8_t* bytes, size_t size) {
++    PacketStreamChardev* qemuDevice = nullptr;
++    {
++        std::lock_guard<std::mutex> lock(mMutex);
++        if (mClosed || mQemuDevice == nullptr) {
++            return;
++        }
++
++        // qemu_chr_be_write() invokes the frontend synchronously.  Do not
++        // hold mMutex over that callback: the frontend may re-enter the
++        // netsim lifecycle and otherwise deadlock cleanup.  The QEMU Object
++        // reference keeps the C object alive until the callback returns.
++        qemuDevice = mQemuDevice;
++        object_ref(OBJECT(&qemuDevice->parent));
++    }
++
++    qemu_chr_be_write(&qemuDevice->parent, bytes, static_cast<int>(size));
++    object_unref(OBJECT(&qemuDevice->parent));
++}
++
+ PacketStreamerTransport::PacketStreamerTransport(
+-        PacketStreamChardev* qemuDevice,
++        std::shared_ptr<PacketStreamConnectionState> connectionState,
+         std::unique_ptr<PacketProtocol> serializer,
+         std::shared_ptr<grpc::Channel> channel,
+         ChannelFactory factory)
+-    : mQemudevice(qemuDevice),
++    : mConnectionState(std::move(connectionState)),
+       mStub(PacketStreamer::NewStub(channel)),
+       mSerializer(std::move(serializer)),
+       mChannelFactory(factory),
+       mQemuDeviceWriter([this](uint8_t* bytes, size_t size) {
+           DD("Writing %d bytest to qemu", size);
+-          qemu_chr_be_write(&mQemudevice->parent, bytes, size);
++          if (mConnectionState != nullptr) {
++              mConnectionState->writeToQemu(bytes, size);
++          }
+       }) {}
+ 
+ PacketStreamerTransport::~PacketStreamerTransport() {}
+@@ -69,14 +128,128 @@ void PacketStreamerTransport::Read(const PacketResponse* received) {
+     mSerializer->forwardToQemu(received, mQemuDeviceWriter);
+ }
+ 
++bool PacketStreamerTransport::beginExternalOperation() {
++    std::lock_guard<std::mutex> lock(mLifecycleMutex);
++    if (!mAcceptExternalOperations) {
++        return false;
++    }
++    ++mExternalOperations;
++    return true;
++}
++
++void PacketStreamerTransport::releasePendingHolds(bool* read_hold,
++                                                  bool* external_hold) {
++    *read_hold = false;
++    *external_hold = false;
++
++    std::lock_guard<std::mutex> lock(mLifecycleMutex);
++    if (mCancellationInProgress || mStartInProgress) {
++        return;
++    }
++
++    if (mReadHold) {
++        mReadHold = false;
++        *read_hold = true;
++    }
++    if (!mAcceptExternalOperations && mExternalOperations == 0 &&
++        mExternalHold) {
++        mExternalHold = false;
++        *external_hold = true;
++    }
++}
++
++void PacketStreamerTransport::releaseReadHold() {
++    bool read_hold = false;
++    bool external_hold = false;
++    releasePendingHolds(&read_hold, &external_hold);
++    if (read_hold) {
++        RemoveHold();
++    }
++    if (external_hold) {
++        RemoveHold();
++    }
++}
++
++void PacketStreamerTransport::endExternalOperation() {
++    bool external_hold = false;
++    {
++        std::lock_guard<std::mutex> lock(mLifecycleMutex);
++        if (mExternalOperations == 0) {
++            return;
++        }
++        --mExternalOperations;
++        if (!mCancellationInProgress && !mStartInProgress &&
++            !mAcceptExternalOperations && mExternalOperations == 0 &&
++            mExternalHold) {
++            mExternalHold = false;
++            external_hold = true;
++        }
++    }
++    if (external_hold) {
++        RemoveHold();
++    }
++}
++
++void PacketStreamerTransport::requestExternalStop() {
++    bool read_hold = false;
++    bool external_hold = false;
++    {
++        std::lock_guard<std::mutex> lock(mLifecycleMutex);
++        mAcceptExternalOperations = false;
++        if (!mCancellationInProgress && !mStartInProgress && mReadHold) {
++            mReadHold = false;
++            read_hold = true;
++        }
++        if (!mCancellationInProgress && !mStartInProgress &&
++            mExternalOperations == 0 && mExternalHold) {
++            mExternalHold = false;
++            external_hold = true;
++        }
++    }
++
++    // Close the queue before releasing the external-operation hold.  A
++    // caller that already entered the gate may finish its conversion, but it
++    // can no longer enqueue a new write after this point.
++    PacketStreamerBidiStream::CloseWrites();
++    if (read_hold) {
++        RemoveHold();
++    }
++    if (external_hold) {
++        RemoveHold();
++    }
++}
++
++void PacketStreamerTransport::OnReadDone(bool ok) {
++    if (!ok) {
++        requestExternalStop();
++    }
++    PacketStreamerBidiStream::OnReadDone(ok);
++    // The first StartRead is issued by start(), outside a reaction.  Once its
++    // callback has arrived, subsequent reads are chained from OnReadDone and
++    // no longer need that external-operation hold.
++    releaseReadHold();
++}
++
++void PacketStreamerTransport::OnWriteDone(bool ok) {
++    if (!ok) {
++        requestExternalStop();
++    }
++    PacketStreamerBidiStream::OnWriteDone(ok);
++}
++
+ void PacketStreamerTransport::OnDone(const grpc::Status& s) {
++    // The owner may reset its shared_ptr as soon as await() observes mDone.
++    // Keep the reactor alive for the complete callback while we decide
++    // whether to publish a replacement transport.
++    auto keep_alive = shared_from_this();
++
+     mSerializer->connectionStateChange(
+             PacketProtocol::ConnectionStateChange::REMOTE_DISCONNECTED,
+             mQemuDeviceWriter);
+-    mDone = true;
++    mDone.store(true, std::memory_order_release);
+     mAwaitCondition.notify_one();
+ 
+-    if (mReconnect) {
++    if (mReconnect.load(std::memory_order_acquire)) {
+         // OnDone must tolerate an absent reconnect provider. Calling an empty
+         // std::function throws std::bad_function_call and aborts the
+         // EventEngine worker. Treat an empty factory as the documented hard
+@@ -91,10 +264,17 @@ void PacketStreamerTransport::OnDone(const grpc::Status& s) {
+             // replace the transport..
+             DD("Replacing transport");
+             auto transport = PacketStreamerTransport::create(
+-                    mQemudevice, std::move(mSerializer), channel,
++                    mConnectionState, std::move(mSerializer), channel,
+                     mChannelFactory);
+-            mQemudevice->transport = transport;
+-            transport->start();
++            // Publish before starting the callback reactor.  Cleanup can now
++            // always find and cancel a newly created stream.
++            if (mReconnect.load(std::memory_order_acquire) &&
++                mConnectionState != nullptr &&
++                mConnectionState->publishTransport(transport)) {
++                transport->start();
++            } else {
++                mReconnect.store(false, std::memory_order_release);
++            }
+         }
+     }
+ 
+@@ -104,49 +284,134 @@ void PacketStreamerTransport::OnDone(const grpc::Status& s) {
+ }
+ 
+ void PacketStreamerTransport::cancel() {
+-    mReconnect = false;
++    bool defer_until_start = false;
++    {
++        std::lock_guard<std::mutex> lock(mLifecycleMutex);
++        mReconnect.store(false, std::memory_order_release);
++        mAcceptExternalOperations = false;
++        mCancelRequested = true;
++        defer_until_start = mStartInProgress;
++        if (!defer_until_start) {
++            mCancellationInProgress = true;
++        }
++    }
++
++    PacketStreamerBidiStream::CloseWrites();
++
++    if (defer_until_start) {
++        // start() will issue the mandatory StartCall/StartRead sequence and
++        // then re-enter cancel().  Removing holds before AddMultipleHolds has
++        // run would underflow the callback reactor's hold count.
++        return;
++    }
+ 
+     // This will result in the scheduling of an OnDone callback.
+     // At that point we will notify the packet protocol of a state change.
+     mContext.TryCancel();
++
++    bool read_hold = false;
++    bool external_hold = false;
++    {
++        std::lock_guard<std::mutex> lock(mLifecycleMutex);
++        mCancellationInProgress = false;
++        if (mReadHold) {
++            mReadHold = false;
++            read_hold = true;
++        }
++        if (mExternalOperations == 0 && mExternalHold) {
++            mExternalHold = false;
++            external_hold = true;
++        }
++    }
++    if (read_hold) {
++        RemoveHold();
++    }
++    if (external_hold) {
++        RemoveHold();
++    }
+ }
+ 
+ uint64_t PacketStreamerTransport::fromQemu(const uint8_t* buffer,
+                                            uint64_t bufferSize) {
++    if (!beginExternalOperation()) {
++        return bufferSize;
++    }
+     auto packets = mSerializer->forwardToPacketStreamer(buffer, bufferSize);
+     writePackets(packets);
++    endExternalOperation();
+     return bufferSize;
+ }
+ 
+ void PacketStreamerTransport::qemuConnected() {
++    if (!beginExternalOperation()) {
++        return;
++    }
+     auto packets = mSerializer->connectionStateChange(
+             PacketProtocol::ConnectionStateChange::QEMU_CONNECTED,
+             mQemuDeviceWriter);
+     writePackets(packets);
++    endExternalOperation();
+ }
+ 
+ bool PacketStreamerTransport::await() {
+     std::unique_lock<std::mutex> l(mAwaitMutex);
+-    mAwaitCondition.wait(l, [this] { return mDone; });
+-    return mReconnect;
++    mAwaitCondition.wait(l, [this] {
++        return mDone.load(std::memory_order_acquire);
++    });
++    return mReconnect.load(std::memory_order_acquire);
+ }
+ 
+ void PacketStreamerTransport::start() {
+     // I'm active! Update the self reference.
+     DD("Starting stream.");
+-    mMe = shared_from_this();
++    auto keep_alive = shared_from_this();
++    mMe = keep_alive;
++
++    // StartRead and Write are initiated outside reactions.  The callback API
++    // requires holds to keep OnDone behind those operations.  The read hold
++    // is removed after the first read callback; the external-write hold is
++    // released only after the QEMU entry gate is closed and drained.
++    bool cancel_requested = false;
++    {
++        std::lock_guard<std::mutex> lock(mLifecycleMutex);
++        mStartInProgress = true;
++        cancel_requested = mCancelRequested;
++        mAcceptExternalOperations = !cancel_requested;
++        mExternalHold = true;
++        mReadHold = true;
++    }
+ 
+     // Setup async call
+     mStub->async()->StreamPackets(&mContext, this);
++    AddMultipleHolds(2);
+     StartCall();
+     StartRead();
+ 
++    {
++        std::lock_guard<std::mutex> lock(mLifecycleMutex);
++        mStartInProgress = false;
++        cancel_requested = mCancelRequested;
++    }
++
++    if (cancel_requested) {
++        cancel();
++        return;
++    }
++
++    // If the first callback already reported a failed stream while the setup
++    // sequence was in progress, release the deferred read hold now that the
++    // start operation itself is complete.
++    releaseReadHold();
++
+     // Notify that we are connected, and send out the handshake packets
+     // (if any)
+-    auto packets = mSerializer->connectionStateChange(
+-            PacketProtocol::ConnectionStateChange::REMOTE_CONNECTED,
+-            mQemuDeviceWriter);
+-    writePackets(packets);
++    if (beginExternalOperation()) {
++        auto packets = mSerializer->connectionStateChange(
++                PacketProtocol::ConnectionStateChange::REMOTE_CONNECTED,
++                mQemuDeviceWriter);
++        writePackets(packets);
++        endExternalOperation();
++    }
+     DD("Stream scheduled.");
+ }
+ 
+@@ -161,12 +426,12 @@ void PacketStreamerTransport::writePackets(
+ }
+ 
+ std::shared_ptr<PacketStreamerTransport> PacketStreamerTransport::create(
+-        PacketStreamChardev* qemuDevice,
++        std::shared_ptr<PacketStreamConnectionState> connectionState,
+         std::unique_ptr<PacketProtocol> serializer,
+         std::shared_ptr<grpc::Channel> channel,
+         ChannelFactory factory) {
+     return std::shared_ptr<PacketStreamerTransport>(new PacketStreamerTransport(
+-            qemuDevice, std::move(serializer), std::move(channel),
++            std::move(connectionState), std::move(serializer), std::move(channel),
+             std::move(factory)));
+ }
+ 
+diff --git a/android-qemu2-glue/netsim/PacketStreamTransport.h b/android-qemu2-glue/netsim/PacketStreamTransport.h
+index fd388112..b5946012 100644
+--- a/android-qemu2-glue/netsim/PacketStreamTransport.h
++++ b/android-qemu2-glue/netsim/PacketStreamTransport.h
+@@ -12,6 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ #pragma once
++#include <atomic>
+ #include <condition_variable>
+ #include <cstdint>
+ #include <functional>
+@@ -40,16 +41,49 @@ namespace android {
+ namespace qemu2 {
+ 
+ class PacketStreamerTransport;
++class PacketStreamConnectionState;
+ 
+-typedef struct PacketStreamChardev {
++typedef struct PacketStreamChardev PacketStreamChardev;
++
++// QEMU allocates PacketStreamChardev as a C-style object and therefore cannot
++// host a C++ smart pointer safely.  Keep all non-trivial lifetime state in an
++// independently owned object instead.  The netsim chardev agent owns the
++// shared state while the QEMU object exists; detached connection work and a
++// live transport can retain it after cleanup has begun.
++class PacketStreamConnectionState {
++public:
++    explicit PacketStreamConnectionState(PacketStreamChardev* qemuDevice);
++
++    std::shared_ptr<PacketStreamerTransport> transport() const;
++    bool publishTransport(const std::shared_ptr<PacketStreamerTransport>& transport);
++    std::shared_ptr<PacketStreamerTransport> close();
++    std::string deviceLabel() const;
++
++    // Snapshot the QEMU object under the state lock, take an Object reference,
++    // and invoke the frontend callback without holding the state lock.  The
++    // reference keeps the chardev alive for the complete callback and avoids
++    // taking a blocking C++ mutex across qemu_chr_be_write(), which may call
++    // back into QEMU.
++    void writeToQemu(uint8_t* bytes, size_t size);
++
++private:
++    mutable std::mutex mMutex;
++    PacketStreamChardev* mQemuDevice;
++    std::weak_ptr<PacketStreamerTransport> mTransport;
++    bool mClosed = false;
++};
++
++struct PacketStreamChardev {
+     Chardev parent;
+-    std::weak_ptr<PacketStreamerTransport> transport;
+-} PacketStreamChardev;
++};
+ 
+ using netsim::packet::PacketRequest;
+ using netsim::packet::PacketResponse;
+ using netsim::packet::PacketStreamer;
+ 
++using PacketStreamerBidiStream =
++        SimpleClientBidiStream<PacketResponse, PacketRequest>;
++
+ // A ChannelFactor can produce a new grpc channel to a PacketStreamer service
+ // It should:
+ //
+@@ -69,7 +103,7 @@ using ChannelFactory = std::function<std::shared_ptr<::grpc::Channel>()>;
+ // It will use a PacketProtocol to translate between qemu <-> packet streamer
+ // packets.
+ class PacketStreamerTransport
+-    : public SimpleClientBidiStream<PacketResponse, PacketRequest>,
++    : public PacketStreamerBidiStream,
+       public std::enable_shared_from_this<PacketStreamerTransport> {
+ public:
+     virtual ~PacketStreamerTransport();
+@@ -80,6 +114,11 @@ public:
+     // Callback gRPC async completion
+     void OnDone(const grpc::Status& s) override;
+ 
++    // Callback reactions for the stream operations that SimpleAsyncGrpc
++    // starts on behalf of this transport.
++    void OnReadDone(bool ok) override;
++    void OnWriteDone(bool ok) override;
++
+     // Called when we should terminate the connection, this will result in
+     // reconnect() returning false.
+     void cancel();
+@@ -126,21 +165,33 @@ public:
+      * @return A pointer to a PacketStreamerTransport object.
+      */
+     static std::shared_ptr<PacketStreamerTransport> create(
+-            PacketStreamChardev* qemuDevice,
++            std::shared_ptr<PacketStreamConnectionState> connectionState,
+             std::unique_ptr<PacketProtocol> protocol,
+             std::shared_ptr<grpc::Channel> open_channel,
+             ChannelFactory factory);
+ 
+ private:
+-    PacketStreamerTransport(PacketStreamChardev* qemuDevice,
++    PacketStreamerTransport(
++            std::shared_ptr<PacketStreamConnectionState> connectionState,
+                             std::unique_ptr<PacketProtocol> serializer,
+                             std::shared_ptr<grpc::Channel> channel,
+                             ChannelFactory factory);
+ 
+     void writePackets(const std::vector<PacketRequest>& requests);
+ 
++    // QEMU invokes fromQemu/qemuConnected outside a gRPC reaction.  The
++    // callback API requires a Hold to cover those external operations.  The
++    // gate below also closes the entry points before TryCancel releases the
++    // Hold, so OnDone cannot destroy the ClientContext underneath a caller
++    // that is still preparing or queuing a write.
++    bool beginExternalOperation();
++    void endExternalOperation();
++    void requestExternalStop();
++    void releaseReadHold();
++    void releasePendingHolds(bool* read_hold, bool* external_hold);
++
+     grpc::ClientContext mContext;
+-    PacketStreamChardev* mQemudevice;
++    std::shared_ptr<PacketStreamConnectionState> mConnectionState;
+     ChannelFactory mChannelFactory;
+ 
+     std::unique_ptr<PacketStreamer::Stub> mStub;
+@@ -152,8 +203,21 @@ private:
+     byte_writer mQemuDeviceWriter;
+ 
+     // Finishing
+-    bool mReconnect{true};
+-    bool mDone{false};
++    std::atomic_bool mReconnect{true};
++    std::atomic_bool mDone{false};
++
++    std::mutex mLifecycleMutex;
++    size_t mExternalOperations{0};
++    bool mAcceptExternalOperations{true};
++    bool mExternalHold{false};
++    bool mReadHold{false};
++    bool mCancellationInProgress{false};
++    // QEMU can finalize the chardev while the detached connect thread is
++    // still bringing the callback reactor up.  Defer cancellation until the
++    // two holds have actually been installed and StartCall/StartRead have
++    // been issued.
++    bool mStartInProgress{false};
++    bool mCancelRequested{false};
+ 
+     // Used to block and wait for connection.
+     std::mutex mAwaitMutex;
+diff --git a/android-qemu2-glue/netsim/qemu-packet-stream-agent-impl.cpp b/android-qemu2-glue/netsim/qemu-packet-stream-agent-impl.cpp
+index 11e9263a..085fbf0f 100644
+--- a/android-qemu2-glue/netsim/qemu-packet-stream-agent-impl.cpp
++++ b/android-qemu2-glue/netsim/qemu-packet-stream-agent-impl.cpp
+@@ -17,8 +17,10 @@
+ #include <new>
+ #include <string>
+ #include <thread>
++#include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
++#include <vector>
+ 
+ #include "PacketProtocol.h"
+ #include "PacketStreamTransport.h"
+@@ -78,7 +80,9 @@ static struct {
+ using android::qemu2::PacketStreamChardev;
+ using android::qemu2::PacketStreamerTransport;
+ 
+-static std::unordered_set<PacketStreamChardev*> gActiveDevices;
++static std::unordered_map<PacketStreamChardev*,
++                          std::shared_ptr<android::qemu2::PacketStreamConnectionState>>
++        gActiveDevices;
+ static std::mutex gActiveDevicesLock;
+ 
+ #define TYPE_CHARDEV_NETSIM "chardev-netsim"
+@@ -87,12 +91,24 @@ static std::mutex gActiveDevicesLock;
+ #define NETSIM_DEVICE_GET_CLASS(obj) \
+     OBJECT_GET_CLASS(PacketStreamChardev, obj, TYPE_CHARDEV_NETSIM)
+ 
++static std::shared_ptr<android::qemu2::PacketStreamConnectionState>
++get_connection_state(PacketStreamChardev* netsim) {
++    const std::lock_guard<std::mutex> lock(gActiveDevicesLock);
++    auto it = gActiveDevices.find(netsim);
++    return it == gActiveDevices.end() ? nullptr : it->second;
++}
++
+ static int netsim_chr_write(Chardev* chr, const uint8_t* buf, int len) {
+     DD("Received %d bytes from /dev/vhci", len);
+     PacketStreamChardev* netsim = NETSIM_CHARDEV(chr);
+     uint64_t consumed = 0;
+ 
+-    if (auto transport = netsim->transport.lock()) {
++    if (auto state = get_connection_state(netsim)) {
++        auto transport = state->transport();
++        if (!transport) {
++            DD("No active packet streamer transport.");
++            return 0;
++        }
+         DD("Obtained lock, transporting.");
+         consumed = transport->fromQemu(buf, len);
+     }
+@@ -101,7 +117,8 @@ static int netsim_chr_write(Chardev* chr, const uint8_t* buf, int len) {
+     return consumed;
+ }
+ 
+-static void netsim_chr_connect(PacketStreamChardev* netsim) {
++static void netsim_chr_connect(
++        std::shared_ptr<android::qemu2::PacketStreamConnectionState> state) {
+     // TODO(jansene): The controller_properties_file could be defined as
+     // properties on the chardev, v.s. injected here.
+ 
+@@ -109,23 +126,32 @@ static void netsim_chr_connect(PacketStreamChardev* netsim) {
+         return netsim::packet::CreateChannel(gNetsimConfiguration.options);
+     };
+ 
++    const auto deviceLabel = state->deviceLabel();
++    if (deviceLabel.empty()) {
++        return;
++    }
+     auto protocol = android::qemu2::getPacketProtocol(
+-            netsim->parent.label, gNetsimConfiguration.device_info);
++            deviceLabel, gNetsimConfiguration.device_info);
+ 
+     auto channel = channelFactory();
+     if (!channel) {
+         dwarning(
+                 "Unable to connect to packet streamer, no %s emulation "
+                 "available",
+-                netsim->parent.label);
++                deviceLabel.c_str());
+         return;
+     }
+ 
+     auto transport = PacketStreamerTransport::create(
+-            netsim, std::move(protocol), channel, std::move(channelFactory));
++            state, std::move(protocol), channel, std::move(channelFactory));
++    // Publish before starting callbacks.  Cleanup can therefore always
++    // observe and cancel a stream that has been constructed, even if the
++    // callback reactor completes immediately.
++    if (!state->publishTransport(transport)) {
++        return;
++    }
+     transport->start();
+-    netsim->transport = transport;
+-    dinfo("Activated packet streamer for %s emulation", netsim->parent.label);
++    dinfo("Activated packet streamer for %s emulation", deviceLabel.c_str());
+ }
+ 
+ static void netsim_chr_open(Chardev* chr,
+@@ -133,11 +159,23 @@ static void netsim_chr_open(Chardev* chr,
+                             bool* be_opened,
+                             Error** errp) {
+     auto netsim = NETSIM_CHARDEV(chr);
++    auto state = get_connection_state(netsim);
++    if (!state) {
++        *be_opened = true;
++        return;
++    }
+ 
+     // Directly opening the channel can take >2 seconds.. so let's just
+     // assume it succeeds and do it async. If this fails we will simply
+     // not respond to any hardware requests.
+-    std::thread connect([netsim]() { netsim_chr_connect(netsim); });
++    // Keep the QEMU object alive until the detached worker has stopped using
++    // its label and state.  The connection state itself remains independently
++    // owned, so cleanup never has to destroy a placement-new smart pointer.
++    object_ref(OBJECT(netsim));
++    std::thread connect([state = std::move(state), netsim]() mutable {
++        netsim_chr_connect(std::move(state));
++        object_unref(OBJECT(netsim));
++    });
+     connect.detach();
+ 
+     *be_opened = true;
+@@ -145,33 +183,39 @@ static void netsim_chr_open(Chardev* chr,
+ 
+ static void netsim_chr_cleanup(Object* o) {
+     PacketStreamChardev* netsim = NETSIM_CHARDEV(o);
+-    if (auto transport = netsim->transport.lock()) {
+-        transport->cancel();
++    std::shared_ptr<android::qemu2::PacketStreamConnectionState> state;
++    {
++        const std::lock_guard<std::mutex> lock(gActiveDevicesLock);
++        auto it = gActiveDevices.find(netsim);
++        if (it != gActiveDevices.end()) {
++            state = std::move(it->second);
++            gActiveDevices.erase(it);
++        }
++    }
++    if (state) {
++        auto transport = state->close();
++        if (transport) {
++            transport->cancel();
++        }
+     }
+-
+-    // Constructed using placement new, so we will manually destruct it.
+-    netsim->transport.~weak_ptr();
+-
+-    const std::lock_guard<std::mutex> lock(gActiveDevicesLock);
+-    gActiveDevices.erase(netsim);
+ }
+ 
+ static int netsim_chr_machine_done_hook(Chardev* chr) {
+     PacketStreamChardev* netsim = NETSIM_CHARDEV(chr);
+-    if (auto transport = netsim->transport.lock()) {
+-        transport->qemuConnected();
++    if (auto state = get_connection_state(netsim)) {
++        if (auto transport = state->transport()) {
++            transport->qemuConnected();
++        }
+     }
+     return 0;
+ }
+ 
+ static void netsim_chr_init(Object* obj) {
+     PacketStreamChardev* netsim = NETSIM_CHARDEV(obj);
+-    // Construct the std::weak_ptr member in the pre-allocated memory using
+-    // placement new
+-    new (&netsim->transport) std::weak_ptr<PacketStreamerTransport>();
+-
+     const std::lock_guard<std::mutex> lock(gActiveDevicesLock);
+-    gActiveDevices.insert(netsim);
++    gActiveDevices.emplace(netsim,
++                           std::make_shared<android::qemu2::PacketStreamConnectionState>(
++                                   netsim));
+ }
+ 
+ static void char_netsim_class_init(ObjectClass* oc, void* data) {
+@@ -191,9 +235,16 @@ static const TypeInfo char_netsim_type_info = {
+ };
+ 
+ void close_netsim() {
+-    const std::lock_guard<std::mutex> lock(gActiveDevicesLock);
+-    for (auto device : gActiveDevices) {
+-        if (auto transport = device->transport.lock()) {
++    std::vector<std::shared_ptr<android::qemu2::PacketStreamConnectionState>> states;
++    {
++        const std::lock_guard<std::mutex> lock(gActiveDevicesLock);
++        states.reserve(gActiveDevices.size());
++        for (const auto& entry : gActiveDevices) {
++            states.push_back(entry.second);
++        }
++    }
++    for (const auto& state : states) {
++        if (auto transport = state->close()) {
+             transport->cancel();
+         }
+     }
+diff --git a/android/android-grpc/utils/include/android/grpc/utils/SimpleAsyncGrpc.h b/android/android-grpc/utils/include/android/grpc/utils/SimpleAsyncGrpc.h
+index f09ca0a5..779b69e6 100644
+--- a/android/android-grpc/utils/include/android/grpc/utils/SimpleAsyncGrpc.h
++++ b/android/android-grpc/utils/include/android/grpc/utils/SimpleAsyncGrpc.h
+@@ -200,23 +200,67 @@ public:
+     using W = Select_t<0, T>;
+ 
+     void OnWriteDone(bool ok) override {
++        bool start_next = false;
+         {
+             const std::lock_guard<std::mutex> lock(mWritelock);
++            // The callback owns the front message until this reaction runs.
++            // Keep the queue consistent even if a close request discarded
++            // every message that was waiting behind it.
++            if (mWriteQueue.empty()) {
++                mWriting = false;
++                return;
++            }
+             mWriteQueue.pop();
+             mWriting = false;
++
++            // A failed write means that the stream is no longer accepting
++            // messages.  Starting another queued write after a failed
++            // callback races the callback reactor's teardown and can invoke
++            // gRPC with a destroyed call.  Drop the pending messages and
++            // reject future Write calls until this reactor is destroyed.
++            if (!ok) {
++                mWriteClosed = true;
++                while (!mWriteQueue.empty()) {
++                    mWriteQueue.pop();
++                }
++            } else {
++                start_next = !mWriteQueue.empty() && !mWriteClosed;
++            }
++        }
++        if (start_next) {
++            NextWrite();
+         }
+-        NextWrite();
+     }
+ 
+     // Writes out the given object on the gRPC thread.
+     virtual void Write(const W& msg) {
+         {
+             const std::lock_guard<std::mutex> lock(mWritelock);
++            if (mWriteClosed) {
++                return;
++            }
+             mWriteQueue.push(msg);
+         }
+         NextWrite();
+     }
+ 
++    // Stop accepting messages while preserving the message whose write
++    // callback is currently outstanding.  That front item is released by
++    // OnWriteDone; queued items behind it are safe to discard now.
++    void CloseWrites() {
++        const std::lock_guard<std::mutex> lock(mWritelock);
++        mWriteClosed = true;
++        if (mWriting) {
++            while (mWriteQueue.size() > 1) {
++                mWriteQueue.pop();
++            }
++        } else {
++            while (!mWriteQueue.empty()) {
++                mWriteQueue.pop();
++            }
++        }
++    }
++
+ private:
+     void NextWrite() {
+         {
+@@ -231,6 +275,7 @@ private:
+     std::queue<W> mWriteQueue;
+     std::mutex mWritelock;
+     bool mWriting{false};
++    bool mWriteClosed{false};
+ };
+ 
+ template <typename W>

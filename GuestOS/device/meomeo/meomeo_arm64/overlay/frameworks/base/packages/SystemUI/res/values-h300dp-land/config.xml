@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Preserve the Android 16 r4 regular-height landscape policy. -->
+<resources>
+    <bool name="config_skinnyNotifsInLandscape">true</bool>
+
+    <!-- Regular-height landscape keeps the stock shelf classification policy. -->
+    <bool name="config_compact_notification_scroll">false</bool>
+</resources>

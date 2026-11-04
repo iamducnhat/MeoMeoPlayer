@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="label_text_size">16sp</dimen>
+    <dimen name="label_edittext_padding">16dp</dimen>
+    <dimen name="time_margin_top">20dp</dimen>
+    <dimen name="alarm_label_padding">8dp</dimen>
+    <dimen name="alarm_clock_vertical_margin">12dp</dimen>
+    <dimen name="alarm_text_font_size">16sp</dimen>
+    <dimen name="main_clock_font_size">64sp</dimen>
+    <dimen name="main_clock_digital_font_size">64sp</dimen>
+    <dimen name="main_clock_digital_padding">12dp</dimen>
+    <dimen name="big_font_size">32sp</dimen>
+    <dimen name="label_font_size">16sp</dimen>
+    <dimen name="header_font_size">24sp</dimen>
+    <dimen name="day_button_font_size">16sp</dimen>
+    <dimen name="alarm_info_font_size">36sp</dimen>
+    <dimen name="no_alarm_font_size">16sp</dimen>
+    <dimen name="timer_setup_digit_font_size">32sp</dimen>
+    <dimen name="alarm_picker_dialog_horizontal_margin">24dp</dimen>
+    <dimen name="alarm_picker_dialog_vertical_margin">16dp</dimen>
+    <dimen name="body_font_padding">4dp</dimen>
+    <dimen name="alarm_label_size">14sp</dimen>
+    <dimen name="alarm_icon_padding">6dp</dimen>
+    <dimen name="medium_space_top">16dp</dimen>
+    <dimen name="cities_list_item_height">56dp</dimen>
+    <dimen name="circle_margin_top">12dp</dimen>
+    <dimen name="analog_clock_margin">12dp</dimen>
+    <dimen name="analog_clock_size">210dp</dimen>
+    <dimen name="fab_alarm_size">56dp</dimen>
+    <dimen name="fab_margin">16dp</dimen>
+    <dimen name="fab_height">88dp</dimen>
+    <dimen name="touch_target_min_size">48dp</dimen>
+    <dimen name="tab_min_width">48dp</dimen>
+</resources>

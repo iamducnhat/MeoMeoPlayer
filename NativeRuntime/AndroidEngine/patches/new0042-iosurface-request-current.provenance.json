@@ -1,0 +1,132 @@
+{
+  "application_contract": {
+    "backend_scope": "Host GLES path only; Vulkan integration is unsupported by this candidate contract",
+    "capture_preemption": "an authenticated current request may preempt at most one still-pending normal demand, replies that normal demand NO_FRAME, and reserves the current identity; a normal client rejected behind a current request or full ring receives one owner-bound monotonic 125 ms retry lease that current requests cannot consume; repeated normal failures never extend the lease; already leased/in-flight work is not preempted",
+    "lease_identity": "ACK and ABANDON match the reserved euid, PID, pidversion, and full audit token in addition to session/request identity",
+    "normal_current_concurrency": "one normal request may remain blocked while one current request proceeds; current requests serialize with each other; a normal retry gets one priority turn during its finite lease, then current demand proceeds even if that peer is paused or canceled",
+    "orientation_scope": "a received post-boundary IOSurface is not proof of atomic SurfaceFlinger/WMS orientation coherence",
+    "peer_revalidation": "ACK/ABANDON and dead-peer reclamation match euid, PID, pidversion, and the complete Mach audit token; liveness revalidates the same full peer identity before changing a slot",
+    "protocol": "v3 extension capability negotiation and authenticated request-current identity",
+    "render_dispatch": "current repost enqueue is fire-and-forget through a finite one-slot queue (non-threaded) or bounded try-send (threaded); the capture worker never waits for RenderWindow or its result channel",
+    "render_path": "repost existing ColorBuffer through the renderer dispatcher into IOSurface; no screenshot, CPU pixel readback, or software-rendering fallback",
+    "request_cleanup": "ABANDON retains exact session/request identity in the bounded ledger; unknown extension opcodes and unsupported capability are bounded failures",
+    "shutdown_lifecycle": "shutdown uses a finite EGL fence wait; unsignaled fences and their complete slot-ring, IOSurface/pbuffer, worker EGL context/surface, and borrowed display handle are transferred to an explicit process-lifetime quarantine owner and never recycled",
+    "startup_lifecycle": "the IOSurface Mach service is registered only after the lifetime-gated render dispatcher is attached, so capability negotiation cannot cache a pre-attachment zero-feature response",
+    "teardown_order": "teardown marks the Mach service closed and removes its bootstrap publication before stopping the worker; the receive right remains valid for bounded shutdown replies and is destroyed before the RenderWindow dispatcher weak reference is cleared"
+  },
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0042-iosurface-request-current.patch",
+  "candidate": "GPU0042",
+  "created_at": "2026-10-25T03:30:00+07:00",
+  "files": [
+    {
+      "path": "host/meomeo_surface_transport.c",
+      "postimage_sha256": "36f40c4251074244a51e2306db4c8d6a3dca9e880964daedf7141da2a4265e6e",
+      "postimage_size_bytes": 62199,
+      "preimage_present": true,
+      "preimage_sha256": "efc37d654a95eb1d6d860703370c77a0ca7293ec32e3bf6b3b519410d6afeee5"
+    },
+    {
+      "path": "host/meomeo_surface_transport.h",
+      "postimage_sha256": "73ee58652c8757798a00b204cbd752ca30b18b9c0436b711c0ab6a8685c853b6",
+      "postimage_size_bytes": 12131,
+      "preimage_present": true,
+      "preimage_sha256": "d98ddb91d67b01ea7d24baa53af3598c024fcd4223c6dab03ac10696f318793b"
+    },
+    {
+      "path": "host/meomeo_iosurface_capture.cpp",
+      "postimage_sha256": "8e3bfc8c97bca8b1683df65c721a3dc4388f43e2c694f52600c9fb5625273da3",
+      "postimage_size_bytes": 68180,
+      "preimage_present": true,
+      "preimage_sha256": "b51df60a5a9548b460b3ffdf27ae33d484594cda4f27e68911ac9a36a52b8b1c"
+    },
+    {
+      "path": "host/meomeo_iosurface_capture.h",
+      "postimage_sha256": "537cffdb8f1cfecb55bd9c5440f5e3b9b0fae31af8f000ec02f026f002af960f",
+      "postimage_size_bytes": 3044,
+      "preimage_present": true,
+      "preimage_sha256": "855c7b19a8f073e1215b68c52a692253870c07198f1745dd758041129ac59021"
+    },
+    {
+      "path": "host/frame_buffer.cpp",
+      "postimage_sha256": "7336a51159be3cd52e24f34448734773163517018620c735322410237cc8d119",
+      "postimage_size_bytes": 247510,
+      "preimage_present": true,
+      "preimage_sha256": "cece6ae62427b35a3540d77159cfee5b0b6a1cc11ca7d2f49cccfbea42aa363d"
+    },
+    {
+      "path": "host/frame_buffer.h",
+      "postimage_sha256": "89cdfb14ebb0dae497a42fe17e54322c91f348eac87a3dbc66cf0838c628aa82",
+      "postimage_size_bytes": 31150,
+      "preimage_present": true,
+      "preimage_sha256": "a61e182f98cee9dc561a3f4732e9157e9a633215d96be1962c8d7c69e8adcc53"
+    },
+    {
+      "path": "host/render_window.cpp",
+      "postimage_sha256": "8fd4facb2ecc4778b1e1deb28efaf222a09846d7a859cb233d9992f5d5333d39",
+      "postimage_size_bytes": 30652,
+      "preimage_present": true,
+      "preimage_sha256": "d8ef16b308435c8e03244dda7bf5b964861473340d2eb1da555d5f771b7fcbce"
+    },
+    {
+      "path": "host/render_window.h",
+      "postimage_sha256": "94e4fe69b22b3103ef884fed697708e4baa3438068db2b98f3b983ec2d9fee2f",
+      "postimage_size_bytes": 9269,
+      "preimage_present": true,
+      "preimage_sha256": "d2cadb2018899b623e658e8c99b03ca69389ce7ae022f1e01d71253d0dfc1bfb"
+    },
+    {
+      "path": "host/meomeo_render_dispatcher.h",
+      "postimage_sha256": "6406902a3232905bb99e4dc3ba109bfb6d8b2a840c7df6d42a22a9c4b80d4451",
+      "postimage_size_bytes": 1124,
+      "preimage_present": false,
+      "preimage_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "host/meomeo_current_request_fairness.h",
+      "postimage_sha256": "2a2d7d576bebaa71d4a56bcbae1ac050ed8f888e7cc64ab17a6d8c3096a4a2d5",
+      "postimage_size_bytes": 6087,
+      "preimage_present": false,
+      "preimage_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "limitations": [
+    "This is a source patch and application contract, not a built or installed GPU0042 engine.",
+    "The current external postimage was composed from a working tree with unrelated candidate changes; the patch is byte-reproducible only from the recorded per-file preimages.",
+    "Current-frame preemption covers a normal request that is still pending in the capture worker; it does not cancel an already leased or in-flight render operation.",
+    "A full queue or stopped render target completes the exact current reservation with NO_FRAME; the capture worker does not wait for queue capacity or a render result.",
+    "The service is not registered until the RenderWindow dispatcher is attached; clients must treat service lookup failure as startup retry rather than a permanent unsupported result.",
+    "A finite shutdown wait does not prove GPU completion when a fence is quarantined; the process intentionally retains those resources rather than recycling them.",
+    "No claim is made about Android display-rotation transaction atomicity, Vulkan behavior, a frame-rate target, or runtime stability.",
+    "Reverse fairness gives the normal client one owner-bound 125 ms monotonic retry lease after NO_FRAME; a retry admitted within that lease consumes it, while an expired or dead-owner lease cannot be extended by repeated normal failures. The normal client must still retry within the lease to receive priority.",
+    "Process-lifetime quarantine intentionally retains raw EGL/IOSurface resources until process exit when completion is not proven."
+  ],
+  "patch_sha256": "ed1b0b3ea43de0ae14f83a1010ec69e173a8f0c4df3decf127affae8479c2359",
+  "runtime_claims": [],
+  "schema": "meomeoplayer.android-engine.gfxstream-current-frame.v1",
+  "scope_status": "prepared_not_applied",
+  "source_checkout": {
+    "application_mode": "explicit candidate-only source patch; normal release build does not apply it",
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "preimage_snapshot": "meomeo-gpu0042-base-1792865887",
+    "project": "hardware/google/gfxstream",
+    "shared_checkout_note": "The external checkout contains unrelated candidate worktree changes; this inventory binds only the listed file preimages/postimages."
+  },
+  "target_project": "hardware/google/gfxstream",
+  "updated_at": "2026-10-25T03:17:15+07:00",
+  "verification": {
+    "application_contract_check": "pass; read-only helper validated the pinned commit, postimage inventory, and reverse git apply check",
+    "current_external_reverse_git_apply_check": "pass; read-only application helper verified exact postimage and reverse git apply check",
+    "external_capture_translation_unit_compile": "pass; current postimage translated with historical production flags after bounded fairness lease, quarantine, peer, and teardown changes",
+    "external_frame_buffer_translation_unit_compile": "pass with historical production flags; current postimage",
+    "external_render_window_translation_unit_compile": "pass with historical production flags including -fno-exceptions; current postimage",
+    "external_transport_c_syntax": "pass; current postimage with atomic service publication state and explicit unpublish lifecycle",
+    "full_engine_build": "not_run",
+    "patch_fixture_forward_apply": "pass; temporary preimage fixture applied with git apply --check/--whitespace=error and matched all 10 current postimages byte-for-byte",
+    "reverse_fairness_policy_test": "pass; standalone C++ policy test uses deterministic ticks to cover owner cleanup, one priority retry lease, repeated-failure non-extension, current admission after the 125 ms deadline, and rejection of a same-process identity with a different full audit token",
+    "runtime_qa": "not_run",
+    "swift_display_bridge_tests": "pass; 36 tests, 0 failures, 14.153 seconds with Xcode beta macOS 27 SDK",
+    "tracked_transport_c_syntax": "pass",
+    "tracked_transport_process_tests": "pass; includes unpublished capability returning SERVICE_UNAVAILABLE and no cached zero-feature state",
+    "vm_or_adb": "not_used"
+  }
+}

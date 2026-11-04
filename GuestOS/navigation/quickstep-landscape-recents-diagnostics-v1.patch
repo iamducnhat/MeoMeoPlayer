@@ -1,0 +1,133 @@
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/RecentsView.java
+@@ -266,6 +266,7 @@
+ 
+ import kotlinx.coroutines.CoroutineScope;
+ 
++import java.io.PrintWriter;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Collections;
+@@ -3718,6 +3719,89 @@
+ 
+     private int getBalancedGridRight() {
+         return Math.round(getBalancedGridRightFloat());
++    }
++
++    /**
++     * Writes the current landscape grid balance inputs and geometry to the existing
++     * TouchInteractionService dump stream. This is intentionally on-demand diagnostics;
++     * it must not add a continuous log or alter layout state.
++     */
++    public void dumpLandscapeGridBalance(PrintWriter pw, String prefix) {
++        DeviceProfile deviceProfile = mContainer.getDeviceProfile();
++        boolean gridVisible = showAsGrid();
++        boolean gridOnlyOverview = enableGridOnlyOverview();
++        boolean tablet = deviceProfile.getDeviceProperties().isTablet();
++        boolean landscape = deviceProfile.getDeviceProperties().isLandscape();
++        int largeTaskCount = 0;
++        int taskCount = 0;
++        for (TaskView taskView : getTaskViews()) {
++            taskCount++;
++            if (taskView.isLargeTile()) {
++                largeTaskCount++;
++            }
++        }
++
++        // Use the same guard method that owns the correction instead of reimplementing it here.
++        boolean balanceEnabled = isLandscapeGridBalanceEnabled();
++        pw.println(prefix + "Recents landscape grid balance:");
++        pw.println(prefix + "\tshowAsGrid=" + gridVisible);
++        pw.println(prefix + "\tgridOnlyOverview=" + gridOnlyOverview);
++        pw.println(prefix + "\tdeviceIsTablet=" + tablet);
++        pw.println(prefix + "\tdeviceIsLandscape=" + landscape);
++        pw.println(prefix + "\ttaskCount=" + taskCount);
++        pw.println(prefix + "\tlargeTaskCount=" + largeTaskCount);
++        pw.println(prefix + "\tbalanceEnabled=" + balanceEnabled);
++        pw.println(prefix + "\tgridProgress=" + mGridProgress);
++        pw.println(prefix + "\trtl=" + mIsRtl);
++        pw.println(prefix + "\tlandscapeBalanceOffsetX=" + mLandscapeGridBalanceOffsetX);
++        pw.println(prefix + "\tlastComputedGridSize=" + mLastComputedGridSize.toShortString());
++        pw.println(prefix + "\tlastComputedGridTaskSize="
++                + mLastComputedGridTaskSize.toShortString());
++        pw.println(prefix + "\tlastComputedTaskSize=" + mLastComputedTaskSize.toShortString());
++        pw.println(prefix + "\tviewBounds=" + getLeft() + "," + getTop() + ","
++                + getRight() + "," + getBottom());
++        pw.println(prefix + "\tviewSize=" + getWidth() + "x" + getHeight());
++        pw.println(prefix + "\tscrollX=" + getScrollX());
++
++        int taskIndex = 0;
++        for (TaskView taskView : getTaskViews()) {
++            String taskPrefix = prefix + "\ttask[" + taskIndex + "].";
++            pw.println(taskPrefix + "taskViewId=" + taskView.getTaskViewId());
++            pw.println(taskPrefix + "taskIds=" + Arrays.toString(taskView.getTaskIds()));
++            pw.println(taskPrefix + "largeTile=" + taskView.isLargeTile());
++            pw.println(taskPrefix + "bounds=" + taskView.getLeft() + "," + taskView.getTop()
++                    + "," + taskView.getRight() + "," + taskView.getBottom());
++            pw.println(taskPrefix + "size=" + taskView.getWidth() + "x" + taskView.getHeight());
++            pw.println(taskPrefix + "translationX=" + taskView.getTranslationX());
++            pw.println(taskPrefix + "translationY=" + taskView.getTranslationY());
++            pw.println(taskPrefix + "gridTranslationX=" + taskView.getGridTranslationX());
++            pw.println(taskPrefix + "landscapeBalanceTranslationX="
++                    + taskView.getLandscapeGridBalanceTranslationX());
++            pw.println(taskPrefix + "visualOffsetAdjustment="
++                    + taskView.getVisualOffsetAdjustment(gridVisible));
++            taskIndex++;
++        }
++
++        if (mClearAllButton == null) {
++            pw.println(prefix + "\tclearAll=unavailable");
++        } else {
++            pw.println(prefix + "\tclearAll.bounds=" + mClearAllButton.getLeft() + ","
++                    + mClearAllButton.getTop() + "," + mClearAllButton.getRight() + ","
++                    + mClearAllButton.getBottom());
++            pw.println(prefix + "\tclearAll.translationX="
++                    + mClearAllButton.getTranslationX());
++            pw.println(prefix + "\tclearAll.gridProgress="
++                    + mClearAllButton.getGridProgress());
++            pw.println(prefix + "\tclearAll.gridTranslationPrimary="
++                    + mClearAllButton.getGridTranslationPrimary());
++            pw.println(prefix + "\tclearAll.landscapeBalanceTranslationPrimary="
++                    + mClearAllButton.getLandscapeGridBalanceTranslationPrimary());
++            pw.println(prefix + "\tclearAll.gridScrollOffset="
++                    + mClearAllButton.getGridScrollOffset());
++            pw.println(prefix + "\tclearAll.visualOffsetAdjustment="
++                    + mClearAllButton.getVisualOffsetAdjustment(
++                            mOverviewFullscreenEnabled, gridVisible));
++        }
+     }
+ 
+     protected boolean isSameGridRow(TaskView taskView1, TaskView taskView2) {
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java
+@@ -67,6 +67,7 @@
+ import android.view.InputDevice;
+ import android.view.InputEvent;
+ import android.view.MotionEvent;
++import android.view.View;
+ import android.window.DesktopExperienceFlags;
+ import android.window.DesktopExperienceFlags.DesktopExperienceFlag;
+ 
+@@ -123,6 +124,7 @@
+ import com.android.quickstep.util.ContextInitListener;
+ import com.android.quickstep.util.ContextualSearchInvoker;
+ import com.android.quickstep.util.ContextualSearchStateManager;
++import com.android.quickstep.views.RecentsView;
+ import com.android.quickstep.views.RecentsViewContainer;
+ import com.android.quickstep.window.RecentsWindowFlags;
+ import com.android.quickstep.window.RecentsWindowManager;
+@@ -1704,6 +1706,14 @@
+             pw.println("\tresumed=" + resumed);
+             if (createdOverviewContainer != null) {
+                 createdOverviewContainer.getDeviceProfile().dump(this, "", pw);
++                View overviewPanel = createdOverviewContainer.getOverviewPanel();
++                if (overviewPanel instanceof RecentsView<?, ?> recentsView) {
++                    recentsView.dumpLandscapeGridBalance(pw, "\t");
++                } else {
++                    pw.println("\tRecents landscape grid balance: unavailable overviewPanel="
++                            + (overviewPanel == null
++                                    ? "null" : overviewPanel.getClass().getName()));
++                }
+             }
+             TaskAnimationManager taskAnimationManager = mTaskAnimationManagerRepository.get(
+                     displayId);

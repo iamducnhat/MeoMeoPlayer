@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentEnvelope protocol v1 draft",
+  "type": "object",
+  "properties": {
+    "protocol_major": {
+      "const": 1
+    },
+    "request_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "session": {
+      "$ref": "#/$defs/SessionIdentity"
+    },
+    "method": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deadline_monotonic_ns": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "stream_sequence": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "protocol_major",
+    "request_id",
+    "session",
+    "method",
+    "deadline_monotonic_ns",
+    "stream_sequence",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "SessionIdentity": {
+      "type": "object",
+      "properties": {
+        "instance_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "session_epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "boot_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "instance_id",
+        "session_epoch",
+        "boot_id",
+        "config_revision"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "x-status": "design_only",
+  "x-clock-rule": "Do not compare raw host and guest monotonic clocks without negotiated mapping.",
+  "x-payload-coverage": "RPC-specific payloads are detailed in each structure; this envelope schema does not validate every RPC body."
+}

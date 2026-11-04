@@ -1,0 +1,320 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Review-first MeoMeoPlayer AOSP builder guest. Deploy only into a newly created dedicated resource group after explicit operator approval.",
+    "scope": "resource-group",
+    "provisioning": "not executed by this repository",
+    "guestBuildProfile": "lightweight",
+    "guestBuildProfileVersion": "meomeoplayer.aosp.lightweight.v1",
+    "guestBuildProfileContract": "Preserve userdebug/root, Play Store/GMS bundle, ADB, and core providers; trim only explicitly optional guest apps after the baseline build passes."
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "westus2",
+      "allowedValues": [
+        "westus2"
+      ],
+      "metadata": {
+        "description": "Azure region fixed for the measured D16ds_v5 plan."
+      }
+    },
+    "vmName": {
+      "type": "string",
+      "defaultValue": "meomeo-builder",
+      "minLength": 1,
+      "maxLength": 15,
+      "metadata": {
+        "description": "New, unique VM name in the dedicated resource group; keep Linux computer-name limits."
+      }
+    },
+    "adminUsername": {
+      "type": "string",
+      "defaultValue": "azureuser",
+      "allowedValues": [
+        "azureuser"
+      ],
+      "metadata": {
+        "description": "Fixed non-root SSH user used by cloud-init ownership and the SSH target."
+      }
+    },
+    "adminPublicKey": {
+      "type": "string",
+      "minLength": 32,
+      "metadata": {
+        "description": "Required OpenSSH public key only. Never supply or store its private-key counterpart."
+      }
+    },
+    "sshSourceCidr": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 18,
+      "metadata": {
+        "description": "Required operator IPv4 CIDR, /22 or narrower. Wildcard 0.0.0.0/0 is prohibited by the deployment procedure."
+      }
+    },
+    "autoShutdownTimeUTC": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 4,
+      "metadata": {
+        "description": "Required daily UTC wall-clock deadline in HHmm form, selected to be no later than 12 hours after this deployment starts; this is a safety schedule, not a billing cap."
+      }
+    },
+    "guestBuildProfile": {
+      "type": "string",
+      "defaultValue": "lightweight",
+      "allowedValues": [
+        "lightweight"
+      ],
+      "metadata": {
+        "description": "Pinned guest build profile. Lightweight keeps userdebug/root, Play Store/GMS, ADB, and core Android providers while allowing the image builder to exclude only the declared optional app set."
+      }
+    }
+  },
+  "variables": {
+    "vmSize": "Standard_D16ds_v5",
+    "osDiskSizeGB": 1024,
+    "osDiskType": "StandardSSD_LRS",
+    "workspacePath": "/srv/meomeoplayer",
+    "minimumWorkspaceFreeGiB": 400,
+    "guestBuildProfile": "lightweight",
+    "guestBuildProfileVersion": "meomeoplayer.aosp.lightweight.v1",
+    "vnetName": "[concat(parameters('vmName'), '-vnet')]",
+    "subnetName": "builder-subnet",
+    "nsgName": "[concat(parameters('vmName'), '-nsg')]",
+    "publicIpName": "[concat(parameters('vmName'), '-pip')]",
+    "nicName": "[concat(parameters('vmName'), '-nic')]",
+    "shutdownScheduleName": "[concat('shutdown-computevm-', parameters('vmName'))]",
+    "cloudInitData": "#cloud-config\npackage_update: false\npackage_upgrade: false\n\nwrite_files:\n  - path: /usr/local/sbin/meomeo-builder-bootstrap\n    owner: root:root\n    permissions: '0755'\n    content: |\n      #!/usr/bin/env bash\n      set -euo pipefail\n      exec > >(tee -a /var/log/meomeo-builder-bootstrap.log) 2>&1\n      export DEBIAN_FRONTEND=noninteractive\n\n      die() {\n        echo \"MeoMeoPlayer builder bootstrap failed: $*\" >&2\n        exit 1\n      }\n\n      WORKSPACE=/srv/meomeoplayer\n      MIN_FREE_GIB=400\n      command -v findmnt >/dev/null 2>&1 || die 'findmnt is required for the persistent OS-root gate'\n      command -v df >/dev/null 2>&1 || die 'df is required for the persistent OS-root gate'\n      command -v awk >/dev/null 2>&1 || die 'awk is required for the persistent OS-root gate'\n      install -d -m 2770 -o azureuser -g azureuser \"$WORKSPACE\"\n\n      MOUNT_TARGET=\"$(findmnt -T \"$WORKSPACE\" -n -o TARGET | awk 'NR == 1 { first = $0 } END { if (NR > 0) print first }')\"\n      MOUNT_SOURCE=\"$(findmnt -T \"$WORKSPACE\" -n -o SOURCE | awk 'NR == 1 { first = $0 } END { if (NR > 0) print first }')\"\n      ROOT_SOURCE=\"$(findmnt -T / -n -o SOURCE | awk 'NR == 1 { first = $0 } END { if (NR > 0) print first }')\"\n      [[ -n \"$MOUNT_TARGET\" && -n \"$MOUNT_SOURCE\" ]] || die \"cannot identify the filesystem mounted for $WORKSPACE\"\n      [[ \"$MOUNT_SOURCE\" == \"$ROOT_SOURCE\" ]] || die \"${WORKSPACE} must resolve to the persistent OS/root filesystem; refusing a resource-disk workspace\"\n\n      FREE_KIB=\"$(df -Pk \"$WORKSPACE\" | awk 'NR == 2 { print $4 }')\"\n      [[ \"$FREE_KIB\" =~ ^[0-9]+$ ]] || die \"could not read free space for $WORKSPACE\"\n      FREE_GIB=$((FREE_KIB / 1024 / 1024))\n      (( FREE_GIB >= MIN_FREE_GIB )) || die \"only ${FREE_GIB} GiB is free at ${WORKSPACE}; need at least ${MIN_FREE_GIB} GiB\"\n      printf 'workspace mount: source=%s target=%s root_source=%s free_gib=%s\\n' \"$MOUNT_SOURCE\" \"$MOUNT_TARGET\" \"$ROOT_SOURCE\" \"$FREE_GIB\" > /var/log/meomeo-builder-storage.log\n\n      apt-get update\n\n      # Ubuntu 24.04 keeps several builder dependencies in Universe.  Verify\n      # the component and every baseline candidate without changing sources.\n      APT_SOURCE_PATHS=()\n      for apt_source_path in /etc/apt/sources.list.d /etc/apt/sources.list; do\n        if [[ -r \"$apt_source_path\" ]]; then\n          APT_SOURCE_PATHS+=(\"$apt_source_path\")\n        fi\n      done\n      ((${#APT_SOURCE_PATHS[@]} > 0)) || die 'no readable apt source path exists in the image'\n      if ! grep -RhsE '^[[:space:]]*Components:.*([[:space:]]|^)universe([[:space:]]|$)|^[[:space:]]*deb(-src)?[[:space:]].*[[:space:]]universe([[:space:]]|$)' \"${APT_SOURCE_PATHS[@]}\" >/dev/null 2>&1; then\n        die 'Ubuntu Universe is not enabled in the image apt sources; refusing an incomplete bootstrap'\n      fi\n      BASELINE_PACKAGES=(\n        ca-certificates curl git git-lfs python3 python3-venv python3-pip\n        build-essential bc bison flex gperf openjdk-17-jdk\n        libssl-dev libxml2-utils libncurses-dev zlib1g-dev\n        lib32z1-dev libelf-dev libffi-dev libglib2.0-dev libcap-dev\n        libreadline-dev liblzma-dev libzstd-dev jq rsync tar unzip zip\n        xz-utils zstd\n      )\n      for required_package in \"${BASELINE_PACKAGES[@]}\"; do\n        candidate=\"$(apt-cache policy \"$required_package\" | awk '/Candidate:/ && !found { value = $2; found = 1 } END { if (found) print value }')\"\n        [[ -n \"$candidate\" && \"$candidate\" != '(none)' ]] || die \"apt has no candidate for required package: $required_package\"\n      done\n\n      apt-get install -y --no-install-recommends \\\n        ca-certificates curl git git-lfs python3 python3-venv python3-pip \\\n        build-essential bc bison flex gperf openjdk-17-jdk \\\n        libssl-dev libxml2-utils libncurses-dev zlib1g-dev \\\n        lib32z1-dev libelf-dev libffi-dev libglib2.0-dev libcap-dev \\\n        libreadline-dev liblzma-dev libzstd-dev jq rsync tar unzip zip \\\n        xz-utils zstd\n\n      # These packages vary across Ubuntu repositories. Install them when the\n      # selected image exposes them; the pinned guest build remains the source\n      # of truth for its final dependency check.\n      for optional_package in repo lib32ncurses-dev lzop pngcrush schedtool squashfs-tools xsltproc; do\n        if apt-cache show \"$optional_package\" >/dev/null 2>&1; then\n          apt-get install -y --no-install-recommends \"$optional_package\"\n        else\n          echo \"optional package unavailable in image repositories: $optional_package\"\n        fi\n      done\n\n      # Use the distribution package when present. The official repo launcher\n      # is the fallback; its source and later checkout are still verified by the\n      # remote guest-build provenance checks.\n      if ! command -v repo >/dev/null 2>&1; then\n        curl --fail --location --proto '=https' --tlsv1.2 \\\n          https://storage.googleapis.com/git-repo-downloads/repo \\\n          --output /usr/local/bin/repo\n        chmod 0755 /usr/local/bin/repo\n      fi\n\n      # The managed OS disk provides the persistent root filesystem. Never\n      # format, partition, or mount a disk here; use /srv as it exists in the image.\n      cat > \"$WORKSPACE/.meomeoplayer-azure-builder\" <<'EOF'\n      managed-by=MeoMeoPlayer\n      purpose=aosp-guest-builder\n      source=Packaging/AzureGuestBuilder.json\n      filesystem=pre-existing-image-mount;never-formatted\n      EOF\n      chown azureuser:azureuser \"$WORKSPACE/.meomeoplayer-azure-builder\"\n      chmod 0640 \"$WORKSPACE/.meomeoplayer-azure-builder\"\n      {\n        findmnt -T \"$WORKSPACE\" || true\n        df -h \"$WORKSPACE\"\n      } >> /var/log/meomeo-builder-storage.log 2>&1\n      echo 'MeoMeoPlayer builder bootstrap complete; AOSP build not started.'\n\nruncmd:\n  - [bash, /usr/local/sbin/meomeo-builder-bootstrap]\n"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "apiVersion": "2023-09-01",
+      "name": "[variables('nsgName')]",
+      "location": "[parameters('location')]",
+      "tags": {
+        "managed-by": "MeoMeoPlayer",
+        "purpose": "aosp-guest-builder",
+        "lifecycle": "explicit-teardown"
+      },
+      "properties": {
+        "securityRules": [
+          {
+            "name": "AllowSshFromOperator",
+            "properties": {
+              "description": "The only intentional inbound rule; replace the required CIDR at deployment.",
+              "protocol": "Tcp",
+              "sourcePortRange": "*",
+              "destinationPortRange": "22",
+              "sourceAddressPrefix": "[parameters('sshSourceCidr')]",
+              "destinationAddressPrefix": "*",
+              "access": "Allow",
+              "priority": 100,
+              "direction": "Inbound"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2023-09-01",
+      "name": "[variables('vnetName')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkSecurityGroups', variables('nsgName'))]"
+      ],
+      "tags": {
+        "managed-by": "MeoMeoPlayer",
+        "purpose": "aosp-guest-builder",
+        "lifecycle": "explicit-teardown"
+      },
+      "properties": {
+        "addressSpace": {
+          "addressPrefixes": [
+            "10.42.0.0/16"
+          ]
+        },
+        "subnets": [
+          {
+            "name": "[variables('subnetName')]",
+            "properties": {
+              "addressPrefix": "10.42.0.0/24",
+              "networkSecurityGroup": {
+                "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('nsgName'))]"
+              },
+              "privateEndpointNetworkPolicies": "Enabled",
+              "privateLinkServiceNetworkPolicies": "Enabled"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2023-09-01",
+      "name": "[variables('publicIpName')]",
+      "location": "[parameters('location')]",
+      "sku": {
+        "name": "Standard",
+        "tier": "Regional"
+      },
+      "properties": {
+        "publicIPAllocationMethod": "Static",
+        "publicIPAddressVersion": "IPv4"
+      },
+      "tags": {
+        "managed-by": "MeoMeoPlayer",
+        "purpose": "aosp-guest-builder",
+        "lifecycle": "explicit-teardown"
+      }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces",
+      "apiVersion": "2023-09-01",
+      "name": "[variables('nicName')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]",
+        "[resourceId('Microsoft.Network/publicIPAddresses', variables('publicIpName'))]"
+      ],
+      "properties": {
+        "enableAcceleratedNetworking": false,
+        "enableIPForwarding": false,
+        "ipConfigurations": [
+          {
+            "name": "primary",
+            "properties": {
+              "primary": true,
+              "privateIPAddressVersion": "IPv4",
+              "privateIPAllocationMethod": "Dynamic",
+              "publicIPAddress": {
+                "id": "[resourceId('Microsoft.Network/publicIPAddresses', variables('publicIpName'))]"
+              },
+              "subnet": {
+                "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('subnetName'))]"
+              }
+            }
+          }
+        ]
+      },
+      "tags": {
+        "managed-by": "MeoMeoPlayer",
+        "purpose": "aosp-guest-builder",
+        "lifecycle": "explicit-teardown"
+      }
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2024-11-01",
+      "name": "[parameters('vmName')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Network/networkInterfaces', variables('nicName'))]"
+      ],
+      "tags": {
+        "managed-by": "MeoMeoPlayer",
+        "purpose": "aosp-guest-builder",
+        "lifecycle": "explicit-teardown",
+        "build-profile": "lightweight",
+        "profile-version": "meomeoplayer.aosp.lightweight.v1",
+        "image": "Canonical:ubuntu-24_04-lts:server:latest"
+      },
+      "properties": {
+        "hardwareProfile": {
+          "vmSize": "[variables('vmSize')]"
+        },
+        "storageProfile": {
+          "imageReference": {
+            "publisher": "Canonical",
+            "offer": "ubuntu-24_04-lts",
+            "sku": "server",
+            "version": "latest"
+          },
+          "osDisk": {
+            "createOption": "FromImage",
+            "diskSizeGB": "[variables('osDiskSizeGB')]",
+            "managedDisk": {
+              "storageAccountType": "[variables('osDiskType')]"
+            },
+            "osType": "Linux",
+            "caching": "ReadWrite",
+            "deleteOption": "Delete"
+          },
+          "dataDisks": []
+        },
+        "osProfile": {
+          "computerName": "[parameters('vmName')]",
+          "adminUsername": "[parameters('adminUsername')]",
+          "linuxConfiguration": {
+            "disablePasswordAuthentication": true,
+            "provisionVMAgent": true,
+            "ssh": {
+              "publicKeys": [
+                {
+                  "path": "[format('/home/{0}/.ssh/authorized_keys', parameters('adminUsername'))]",
+                  "keyData": "[parameters('adminPublicKey')]"
+                }
+              ]
+            }
+          },
+          "customData": "[base64(variables('cloudInitData'))]"
+        },
+        "networkProfile": {
+          "networkInterfaces": [
+            {
+              "id": "[resourceId('Microsoft.Network/networkInterfaces', variables('nicName'))]",
+              "properties": {
+                "primary": true
+              }
+            }
+          ]
+        },
+        "diagnosticsProfile": {
+          "bootDiagnostics": {
+            "enabled": true
+          }
+        },
+        "priority": "Regular"
+      }
+    },
+    {
+      "type": "Microsoft.DevTestLab/schedules",
+      "apiVersion": "2018-09-15",
+      "name": "[variables('shutdownScheduleName')]",
+      "location": "[parameters('location')]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Compute/virtualMachines', parameters('vmName'))]"
+      ],
+      "tags": {
+        "managed-by": "MeoMeoPlayer",
+        "purpose": "aosp-guest-builder-auto-shutdown",
+        "lifecycle": "explicit-teardown"
+      },
+      "properties": {
+        "dailyRecurrence": {
+          "time": "[parameters('autoShutdownTimeUTC')]"
+        },
+        "notificationSettings": {
+          "emailRecipient": "",
+          "status": "Disabled",
+          "timeInMinutes": 30,
+          "webhookUrl": ""
+        },
+        "status": "Enabled",
+        "targetResourceId": "[resourceId('Microsoft.Compute/virtualMachines', parameters('vmName'))]",
+        "taskType": "ComputeVmShutdownTask",
+        "timeZoneId": "UTC"
+      }
+    }
+  ],
+  "outputs": {
+    "sshTarget": {
+      "type": "string",
+      "value": "[concat(parameters('adminUsername'), '@', reference(resourceId('Microsoft.Network/publicIPAddresses', variables('publicIpName')), '2023-09-01').ipAddress)]"
+    }
+  }
+}

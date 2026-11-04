@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Keep the preinstalled MeoMeo root manager eligible for its direct-boot
+    receiver on a fresh user. This is only AOSP's initial package-state
+    allowlist; it does not grant root or change the consent property.
+    An explicit user force-stop remains authoritative and is persisted by
+    PackageManager for subsequent boots.
+-->
+<config>
+    <initial-package-state
+        package="dev.meomeoplayer.root"
+        stopped="false" />
+</config>

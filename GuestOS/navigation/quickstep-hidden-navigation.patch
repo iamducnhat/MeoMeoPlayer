@@ -1,0 +1,15 @@
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/TouchInteractionService.java
+@@ -852,4 +852,12 @@
+     private void initInputMonitor(String reason) {
+         disposeEventHandlers("Initializing input monitor due to: " + reason);
++        // MeoMeo exposes physical host Back/Home/Recent controls.  When the
++        // framework navigation bar is hidden, Quickstep must not install its
++        // bottom-edge swipe-up monitor, including the trackpad/assistant
++        // exception below.  Overview IPC and key-driven Recents remain owned
++        // by the existing TouchInteractionService binder paths.
++        if (!getResources().getBoolean(com.android.internal.R.bool.config_showNavigationBar)) {
++            return;
++        }
+         RecentsAnimationDeviceState deviceState = mDeviceStateRepository.get(DEFAULT_DISPLAY);
+         if (deviceState.isButtonNavMode()

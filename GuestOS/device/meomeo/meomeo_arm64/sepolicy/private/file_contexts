@@ -1,0 +1,9 @@
+/system/bin/meomeorootd    u:object_r:meomeorootd_exec:s0
+/system/bin/su             u:object_r:meomeosu_exec:s0
+/system/bin/meomeo-root-shell u:object_r:shell_exec:s0
+/dev/socket/meomeorootd    u:object_r:meomeorootd_socket:s0
+/data/misc/meomeorootd/uid_grants\.lock u:object_r:meomeorootd_lock_file:s0
+/data/misc/meomeorootd/consent\.lock u:object_r:meomeorootd_lock_file:s0
+/data/misc/meomeorootd/consent\.pending u:object_r:meomeorootd_lock_file:s0
+/data/misc/meomeorootd/consent\.decision u:object_r:meomeorootd_lock_file:s0
+/data/misc/meomeorootd(/.*)? u:object_r:meomeorootd_data_file:s0

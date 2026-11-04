@@ -1,0 +1,39 @@
+{
+  "changed_files": [
+    {
+      "after_sha256": "6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07",
+      "before_sha256": "63f95b3cc56085a35dc1736639dc7aacd7dda2c76d29d727e84a90e941eb08b3",
+      "path": "hardware/google/gfxstream/guest/OpenglSystemCommon/HostConnection.cpp"
+    }
+  ],
+  "expected_source_revision": "7e9d595b097b23f5fa5c114088245c819e29a9af",
+  "metadata": {
+    "key": "process_name",
+    "max_utf8_bytes": 255,
+    "packet_order": "after_rcSetPuid_before_first_GL_string_query",
+    "puid_zero_remains_failure_sentinel": true,
+    "rejects": [
+      "empty",
+      "NUL",
+      "invalid UTF-8",
+      "overlong UTF-8",
+      "surrogates"
+    ],
+    "source": "gfxstream::guest::getProcessName()",
+    "vulkan_device_name_override": false
+  },
+  "patch": {
+    "path": "/srv/meomeoplayer/meomeoplayer-guest-finalization/host062-3102508-authoritative-20261025-v2/output/source/GuestOS/patches/new0010-gfxstream-process-metadata.patch",
+    "sha256": "6221778acbcc3301e1a0b27e4f51ab7504af2dcb8243d2a6d9ce72674bd2b87d"
+  },
+  "schema": "meomeoplayer.gfxstream-process-metadata-patch.v1",
+  "source_project": "hardware/google/gfxstream",
+  "source_revision": "7e9d595b097b23f5fa5c114088245c819e29a9af",
+  "source_revision_match": true,
+  "status": "already_applied",
+  "verification": {
+    "runtime_verified": false,
+    "source_sha256": "6c849f26d9f20fc1e96af44a0b289a0b6d3450b77012c3d3681685e01acbdb07",
+    "structural_checks": "passed"
+  }
+}

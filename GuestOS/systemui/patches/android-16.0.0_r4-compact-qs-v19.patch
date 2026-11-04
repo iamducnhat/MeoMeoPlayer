@@ -1,0 +1,226 @@
+diff --git a/frameworks/base/packages/SystemUI/res/values/dimens.xml b/frameworks/base/packages/SystemUI/res/values/dimens.xml
+index db7d271..6330b89 100644
+--- a/frameworks/base/packages/SystemUI/res/values/dimens.xml
++++ b/frameworks/base/packages/SystemUI/res/values/dimens.xml
+@@ -732,6 +732,12 @@
+     <dimen name="qs_brightness_margin_bottom">16dp</dimen>
+     <dimen name="qqs_layout_margin_top">16dp</dimen>
+     <dimen name="qqs_layout_padding_bottom">24dp</dimen>
++
++    <!-- Product compact-landscape QS spacing hooks.  The vendor overlay
++         enables the short profile; the default preserves the native r4
++         spacing and header offset. -->
++    <dimen name="meomeo_qs_compact_top_spacing">0dp</dimen>
++    <dimen name="meomeo_qs_compact_section_spacing">16dp</dimen>
+     <item name="qqs_expand_clock_scale" format="float" type="dimen">2.57</item>
+ 
+     <!-- Most of the time it should be the same as notification_side_paddings as it's vertically
+diff --git a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
+index b32d7ad..c31a7cc 100644
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt
+@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.layout.requiredHeightIn
+ import androidx.compose.foundation.layout.systemBars
+ import androidx.compose.foundation.layout.windowInsetsBottomHeight
++import androidx.compose.foundation.layout.wrapContentHeight
+ import androidx.compose.foundation.verticalScroll
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.runtime.Composable
+@@ -63,6 +64,7 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.runtime.snapshotFlow
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clipToBounds
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.approachLayout
+@@ -810,6 +812,11 @@ constructor(
+     private fun ContentScope.QuickSettingsElement(modifier: Modifier = Modifier) {
+         val qqsPadding = viewModel.qqsHeaderHeight
+         val qsExtraPadding = dimensionResource(R.dimen.qs_panel_padding_top)
++        // On the short landscape profile, the header already occupies its own
++        // scene region.  Keep only the explicit 4dp breathing room before the
++        // first interactive control; taller profiles retain the native header
++        // offset plus the AOSP panel padding.
++        val compactTopSpacing = dimensionResource(R.dimen.meomeo_qs_compact_top_spacing)
+         Column(
+             modifier =
+                 modifier.collapseExpandSemanticAction(
+@@ -828,9 +835,13 @@ constructor(
+                             }
+                     }
+ 
+-                    Column(
++                    // Keep the weighted QS viewport separate from its scroll content.
++                    // The footer is a fixed sibling; clipping this viewport prevents an
++                    // oversized tile child from painting into or receiving input through it.
++                    Box(
+                         modifier =
+                             Modifier.fillMaxSize()
++                                .clipToBounds()
+                                 .onPlaced { coordinates ->
+                                     val positionOnScreen = coordinates.positionOnScreen()
+                                     val left = positionOnScreen.x
+@@ -851,13 +862,28 @@ constructor(
+                                     )
+                                 }
+                                 .onSizeChanged { viewModel.qsScrollHeight = it.height }
+-                                .verticalScroll(scrollState)
+-                                .padding(bottom = 8.dp)
+-                                .sysuiResTag(ResIdTags.qsScroll)
+                     ) {
++                        // The scroll node receives unbounded height so the pager can report
++                        // its complete row/span content.  Box above remains the one bounded
++                        // viewport and owns clipping; there is no second vertical scroll.
++                        Column(
++                            modifier =
++                                Modifier.verticalScroll(scrollState)
++                                    .fillMaxWidth()
++                                    .wrapContentHeight(unbounded = true)
++                                    .padding(bottom = 8.dp)
++                                    .sysuiResTag(ResIdTags.qsScroll)
++                        ) {
+                         val containerViewModel = viewModel.containerViewModel
+                         Spacer(
+-                            modifier = Modifier.height { qqsPadding + qsExtraPadding.roundToPx() }
++                            modifier =
++                                Modifier.height {
++                                    if (compactTopSpacing > 0.dp) {
++                                        compactTopSpacing.roundToPx()
++                                    } else {
++                                        qqsPadding + qsExtraPadding.roundToPx()
++                                    }
++                                }
+                         )
+                         val BrightnessSlider =
+                             @Composable {
+@@ -956,6 +982,7 @@ constructor(
+                                 mediaInRow = viewModel.qsMediaInRow,
+                             )
+                         }
++                        }
+                     }
+                 }
+                 QuickSettingsTheme {
+@@ -1489,9 +1516,11 @@ fun QuickSettingsLayout(
+     media: @Composable () -> Unit,
+     mediaInRow: Boolean,
+ ) {
++    val compactSectionSpacing =
++        dimensionResource(R.dimen.meomeo_qs_compact_section_spacing)
+     if (mediaInRow) {
+         Column(
+-            verticalArrangement = spacedBy(QuickSettingsShade.Dimensions.Padding),
++            verticalArrangement = spacedBy(compactSectionSpacing),
+             horizontalAlignment = Alignment.CenterHorizontally,
+         ) {
+             brightness()
+@@ -1505,7 +1534,7 @@ fun QuickSettingsLayout(
+         }
+     } else {
+         Column(
+-            verticalArrangement = spacedBy(QuickSettingsShade.Dimensions.Padding),
++            verticalArrangement = spacedBy(compactSectionSpacing),
+             horizontalAlignment = Alignment.CenterHorizontally,
+         ) {
+             brightness()
+diff --git a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt
+index 899cf6b..7adfbac 100644
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt
+@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.requiredHeight
++import androidx.compose.foundation.layout.requiredHeightIn
++import androidx.compose.foundation.layout.wrapContentHeight
+ import androidx.compose.foundation.layout.wrapContentWidth
+ import androidx.compose.foundation.pager.HorizontalPager
+ import androidx.compose.foundation.pager.PagerState
+@@ -34,6 +36,7 @@ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.snapshotFlow
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clipToBounds
+ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+ import androidx.compose.ui.input.nestedscroll.nestedScroll
+ import androidx.compose.ui.res.integerResource
+@@ -104,7 +107,11 @@ constructor(
+             snapshotFlow { pagerState.currentPage == 0 }.collect { viewModel.inFirstPage = it }
+         }
+ 
+-        Column(modifier) {
++        // The parent owns the bounded viewport and its vertical scroll.  Let the
++        // pager row measure its full tile content even when the remaining viewport
++        // is smaller than one tile row; otherwise HorizontalPager reports the
++        // sliver height (29dp at 400x225dp) and the tile children paint outside it.
++        Column(modifier.wrapContentHeight(unbounded = true)) {
+             val contentPaddingValue =
+                 if (pages.size > 1) {
+                     InterPageSpacing
+@@ -129,7 +136,21 @@ constructor(
+             HorizontalPager(
+                 state = pagerState,
+                 modifier =
+-                    Modifier.sysuiResTag("qs_pager")
++                    Modifier
++                        // A 400x225dp landscape surface can leave less than one tile
++                        // row after the header and brightness slider.  Keep the pager's
++                        // intrinsic tile height in the outer QS scroll content instead
++                        // of allowing it to be measured to the remaining sliver.  The
++                        // pager opts out of the incoming max-height as well, because a compact
++                        // viewport can otherwise retain only its 49dp remainder and clip the
++                        // intrinsic row before the outer scroll can expose it.
++                        .wrapContentHeight(unbounded = true)
++                        .requiredHeightIn(min = Dimensions.TileMinimumHeight)
++                        // The outer QS viewport owns vertical scrolling.  Clip the
++                        // horizontal pager at its measured viewport so a tile cannot
++                        // paint through the fixed footer.
++                        .clipToBounds()
++                        .sysuiResTag("qs_pager")
+                         .padding(horizontal = { -contentPaddingValue.roundToPx() })
+                         .nestedScroll(nestedScrollConnection),
+                 contentPadding = contentPadding,
+@@ -160,6 +181,10 @@ constructor(
+ }
+ 
+ private object Dimensions {
++    // Material Expressive tiles use a 72dp row.  This is a minimum only:
++    // multi-row pages can grow beyond it and remain reachable through the outer
++    // vertical scroll.  The 48dp interaction target remains inside the tile.
++    val TileMinimumHeight = 72.dp
+     val FooterHeight = 48.dp
+     val InterPageSpacing = 16.dp
+ }
+diff --git a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt
+index 1d254bf..00daaa5 100644
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt
+@@ -37,7 +37,7 @@ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.BoxScope
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.lazy.grid.GridCells
+ import androidx.compose.foundation.lazy.grid.LazyGridScope
+ import androidx.compose.foundation.lazy.grid.LazyGridState
+@@ -378,7 +378,7 @@ fun TileContainer(
+     Box(
+         modifier =
+             modifier
+-                .height(TileHeight)
++                .heightIn(min = TileHeight)
+                 .fillMaxWidth()
+                 .tileCombinedClickable(
+                     onClick = onClick ?: {},
+@@ -405,7 +405,7 @@ fun LargeStaticTile(
+         modifier
+             .clip(TileDefaults.animateTileShapeAsState(state = uiState.state).value)
+             .background(colors.background)
+-            .height(TileHeight)
++            .heightIn(min = TileHeight)
+             .largeTilePadding()
+     ) {
+         LargeTileContent(

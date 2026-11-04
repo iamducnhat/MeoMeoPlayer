@@ -1,0 +1,261 @@
+--- a/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
++++ b/hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp
+@@ -279,6 +279,18 @@
+ static const char* const kMeoMeoFinalPixelProbeEnv = "MEOMEOPLAYER_FINAL_PIXEL_PROBE";
+ static const char* const kMeoMeoRasterContractProbeEnv =
+         "MEOMEOPLAYER_RASTER_CONTRACT_PROBE";
++// 0027 candidate-only diagnostic. It is subordinate to the bounded shader
++// trace and observes the two center-edge pixels after each exact 40x23
++// Kawase pass. It does not change state, wait, or feed pixels into runtime.
++static const char* const kMeoMeoIntermediatePixelProbeEnv =
++        "MEOMEOPLAYER_INTERMEDIATE_PIXEL_PROBE";
++static constexpr GLint kMeoMeoIntermediatePixelProbeWidth = 40;
++static constexpr GLint kMeoMeoIntermediatePixelProbeHeight = 23;
++static constexpr GLint kMeoMeoIntermediatePixelProbeLeftX = 19;
++static constexpr GLint kMeoMeoIntermediatePixelProbeLogicalY = 11;
++static constexpr GLint kMeoMeoIntermediatePixelProbeNativeY =
++        kMeoMeoIntermediatePixelProbeHeight - 1 -
++        kMeoMeoIntermediatePixelProbeLogicalY;
+ static constexpr GLint kMeoMeoFinalPixelProbeWidth = 160;
+ static constexpr GLint kMeoMeoFinalPixelProbeHeight = 90;
+ // These are the exact logical coordinates used by the bounded
+@@ -333,6 +345,13 @@
+     bool finalPixelProbeCandidate = false;
+     GLuint expectedFinalDrawFBOGlobal = 0;
+     GLuint expectedFinalReadFBOGlobal = 0;
++    // Armed for one exact 40x23 blur pass, then consumed by the post-draw
++    // diagnostic. The global names are captured before the host draw so the
++    // query can detect a translator/dispatcher binding mismatch.
++    bool intermediatePixelProbeCandidate = false;
++    GLuint expectedIntermediateDrawFBOGlobal = 0;
++    GLuint expectedIntermediateReadFBOGlobal = 0;
++    unsigned intermediateDrawOrdinal = 0;
+     unsigned lines = 0;
+ };
+ 
+@@ -357,6 +376,16 @@
+     // The pixel probe is intentionally subordinate to the existing shader
+     // trace opt-in. It must never activate from a single environment flag in
+     // an otherwise normal runtime.
++    return enabled && meomeoShaderTraceEnabled();
++}
++
++static bool meomeoIntermediatePixelProbeEnabled() {
++    static const bool enabled = [] {
++        const char* value = std::getenv(kMeoMeoIntermediatePixelProbeEnv);
++        return value && strcmp(value, "1") == 0;
++    }();
++    // Never enable a readback in a normal runtime. The existing bounded
++    // shader trace remains the top-level opt-in and draw budget.
+     return enabled && meomeoShaderTraceEnabled();
+ }
+ 
+@@ -763,6 +792,9 @@
+     sMeoMeoShaderTraceThread.finalPixelProbeCandidate = false;
+     sMeoMeoShaderTraceThread.expectedFinalDrawFBOGlobal = 0;
+     sMeoMeoShaderTraceThread.expectedFinalReadFBOGlobal = 0;
++    sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate = false;
++    sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal = 0;
++    sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal = 0;
+     if (isBlur) {
+         ++sMeoMeoShaderTraceThread.drawCount;
+     } else {
+@@ -801,6 +833,24 @@
+             data->getAttachmentDimensions(ctx, GL_COLOR_ATTACHMENT0,
+                                           &framebufferWidth, &framebufferHeight);
+         }
++    }
++
++    if (isBlur && meomeoIntermediatePixelProbeEnabled() &&
++        framebufferWidth == kMeoMeoIntermediatePixelProbeWidth &&
++        framebufferHeight == kMeoMeoIntermediatePixelProbeHeight &&
++        drawFramebufferGlobal != 0 && readFramebufferGlobal != 0) {
++        sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate = true;
++        sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal =
++                drawFramebufferGlobal;
++        sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal =
++                readFramebufferGlobal;
++        ++sMeoMeoShaderTraceThread.intermediateDrawOrdinal;
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe_armed draw=%u expected_draw_fbo_global=%u "
++                "expected_read_fbo_global=%u size=%dx%d",
++                sMeoMeoShaderTraceThread.intermediateDrawOrdinal,
++                drawFramebufferGlobal, readFramebufferGlobal,
++                framebufferWidth, framebufferHeight);
+     }
+ 
+     if (!isBlur && sMeoMeoShaderTraceThread.drawCount == kMeoMeoShaderTraceMaxDraws &&
+@@ -853,7 +903,157 @@
+         sMeoMeoShaderTraceThread.followupDrawCount = 0;
+         meomeoShaderTraceLog("followup_armed draws=%u",
+                              kMeoMeoShaderTraceMaxFollowupDraws);
++    }
++}
++
++// 0027 candidate-only diagnostic. This is intentionally post-draw and
++// opt-in: it distinguishes a sharp intermediate blur surface from a sharp
++// final pass without changing GL state or synchronizing production frames.
++static void meomeoShaderTraceIntermediatePixelProbe(GLESv2Context* ctx) {
++    if (!ctx || !sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate) {
++        return;
++    }
++    sMeoMeoShaderTraceThread.intermediatePixelProbeCandidate = false;
++    if (!meomeoIntermediatePixelProbeEnabled()) {
++        return;
++    }
++    if (ctx->getMajorVersion() < 3) {
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe skipped reason=gles_version_lt_3");
++        return;
++    }
++
++    GLint nativeDrawFBO = 0;
++    GLint nativeReadFBO = 0;
++    GLint viewport[4] = {};
++    GLint packAlignment = 0;
++    GLint packRowLength = 0;
++    GLint pixelPackBuffer = 0;
++    GLint samplerBinding = 0;
++    GLint activeTexture = 0;
++    GLint textureBinding = 0;
++    GLint textureMinFilter = 0;
++    GLint textureMagFilter = 0;
++    GLint textureWrapS = 0;
++    GLint textureWrapT = 0;
++    GLint samplerMinFilter = 0;
++    GLint samplerMagFilter = 0;
++    GLint samplerWrapS = 0;
++    GLint samplerWrapT = 0;
++
++    // All queries are against the native dispatcher. In particular, the
++    // sampler object is queried separately from the texture object because
++    // Ganesh may use sampler objects for its SkSamplingOptions::kLinear path.
++    ctx->dispatcher().glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &nativeDrawFBO);
++    ctx->dispatcher().glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &nativeReadFBO);
++    ctx->dispatcher().glGetIntegerv(GL_VIEWPORT, viewport);
++    ctx->dispatcher().glGetIntegerv(GL_PACK_ALIGNMENT, &packAlignment);
++    ctx->dispatcher().glGetIntegerv(GL_PACK_ROW_LENGTH, &packRowLength);
++    ctx->dispatcher().glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pixelPackBuffer);
++    ctx->dispatcher().glGetIntegerv(GL_SAMPLER_BINDING, &samplerBinding);
++    ctx->dispatcher().glGetIntegerv(GL_ACTIVE_TEXTURE, &activeTexture);
++    ctx->dispatcher().glGetIntegerv(GL_TEXTURE_BINDING_2D, &textureBinding);
++    if (textureBinding != 0) {
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &textureMinFilter);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &textureMagFilter);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, &textureWrapS);
++        ctx->dispatcher().glGetTexParameteriv(
++                GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, &textureWrapT);
++    }
++    if (samplerBinding != 0) {
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_MIN_FILTER,
++                &samplerMinFilter);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_MAG_FILTER,
++                &samplerMagFilter);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_WRAP_S,
++                &samplerWrapS);
++        ctx->dispatcher().glGetSamplerParameteriv(
++                static_cast<GLuint>(samplerBinding), GL_TEXTURE_WRAP_T,
++                &samplerWrapT);
++    }
++
++    const GLuint nativeDrawFBOGlobal = ctx->getFBOGlobalName(
++            static_cast<GLuint>(nativeDrawFBO));
++    const GLuint nativeReadFBOGlobal = ctx->getFBOGlobalName(
++            static_cast<GLuint>(nativeReadFBO));
++    const bool bindingMatches =
++            nativeDrawFBO == nativeReadFBO &&
++            nativeDrawFBOGlobal ==
++                    sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal &&
++            nativeReadFBOGlobal ==
++                    sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal;
++    const bool viewportMatches = viewport[0] == 0 && viewport[1] == 0 &&
++            viewport[2] == kMeoMeoIntermediatePixelProbeWidth &&
++            viewport[3] == kMeoMeoIntermediatePixelProbeHeight;
++    const bool packStateSafe =
++            (packAlignment == 1 || packAlignment == 2 || packAlignment == 4 ||
++             packAlignment == 8) &&
++            packRowLength == 0 && pixelPackBuffer == 0;
++    if (!bindingMatches || !viewportMatches || !packStateSafe) {
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe skipped reason=guard_mismatch draw=%u "
++                "expected_draw_fbo_global=%u expected_read_fbo_global=%u "
++                "native_draw_fbo=%d native_draw_fbo_global=%u "
++                "native_read_fbo=%d native_read_fbo_global=%u "
++                "viewport=%d,%d,%d,%d pack_alignment=%d pack_row_length=%d "
++                "pixel_pack_buffer=%d sampler_binding=%d active_texture=0x%x "
++                "texture_binding=%d texture_params=0x%x,0x%x,0x%x,0x%x "
++                "sampler_params=0x%x,0x%x,0x%x,0x%x",
++                sMeoMeoShaderTraceThread.intermediateDrawOrdinal,
++                sMeoMeoShaderTraceThread.expectedIntermediateDrawFBOGlobal,
++                sMeoMeoShaderTraceThread.expectedIntermediateReadFBOGlobal,
++                nativeDrawFBO, nativeDrawFBOGlobal, nativeReadFBO,
++                nativeReadFBOGlobal, viewport[0], viewport[1], viewport[2],
++                viewport[3], packAlignment, packRowLength, pixelPackBuffer,
++                samplerBinding, activeTexture, textureBinding, textureMinFilter,
++                textureMagFilter, textureWrapS, textureWrapT, samplerMinFilter,
++                samplerMagFilter, samplerWrapS, samplerWrapT);
++        return;
+     }
++
++    const GLenum status =
++            ctx->dispatcher().glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
++    if (status != GL_FRAMEBUFFER_COMPLETE) {
++        meomeoShaderTraceLog(
++                "intermediate_pixel_probe skipped reason=fbo_incomplete draw=%u "
++                "status=0x%x draw_fbo_global=%u read_fbo_global=%u",
++                sMeoMeoShaderTraceThread.intermediateDrawOrdinal, status,
++                nativeDrawFBOGlobal, nativeReadFBOGlobal);
++        return;
++    }
++
++    // Read only the same two center-edge pixels as the final fixture, now in
++    // the 40x23 pass surface. No glFinish/fence is added; this read is a
++    // bounded diagnostic synchronization and never runs in production.
++    uint8_t pixels[2 * 4] = {};
++    ctx->dispatcher().glReadPixels(
++            kMeoMeoIntermediatePixelProbeLeftX,
++            kMeoMeoIntermediatePixelProbeNativeY, 2, 1, GL_RGBA,
++            GL_UNSIGNED_BYTE, pixels);
++    meomeoShaderTraceLog(
++            "intermediate_pixel_probe draw=%u status=0x%x native_draw_fbo=%d "
++            "native_read_fbo=%d draw_fbo_global=%u read_fbo_global=%u "
++            "logical=(%d,%d),(%d,%d) native_y=%d left=%u,%u,%u,%u "
++            "right=%u,%u,%u,%u sampler_binding=%d active_texture=0x%x "
++            "texture_binding=%d texture_params=0x%x,0x%x,0x%x,0x%x "
++            "sampler_params=0x%x,0x%x,0x%x,0x%x",
++            sMeoMeoShaderTraceThread.intermediateDrawOrdinal, status,
++            nativeDrawFBO, nativeReadFBO, nativeDrawFBOGlobal,
++            nativeReadFBOGlobal, kMeoMeoIntermediatePixelProbeLeftX,
++            kMeoMeoIntermediatePixelProbeLogicalY,
++            kMeoMeoIntermediatePixelProbeLeftX + 1,
++            kMeoMeoIntermediatePixelProbeLogicalY,
++            kMeoMeoIntermediatePixelProbeNativeY, pixels[0], pixels[1], pixels[2],
++            pixels[3], pixels[4], pixels[5], pixels[6], pixels[7], samplerBinding,
++            activeTexture, textureBinding, textureMinFilter, textureMagFilter,
++            textureWrapS, textureWrapT, samplerMinFilter, samplerMagFilter,
++            samplerWrapS, samplerWrapT);
+ }
+ 
+ // 0025/0026 candidate-only diagnostics. These execute once, after the actual
+@@ -2381,6 +2581,7 @@
+         s_glDrawPre(ctx, mode);
+         ctx->dispatcher().glDrawArrays(mode,first,count);
+         s_glDrawPost(ctx, mode);
++        meomeoShaderTraceIntermediatePixelProbe(ctx);
+         meomeoShaderTraceFinalPixelProbe(ctx, mode, first, count, false, 0);
+     } else {
+         ctx->drawWithEmulations(
+@@ -2418,6 +2619,7 @@
+         s_glDrawPre(ctx, mode, type);
+         ctx->dispatcher().glDrawElements(mode, count, type, indices);
+         s_glDrawPost(ctx, mode);
++        meomeoShaderTraceIntermediatePixelProbe(ctx);
+         meomeoShaderTraceFinalPixelProbe(ctx, mode, 0, count, true, type);
+     } else {
+         ctx->drawWithEmulations(

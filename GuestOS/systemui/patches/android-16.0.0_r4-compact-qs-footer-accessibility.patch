@@ -1,0 +1,26 @@
+diff --git a/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt b/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt
+index e90fc93..49d4f06 100644
+--- a/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt
++++ b/frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/footer/ui/compose/FooterActions.kt
+@@ -524,7 +524,9 @@
+         useModifierBasedImplementation = useModifierBasedExpandable,
+     ) {
+         Row(
+-            Modifier.padding(horizontal = dimensionResource(R.dimen.qs_footer_padding)),
++            Modifier
++                .fillMaxWidth()
++                .padding(horizontal = dimensionResource(R.dimen.qs_footer_padding)),
+             verticalAlignment = Alignment.CenterVertically,
+         ) {
+             Icon(icon, Modifier.padding(end = 12.dp).size(20.dp), colors.content)
+@@ -566,7 +568,9 @@
+ ) {
+     val contentColor = textButtonColors().content
+     Row(
+-        modifier.padding(horizontal = dimensionResource(R.dimen.qs_footer_padding)),
++        modifier
++            .fillMaxWidth()
++            .padding(horizontal = dimensionResource(R.dimen.qs_footer_padding)),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+         Icon(icon, Modifier.padding(end = 12.dp).size(20.dp), contentColor)

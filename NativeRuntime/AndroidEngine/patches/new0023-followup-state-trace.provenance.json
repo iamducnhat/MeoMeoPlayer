@@ -1,0 +1,84 @@
+{
+  "schema": "meomeoplayer.android-engine.followup-state-trace-0023.v1",
+  "status": "prepared_candidate_only",
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0023-followup-state-trace.patch",
+  "artifact_sha256": "94c71dd1a3b0e492a42125106b68d1d88188c15b730d6528598101a35657bc38",
+  "receipt_paths": [
+    "/Users/nguyenducnhat/Documents/ChatGPT/AndroidEmulator/NativeRuntime/AndroidEngine/patches/new0023-followup-state-trace-build-receipt.json"
+  ],
+  "build_and_runtime": {
+    "canonical_engine_modified": false,
+    "external_receipts_available": true,
+    "installation_performed": false,
+    "native_build_verified": true,
+    "runtime_launch_verified": false,
+    "quick_settings_pixel_gate": false,
+    "soak_900_seconds": false,
+    "vm_modified": false
+  },
+  "changed_host_artifacts": [
+    "emulator/lib64/libgfxstream_backend.dylib"
+  ],
+  "opt_in_environment": {
+    "MEOMEOPLAYER_SHADER_TRACE": "1"
+  },
+  "parent_candidate": {
+    "guest_preserved": true,
+    "base": "new0022-gles-shader-trace-20261022",
+    "required_production_rollout_accepted": false
+  },
+  "limitations": [
+    "Candidate-only diagnostic; it does not repair the radius-51 blur failure.",
+    "No VM/ADB/GUI/runtime install or production promotion was performed.",
+    "Attachment metadata and GL-state queries are bounded and diagnostic-only; pixel correctness remains unverified."
+  ],
+  "source_scope": {
+    "canonical_source_modified": false,
+    "gfxstream": [
+      "hardware/google/gfxstream/host/gl/glestranslator/gles_v2/gles_v2_imp.cpp"
+    ],
+    "cpu_readback_added": false,
+    "gl_state_mutation_added": false,
+    "gpu_wait_added": false,
+    "software_rendering_fallback": false,
+    "production_rollout_accepted": false
+  },
+  "verification": {
+    "translation_unit_compile": "pass; arm64 macOS 27 direct translation unit",
+    "backend_link": "pass; isolated candidate dylib",
+    "codesign": "pass; ad-hoc strict verification",
+    "export_abi": "pass; removed 0, added 0",
+    "patch_dry_run": "passed against canonical engine source",
+    "mach_o": "pass; arm64 dylib",
+    "visual_runtime_validation": "pending parent-staged opt-in GPU run"
+  },
+  "trace_contract": {
+    "environment": "MEOMEOPLAYER_SHADER_TRACE=1",
+    "default_enabled": false,
+    "shader_selectors": {
+      "blur": "fragment source contains uin_blurOffset_S1_c0",
+      "followup": "bounded two draw budget after four blur draws; pass-through classification contains vTransformedCoords_3_S0"
+    },
+    "observations": [
+      "existing blur uniform/matrix/sampler/texture/FBO metadata",
+      "next two draw program IDs and phase",
+      "draw/read color attachment local/global names, target, dimensions and internal format",
+      "viewport, scissor enable/box, blend enable/equations/factors, color write mask, draw buffer 0"
+    ],
+    "draw_limits": {
+      "blur": 4,
+      "followup": 2
+    },
+    "line_limit": 192,
+    "output": "release-visible stderr with MEOMEOPLAYER_SHADER_TRACE prefix",
+    "no_gl_state_changes": true,
+    "no_pixel_readback": true,
+    "no_gl_finish_or_wait": true,
+    "software_rendering_fallback": false
+  },
+  "artifact_hashes": {
+    "backend_dylib_sha256": "6aa7d4fc2b1c7273ee529f6a3b60d7fcd1ef92a0ff2ab77096129871d6723f36",
+    "translator_archive_sha256": "958c9854073d35ba1d9533f91aa9c349b31d473e8995942d702fa1008f2ddcbf",
+    "trace_object_sha256": "af4e8383ee075a4a5465c9a255ccf887cf4ddad3a9f82f26b112bcb58386c9ac"
+  }
+}

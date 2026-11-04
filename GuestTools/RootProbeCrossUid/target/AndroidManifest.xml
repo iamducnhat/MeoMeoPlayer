@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.meomeoplayer.rootprobecanary"
+    android:versionCode="2026102501"
+    android:versionName="1.0.0">
+
+    <permission
+        android:name="dev.meomeoplayer.rootprobecanary.permission.BIND_CROSS_UID_CANARY"
+        android:protectionLevel="signature" />
+
+    <application
+        android:allowBackup="false"
+        android:label="MeoMeo Cross-UID Target"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <service
+            android:name=".CrossUidCanaryService"
+            android:exported="true"
+            android:permission="dev.meomeoplayer.rootprobecanary.permission.BIND_CROSS_UID_CANARY"
+            android:process=":crossuid_target" />
+    </application>
+</manifest>

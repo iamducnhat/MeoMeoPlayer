@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Regular landscape QS header geometry for logical heights at or above
+     400dp.  The h300dp-land notification qualifier remains selected below
+     this threshold, so this file owns only the non-interactive header gaps.
+     Header text remains in sp and therefore follows the user's font scale.
+
+     The source SystemUI values-land file resolves qs_panel_padding_top through
+     qqs_layout_margin_top to 8dp for phone landscape.  Keep that resolved
+     value literal in this generated vendor RRO: a cross-package reference can
+     link successfully but leave the target resource ID unresolved at runtime.
+-->
+<resources>
+    <dimen name="large_screen_shade_header_height">32sp</dimen>
+    <dimen name="qs_header_height">32sp</dimen>
+    <dimen name="new_qs_header_non_clickable_element_height">24sp</dimen>
+    <dimen name="qs_header_system_icons_area_height">@*android:dimen/quick_qs_offset_height</dimen>
+    <dimen name="qs_brightness_margin_top">8dp</dimen>
+    <dimen name="qs_panel_padding_top">8dp</dimen>
+    <dimen name="meomeo_qs_compact_top_spacing">0dp</dimen>
+    <dimen name="meomeo_qs_compact_section_spacing">16dp</dimen>
+    <dimen name="overlay_qs_layout_brightness_thumb_height">52dp</dimen>
+    <dimen name="qs_footer_padding">20dp</dimen>
+</resources>

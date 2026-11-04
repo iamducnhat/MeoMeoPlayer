@@ -1,0 +1,843 @@
+diff --git a/packages/apps/Launcher3/quickstep/res/values-w225dp/dimens.xml b/packages/apps/Launcher3/quickstep/res/values-w225dp/dimens.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..cea95ba227e4d631cff94d1d1a670e4ad23b349f
+--- /dev/null
++++ b/packages/apps/Launcher3/quickstep/res/values-w225dp/dimens.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Compact 225dp task menu policy; accessibility fontScale remains native. -->
++<resources>
++    <dimen name="task_menu_width_grid">201dp</dimen>
++    <dimen name="task_menu_option_start_margin">12dp</dimen>
++    <dimen name="task_menu_option_text_start_margin">12dp</dimen>
++    <dimen name="task_menu_compact_option_text_max_width">128dp</dimen>
++</resources>
+diff --git a/packages/apps/Launcher3/quickstep/res/values/dimens.xml b/packages/apps/Launcher3/quickstep/res/values/dimens.xml
+index 1b0a6ed69516cf11c26a95eafad86b6d39011e8c..ae876a513b656447d01587e59e6f855048e15406 100644
+--- a/packages/apps/Launcher3/quickstep/res/values/dimens.xml
++++ b/packages/apps/Launcher3/quickstep/res/values/dimens.xml
+@@ -25,6 +25,7 @@
+     <dimen name="task_menu_item_corner_radius">4dp</dimen>
+     <dimen name="task_menu_spacing">2dp</dimen>
+     <dimen name="task_menu_width_grid">216dp</dimen>
++    <dimen name="task_menu_compact_option_text_max_width">128dp</dimen>
+     <dimen name="task_menu_horizontal_padding">8dp</dimen>
+     <dimen name="overview_proactive_row_height">48dp</dimen>
+     <dimen name="overview_proactive_row_bottom_margin">16dp</dimen>
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/MeoMeoRecentsGeometry.kt b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/MeoMeoRecentsGeometry.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..7249c75f3f8e515c8f05d9c340ef96090a8a6f07
+--- /dev/null
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/MeoMeoRecentsGeometry.kt
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2026 MeoMeoPlayer contributors
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.quickstep
++
++import android.content.res.Resources
++import android.graphics.Path
++import android.graphics.RectF
++import dev.meomeoplayer.ui.MeoMeoCornerGeometry
++import dev.meomeoplayer.ui.MeoMeoCornerPath
++
++/** Product bridge for Quickstep task surfaces; behavior remains AOSP-owned. */
++object MeoMeoRecentsGeometry {
++    const val COMPACT_MAX_WIDTH_DP = 225
++    const val ACCESSIBILITY_FONT_SCALE = 1.5f
++
++    @JvmStatic
++    fun isCompactAccessible(resources: Resources): Boolean {
++        val configuration = resources.configuration
++        return configuration.screenWidthDp in 1..COMPACT_MAX_WIDTH_DP &&
++            configuration.fontScale >= ACCESSIBILITY_FONT_SCALE
++    }
++
++    @JvmStatic
++    fun addContinuousRoundRect(target: Path, bounds: RectF, radiusPx: Float) {
++        val safeRadius = sanitizeRadius(radiusPx)
++        MeoMeoCornerPath.addContinuousRoundRect(
++            target,
++            bounds,
++            MeoMeoCornerGeometry.CornerRadii.uniform(safeRadius),
++        )
++    }
++
++    /** Strict Java corner geometry receives only finite non-negative radii. */
++    @JvmStatic
++    internal fun sanitizeRadius(radiusPx: Float): Float =
++        if (!radiusPx.isNaN() && !radiusPx.isInfinite() && radiusPx >= 0f) radiusPx else 0f
++}
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskContentView.kt b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskContentView.kt
+index dabb20b92d21ed1dfb5c41e99785544dddc80302..0927fdc5af156db4591ec59aefd4487d152a5ea4 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskContentView.kt
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskContentView.kt
+@@ -24,6 +24,7 @@ import android.graphics.Canvas
+ import android.graphics.Outline
+ import android.graphics.Path
+ import android.graphics.Rect
++import android.graphics.RectF
+ import android.os.Bundle
+ import android.provider.Settings
+ import android.util.AttributeSet
+@@ -50,6 +51,7 @@ import com.android.launcher3.util.MultiPropertyDelegate
+ import com.android.launcher3.util.MultiPropertyFactory
+ import com.android.launcher3.util.ViewPool
+ import com.android.quickstep.DesktopFullscreenDrawParams.Companion.computeCornerRadius
++import com.android.quickstep.MeoMeoRecentsGeometry
+ import com.android.quickstep.compose.QuickstepComposeFacade
+ import com.android.quickstep.task.apptimer.TaskAppTimerUiState
+ import com.android.quickstep.task.apptimer.TaskAppTimerUiState.Uninitialized
+@@ -61,6 +63,7 @@ import com.android.quickstep.util.BorderAnimator.Companion.DEFAULT_INTERPOLATOR
+ import com.android.quickstep.util.BorderAnimator.Companion.createSimpleBorderAnimator
+ import com.android.quickstep.util.setActivityStarterClickListener
+ import com.android.quickstep.views.TaskHeaderView
++import kotlin.math.abs
+ import kotlin.math.max
+ 
+ /**
+@@ -207,16 +210,17 @@ class TaskContentView @JvmOverloads constructor(context: Context, attrs: Attribu
+                 override fun getOutline(view: View, outline: Outline) {
+                     val outlineRect = outlineBounds ?: bounds
+                     val expansion = outlineExpansion.toInt()
++                    val scale = max(0.001f, minOf(abs(scaleX), abs(scaleY)))
+                     outlinePath.apply {
+-                        rewind()
+-                        addRoundRect(
+-                            outlineRect.left.toFloat() - expansion,
+-                            outlineRect.top.toFloat() - expansion,
+-                            outlineRect.right.toFloat() + expansion,
+-                            outlineRect.bottom.toFloat() + expansion,
+-                            (cornerRadius + expansion) / scaleX,
+-                            (cornerRadius + expansion) / scaleY,
+-                            Path.Direction.CW,
++                        MeoMeoRecentsGeometry.addContinuousRoundRect(
++                            this,
++                            RectF(
++                                outlineRect.left.toFloat() - expansion,
++                                outlineRect.top.toFloat() - expansion,
++                                outlineRect.right.toFloat() + expansion,
++                                outlineRect.bottom.toFloat() + expansion,
++                            ),
++                            (cornerRadius + expansion) / scale,
+                         )
+                     }
+                     outline.setPath(outlinePath)
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskThumbnailView.kt b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskThumbnailView.kt
+index b6928ae67b1d48ebb9df88a9d4b13ddfae56d7ea..0316ca01f39faaf561ecb7689aa34ff626371a24 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskThumbnailView.kt
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/task/thumbnail/TaskThumbnailView.kt
+@@ -22,6 +22,7 @@ import android.graphics.Matrix
+ import android.graphics.Outline
+ import android.graphics.Path
+ import android.graphics.Rect
++import android.graphics.RectF
+ import android.graphics.drawable.ShapeDrawable
+ import android.util.AttributeSet
+ import android.util.Log
+@@ -35,6 +36,7 @@ import com.android.launcher3.LauncherAnimUtils.VIEW_ALPHA
+ import com.android.launcher3.R
+ import com.android.launcher3.util.MultiPropertyFactory
+ import com.android.launcher3.util.ViewPool
++import com.android.quickstep.MeoMeoRecentsGeometry
+ import com.android.quickstep.task.thumbnail.TaskThumbnailUiState.BackgroundOnly
+ import com.android.quickstep.task.thumbnail.TaskThumbnailUiState.LiveTile
+ import com.android.quickstep.task.thumbnail.TaskThumbnailUiState.Snapshot
+@@ -42,6 +44,8 @@ import com.android.quickstep.task.thumbnail.TaskThumbnailUiState.SnapshotSplash
+ import com.android.quickstep.task.thumbnail.TaskThumbnailUiState.Uninitialized
+ import com.android.quickstep.views.FixedSizeImageView
+ 
++import kotlin.math.abs
++
+ class TaskThumbnailView : FrameLayout, ViewPool.Reusable {
+     private val scrimView: View by lazy { findViewById(R.id.task_thumbnail_scrim) }
+     private val liveTileView: LiveTileView by lazy { findViewById(R.id.task_thumbnail_live_tile) }
+@@ -93,16 +97,17 @@ class TaskThumbnailView : FrameLayout, ViewPool.Reusable {
+             object : ViewOutlineProvider() {
+                 override fun getOutline(view: View, outline: Outline) {
+                     val outlineRect = outlineBounds ?: bounds
++                    val scale = maxOf(0.001f, minOf(abs(scaleX), abs(scaleY)))
+                     outlinePath.apply {
+-                        rewind()
+-                        addRoundRect(
+-                            outlineRect.left.toFloat(),
+-                            outlineRect.top.toFloat(),
+-                            outlineRect.right.toFloat(),
+-                            outlineRect.bottom.toFloat(),
+-                            cornerRadius / scaleX,
+-                            cornerRadius / scaleY,
+-                            Path.Direction.CW,
++                        MeoMeoRecentsGeometry.addContinuousRoundRect(
++                            this,
++                            RectF(
++                                outlineRect.left.toFloat(),
++                                outlineRect.top.toFloat(),
++                                outlineRect.right.toFloat(),
++                                outlineRect.bottom.toFloat(),
++                            ),
++                            cornerRadius / scale,
+                         )
+                     }
+                     outline.setPath(outlinePath)
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskMenuView.kt b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskMenuView.kt
+index da61ab1739a751dc9aee525c206a05a7ec7fad8d..4375931910a9f8a2987d9ce8fe387cdcac5e2abe 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskMenuView.kt
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskMenuView.kt
+@@ -22,9 +22,12 @@ import android.animation.TimeInterpolator
+ import android.animation.ValueAnimator
+ import android.content.Context
+ import android.graphics.Outline
++import android.graphics.Path
+ import android.graphics.Rect
++import android.graphics.RectF
+ import android.graphics.drawable.ShapeDrawable
+ import android.graphics.drawable.shapes.RectShape
++import android.text.TextUtils
+ import android.util.AttributeSet
+ import android.view.Gravity
+ import android.view.KeyEvent
+@@ -47,6 +50,7 @@ import com.android.launcher3.util.OverviewReleaseFlags.enableOverviewIconMenu
+ import com.android.launcher3.util.SplitConfigurationOptions
+ import com.android.launcher3.util.SplitConfigurationOptions.STAGE_POSITION_UNDEFINED
+ import com.android.launcher3.views.BaseDragLayer
++import com.android.quickstep.MeoMeoRecentsGeometry
+ import com.android.quickstep.TaskOverlayFactory
+ import com.android.quickstep.TaskUtils
+ import com.android.quickstep.orientation.RecentsPagedOrientationHandler
+@@ -62,6 +66,7 @@ constructor(context: Context?, attrs: AttributeSet?, defStyleAttr: Int = 0) :
+     private val recentsViewContainer: RecentsViewContainer =
+         RecentsViewContainer.containerFromContext(context)
+     private val tempRect = Rect()
++    private val outlinePath = Path()
+     private val taskName: TextView by lazy { findViewById(R.id.task_name) }
+     private val optionLayout: LinearLayout by lazy { findViewById(R.id.menu_option_layout) }
+     private var openCloseAnimator: AnimatorSet? = null
+@@ -116,13 +121,16 @@ constructor(context: Context?, attrs: AttributeSet?, defStyleAttr: Int = 0) :
+     override fun getOutlineProvider(): ViewOutlineProvider =
+         object : ViewOutlineProvider() {
+             override fun getOutline(view: View, outline: Outline) {
+-                outline.setRoundRect(
+-                    0,
+-                    0,
+-                    view.width,
+-                    view.height,
++                if (view.width <= 0 || view.height <= 0) {
++                    outline.setEmpty()
++                    return
++                }
++                MeoMeoRecentsGeometry.addContinuousRoundRect(
++                    outlinePath,
++                    RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()),
+                     TaskCornerRadius.get(view.context),
+                 )
++                outline.setPath(outlinePath)
+             }
+         }
+ 
+@@ -186,10 +194,17 @@ constructor(context: Context?, attrs: AttributeSet?, defStyleAttr: Int = 0) :
+                     context.theme,
+                 )
+         }
++        val optionText = menuOptionView.findViewById<TextView>(R.id.text)
+         menuOption.setIconAndLabelFor(
+             menuOptionView.findViewById(R.id.icon),
+-            menuOptionView.findViewById(R.id.text),
++            optionText,
+         )
++        if (MeoMeoRecentsGeometry.isCompactAccessible(resources)) {
++            optionText.maxLines = 2
++            optionText.ellipsize = TextUtils.TruncateAt.END
++            optionText.maxWidth =
++                resources.getDimensionPixelSize(R.dimen.task_menu_compact_option_text_max_width)
++        }
+         val lp = menuOptionView.layoutParams as LayoutParams
+         taskView.pagedOrientationHandler.setLayoutParamsForTaskMenuOptionItem(
+             lp,
+@@ -251,6 +266,15 @@ constructor(context: Context?, attrs: AttributeSet?, defStyleAttr: Int = 0) :
+             dividerSpacing,
+             divider,
+         )
++        if (MeoMeoRecentsGeometry.isCompactAccessible(resources)) {
++            // Keep each action in a full-width row so fontScale 2 can wrap labels
++            // without shrinking the platform's touch target or clipping the menu.
++            optionLayout.orientation = LinearLayout.VERTICAL
++            if (!enableOverviewIconMenu()) {
++                taskName.maxLines = 2
++                taskName.ellipsize = TextUtils.TruncateAt.END
++            }
++        }
+ 
+         val thumbnailAlignedX =
+             if (
+diff --git a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskThumbnailViewDeprecated.java b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskThumbnailViewDeprecated.java
+index a39100ebc2af1fe135a46fc1b15fba207e447eee..b7653ca88a50b6333fe1060d0c1d7753ccebf021 100644
+--- a/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskThumbnailViewDeprecated.java
++++ b/packages/apps/Launcher3/quickstep/src/com/android/quickstep/views/TaskThumbnailViewDeprecated.java
+@@ -30,9 +30,11 @@ import android.graphics.Color;
+ import android.graphics.ColorFilter;
+ import android.graphics.Matrix;
+ import android.graphics.Paint;
++import android.graphics.Path;
+ import android.graphics.PorterDuff;
+ import android.graphics.PorterDuffXfermode;
+ import android.graphics.Rect;
++import android.graphics.RectF;
+ import android.graphics.Shader;
+ import android.graphics.drawable.Drawable;
+ import android.util.AttributeSet;
+@@ -50,6 +52,7 @@ import com.android.launcher3.util.SystemUiController;
+ import com.android.launcher3.util.SystemUiController.SystemUiControllerFlags;
+ import com.android.launcher3.util.ViewPool;
+ import com.android.quickstep.FullscreenDrawParams;
++import com.android.quickstep.MeoMeoRecentsGeometry;
+ import com.android.quickstep.TaskOverlayFactory.TaskOverlay;
+ import com.android.quickstep.orientation.RecentsPagedOrientationHandler;
+ import com.android.systemui.shared.recents.model.Task;
+@@ -104,6 +107,8 @@ public class TaskThumbnailViewDeprecated extends View implements ViewPool.Reusab
+ 
+     // Contains the portion of the thumbnail that is clipped when fullscreen progress = 0.
+     private final Rect mPreviewRect = new Rect();
++    private final Path mContinuousCornerPath = new Path();
++    private final RectF mContinuousCornerBounds = new RectF();
+     private final PreviewPositionHelper mPreviewPositionHelper = new PreviewPositionHelper();
+     private FullscreenDrawParams mFullscreenParams;
+     private ImageView mSplashView;
+@@ -291,11 +296,20 @@ public class TaskThumbnailViewDeprecated extends View implements ViewPool.Reusab
+ 
+     public void drawOnCanvas(Canvas canvas, float x, float y, float width, float height,
+             float cornerRadius) {
++        int cornerSaveCount = canvas.save();
++        mContinuousCornerBounds.set(x, y, width, height);
++        float scale = Math.max(0.001f,
++                Math.min(Math.abs(getScaleX()), Math.abs(getScaleY())));
++        MeoMeoRecentsGeometry.addContinuousRoundRect(
++                mContinuousCornerPath, mContinuousCornerBounds,
++                cornerRadius / scale);
++        canvas.clipPath(mContinuousCornerPath);
+         if (mTask != null && mTaskView.isRunningTask()
+                 && !mTaskView.getShouldShowScreenshot()) {
+             canvas.drawRoundRect(x, y, width, height, cornerRadius, cornerRadius, mClearPaint);
+             canvas.drawRoundRect(x, y, width, height, cornerRadius, cornerRadius,
+                     mDimmingPaintAfterClearing);
++            canvas.restoreToCount(cornerSaveCount);
+             return;
+         }
+ 
+@@ -308,6 +322,7 @@ public class TaskThumbnailViewDeprecated extends View implements ViewPool.Reusab
+         final boolean drawBackgroundOnly = mTask == null || mTask.isLocked || mBitmapShader == null
+                 || mThumbnailData == null;
+         if (drawBackgroundOnly) {
++            canvas.restoreToCount(cornerSaveCount);
+             return;
+         }
+ 
+@@ -322,7 +337,7 @@ public class TaskThumbnailViewDeprecated extends View implements ViewPool.Reusab
+                 cornerRadiusY = cornerRadius / getScaleY();
+             }
+ 
+-            // Always draw background for hiding inconsistencies, even if splash view is not yet
++            // Always draw background for hiding inconsistencies, even if the splash view is not yet
+             // loaded (which can happen as task icons are loaded asynchronously in the background)
+             canvas.drawRoundRect(x, y, width + 1, height + 1, cornerRadiusX,
+                     cornerRadiusY, mSplashBackgroundPaint);
+@@ -331,6 +346,7 @@ public class TaskThumbnailViewDeprecated extends View implements ViewPool.Reusab
+                 mSplashView.draw(canvas);
+             }
+         }
++        canvas.restoreToCount(cornerSaveCount);
+     }
+ 
+     public void setOverlayEnabled(boolean overlayEnabled) {
+diff --git a/packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java b/packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f3b022bbb129a00b489c125893d768f347f92a1
+--- /dev/null
++++ b/packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerGeometry.java
+@@ -0,0 +1,292 @@
++package dev.meomeoplayer.ui;
++
++
++/**
++ * Figma-flavored continuous-corner geometry shared by guest surfaces.
++ *
++ * <p>The 0.60 value is a product smoothing token. It is not a percentage of
++ * the rectangle and it is not claimed to reproduce Apple's private curve. The
++ * path uses the documented Figma-squircle construction: straight-to-cubic,
++ * circular arc, then cubic-to-straight. The arc measure and cubic controls are
++ * derived from the smoothing value, radius, and available edge budget.</p>
++ */
++public final class MeoMeoCornerGeometry {
++    /** Product contract: corner smoothing ranges from 0 through 1. */
++    public static final float CONTINUOUS_SMOOTHING = 0.60f;
++    public static final float DEFAULT_SMOOTHING_FRACTION = CONTINUOUS_SMOOTHING;
++
++    private static final float EPSILON = 0.000001f;
++    private static final float SQRT_TWO = 1.4142135623730951f;
++
++    private MeoMeoCornerGeometry() {
++    }
++
++    /** Explicit per-corner radii in top-left, top-right, bottom-right, bottom-left order. */
++    public static final class CornerRadii {
++        public final float topLeft;
++        public final float topRight;
++        public final float bottomRight;
++        public final float bottomLeft;
++
++        public CornerRadii(float topLeft, float topRight, float bottomRight, float bottomLeft) {
++            this.topLeft = nonNegativeFinite(topLeft, "topLeft");
++            this.topRight = nonNegativeFinite(topRight, "topRight");
++            this.bottomRight = nonNegativeFinite(bottomRight, "bottomRight");
++            this.bottomLeft = nonNegativeFinite(bottomLeft, "bottomLeft");
++        }
++
++        public static CornerRadii uniform(float radiusPx) {
++            return new CornerRadii(radiusPx, radiusPx, radiusPx, radiusPx);
++        }
++    }
++
++    /**
++     * The straight/cubic/arc segment parameters for one corner.
++     *
++     * <p>{@code p} is the extent from the corner along each adjacent edge.
++     * {@code a,b,c,d} are the distances used by the two cubic segments in the
++     * Figma-squircle construction. The fields are public immutable values so
++     * pure geometry tests can verify joins without rasterizing Android.</p>
++     */
++    public static final class CornerPathParams {
++        public final float cornerRadius;
++        public final float requestedSmoothing;
++        public final float effectiveSmoothing;
++        public final float roundingAndSmoothingBudget;
++        public final float a;
++        public final float b;
++        public final float c;
++        public final float d;
++        public final float p;
++        public final float arcSectionLength;
++        public final float arcMeasureDegrees;
++        public final float angleAlphaDegrees;
++
++        private CornerPathParams(
++                float cornerRadius,
++                float requestedSmoothing,
++                float effectiveSmoothing,
++                float roundingAndSmoothingBudget,
++                float a,
++                float b,
++                float c,
++                float d,
++                float p,
++                float arcSectionLength,
++                float arcMeasureDegrees,
++                float angleAlphaDegrees) {
++            this.cornerRadius = cornerRadius;
++            this.requestedSmoothing = requestedSmoothing;
++            this.effectiveSmoothing = effectiveSmoothing;
++            this.roundingAndSmoothingBudget = roundingAndSmoothingBudget;
++            this.a = a;
++            this.b = b;
++            this.c = c;
++            this.d = d;
++            this.p = p;
++            this.arcSectionLength = arcSectionLength;
++            this.arcMeasureDegrees = arcMeasureDegrees;
++            this.angleAlphaDegrees = angleAlphaDegrees;
++        }
++
++        public boolean hasCorner() {
++            return cornerRadius > EPSILON;
++        }
++    }
++
++    /** Normalized radii and edge budgets used by the path builder. */
++    public static final class NormalizedCorners {
++        public final CornerRadii radii;
++        public final float topLeftBudget;
++        public final float topRightBudget;
++        public final float bottomRightBudget;
++        public final float bottomLeftBudget;
++
++        private NormalizedCorners(CornerRadii radii,
++                float topLeftBudget,
++                float topRightBudget,
++                float bottomRightBudget,
++                float bottomLeftBudget) {
++            this.radii = radii;
++            this.topLeftBudget = topLeftBudget;
++            this.topRightBudget = topRightBudget;
++            this.bottomRightBudget = bottomRightBudget;
++            this.bottomLeftBudget = bottomLeftBudget;
++        }
++
++        public float budgetFor(int cornerIndex) {
++            switch (cornerIndex) {
++                case 0:
++                    return topLeftBudget;
++                case 1:
++                    return topRightBudget;
++                case 2:
++                    return bottomRightBudget;
++                case 3:
++                    return bottomLeftBudget;
++                default:
++                    throw new IllegalArgumentException("corner index must be in [0, 3]");
++            }
++        }
++    }
++
++    /**
++     * Calculates Figma-squircle path parameters for one corner.
++     *
++     * <p>When smoothing cannot fit in the available budget, the default policy
++     * reduces the effective smoothing while preserving the explicit radius.
++     * Passing {@code preserveSmoothing=true} retains the requested smoothing
++     * and shortens the straight-to-corner extent, matching the upstream
++     * library's opt-in preserve-smoothing behavior.</p>
++     */
++    public static CornerPathParams getPathParamsForCorner(float cornerRadius,
++            float smoothingFraction, float roundingAndSmoothingBudget) {
++        return getPathParamsForCorner(cornerRadius, smoothingFraction,
++                roundingAndSmoothingBudget, false);
++    }
++
++    public static CornerPathParams getPathParamsForCorner(float cornerRadius,
++            float smoothingFraction, float roundingAndSmoothingBudget,
++            boolean preserveSmoothing) {
++        cornerRadius = nonNegativeFinite(cornerRadius, "cornerRadius");
++        requireSmoothing(smoothingFraction);
++        if (!isFinite(roundingAndSmoothingBudget) || roundingAndSmoothingBudget < 0f) {
++            throw new IllegalArgumentException("corner budget must be finite and non-negative");
++        }
++        // Keep the public single-corner API safe even when a caller supplies
++        // a radius larger than its available extent budget.
++        cornerRadius = Math.min(cornerRadius, roundingAndSmoothingBudget);
++        if (cornerRadius <= EPSILON || roundingAndSmoothingBudget <= EPSILON) {
++            return new CornerPathParams(cornerRadius, smoothingFraction, 0f,
++                    Math.max(0f, roundingAndSmoothingBudget),
++                    0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f);
++        }
++
++        float effectiveSmoothing = smoothingFraction;
++        float p = (1f + effectiveSmoothing) * cornerRadius;
++        if (!preserveSmoothing) {
++            float maximumSmoothing = roundingAndSmoothingBudget / cornerRadius - 1f;
++            effectiveSmoothing = clamp(maximumSmoothing, 0f, smoothingFraction);
++            p = Math.min((1f + effectiveSmoothing) * cornerRadius,
++                    roundingAndSmoothingBudget);
++        }
++
++        float arcMeasureDegrees = 90f * (1f - effectiveSmoothing);
++        float arcSectionLength = (float) (Math.sin(toRadians(arcMeasureDegrees / 2f))
++                * cornerRadius * SQRT_TWO);
++        float angleAlphaDegrees = (90f - arcMeasureDegrees) / 2f;
++        float p3ToP4Distance = (float) (cornerRadius
++                * Math.tan(toRadians(angleAlphaDegrees / 2f)));
++        float angleBetaDegrees = 45f * effectiveSmoothing;
++        float c = p3ToP4Distance * (float) Math.cos(toRadians(angleBetaDegrees));
++        float d = c * (float) Math.tan(toRadians(angleBetaDegrees));
++        float b = (p - arcSectionLength - c - d) / 3f;
++        float a = 2f * b;
++
++        if (preserveSmoothing && p > roundingAndSmoothingBudget) {
++            float p1ToP3MaxDistance = Math.max(0f,
++                    roundingAndSmoothingBudget - d - arcSectionLength - c);
++            float minA = p1ToP3MaxDistance / 6f;
++            float maxB = p1ToP3MaxDistance - minA;
++            b = Math.min(b, maxB);
++            a = p1ToP3MaxDistance - b;
++            p = Math.min(p, roundingAndSmoothingBudget);
++        }
++
++        return new CornerPathParams(cornerRadius, smoothingFraction, effectiveSmoothing,
++                roundingAndSmoothingBudget, a, b, c, d, p, arcSectionLength,
++                arcMeasureDegrees, angleAlphaDegrees);
++    }
++
++    /** Distributes independent radii so adjacent rounding/smoothing extents fit. */
++    public static NormalizedCorners normalizeCornerRadii(float width, float height,
++            CornerRadii requested) {
++        if (!isFinite(width) || !isFinite(height) || width <= 0f || height <= 0f) {
++            throw new IllegalArgumentException("rectangle dimensions must be positive and finite");
++        }
++        if (requested == null) {
++            throw new IllegalArgumentException("corner radii are required");
++        }
++        float[] radii = {
++                requested.topLeft, requested.topRight,
++                requested.bottomRight, requested.bottomLeft
++        };
++        float[] budgets = {-1f, -1f, -1f, -1f};
++        int[] order = {0, 1, 2, 3};
++        // Stable insertion-sort keeps equal-radius output deterministic.
++        for (int i = 1; i < order.length; i++) {
++            int value = order[i];
++            int j = i - 1;
++            while (j >= 0 && radii[order[j]] < radii[value]) {
++                order[j + 1] = order[j--];
++            }
++            order[j + 1] = value;
++        }
++        int[][] adjacent = {{1, 3}, {0, 2}, {1, 3}, {2, 0}};
++        int[][] sideKind = {{0, 1}, {0, 1}, {1, 0}, {0, 1}};
++        for (int index : order) {
++            float radius = radii[index];
++            float budget = Float.POSITIVE_INFINITY;
++            for (int sideIndex = 0; sideIndex < 2; sideIndex++) {
++                int adjacentIndex = adjacent[index][sideIndex];
++                float adjacentRadius = radii[adjacentIndex];
++                float sideLength = sideKind[index][sideIndex] == 0 ? width : height;
++                float candidate;
++                if (radius <= EPSILON && adjacentRadius <= EPSILON) {
++                    candidate = 0f;
++                } else if (budgets[adjacentIndex] >= 0f) {
++                    candidate = sideLength - budgets[adjacentIndex];
++                } else {
++                    float sum = radius + adjacentRadius;
++                    candidate = sum <= EPSILON ? sideLength
++                            : (radius / sum) * sideLength;
++                }
++                budget = Math.min(budget, candidate);
++            }
++            budget = Math.max(0f, Math.min(budget, Math.min(width, height)));
++            budgets[index] = budget;
++            radii[index] = Math.min(radius, budget);
++        }
++        return new NormalizedCorners(
++                new CornerRadii(radii[0], radii[1], radii[2], radii[3]),
++                budgets[0], budgets[1], budgets[2], budgets[3]);
++    }
++
++    /** Returns the concentric child radii for an aligned inset. */
++    public static CornerRadii inset(CornerRadii parent, float insetPx) {
++        if (parent == null) {
++            throw new IllegalArgumentException("parent radii are required");
++        }
++        insetPx = nonNegativeFinite(insetPx, "inset");
++        return new CornerRadii(
++                Math.max(0f, parent.topLeft - insetPx),
++                Math.max(0f, parent.topRight - insetPx),
++                Math.max(0f, parent.bottomRight - insetPx),
++                Math.max(0f, parent.bottomLeft - insetPx));
++    }
++
++    public static void requireSmoothing(float smoothingFraction) {
++        if (!isFinite(smoothingFraction) || smoothingFraction < 0f || smoothingFraction > 1f) {
++            throw new IllegalArgumentException("smoothing fraction must be in [0, 1]");
++        }
++    }
++
++    private static float toRadians(float degrees) {
++        return degrees * (float) Math.PI / 180f;
++    }
++
++    private static float clamp(float value, float lower, float upper) {
++        return Math.max(lower, Math.min(upper, value));
++    }
++
++    private static float nonNegativeFinite(float value, String name) {
++        if (!isFinite(value) || value < 0f) {
++            throw new IllegalArgumentException(name + " must be finite and non-negative");
++        }
++        return value;
++    }
++
++    private static boolean isFinite(float value) {
++        return !Float.isNaN(value) && !Float.isInfinite(value);
++    }
++}
+diff --git a/packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java b/packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..26d2c30377e6771431dd581882a8e82673d80ef2
+--- /dev/null
++++ b/packages/apps/Launcher3/quickstep/src/dev/meomeoplayer/ui/MeoMeoCornerPath.java
+@@ -0,0 +1,166 @@
++package dev.meomeoplayer.ui;
++
++import android.graphics.Path;
++import android.graphics.RectF;
++
++/** Android Path adapter for the pure MeoMeo continuous-corner geometry. */
++public final class MeoMeoCornerPath {
++    private MeoMeoCornerPath() {
++    }
++
++    /** Writes a uniform-radius path using the shared 0.60 smoothing token. */
++    public static void addContinuousRoundRect(Path target, RectF bounds,
++            float requestedRadiusPx) {
++        addContinuousRoundRect(target, bounds,
++                MeoMeoCornerGeometry.CornerRadii.uniform(requestedRadiusPx),
++                MeoMeoCornerGeometry.CONTINUOUS_SMOOTHING, false);
++    }
++
++    /** Writes a per-corner path using the shared 0.60 smoothing token. */
++    public static void addContinuousRoundRect(Path target, RectF bounds,
++            MeoMeoCornerGeometry.CornerRadii requestedRadii) {
++        addContinuousRoundRect(target, bounds, requestedRadii,
++                MeoMeoCornerGeometry.CONTINUOUS_SMOOTHING, false);
++    }
++
++    /** Writes a per-corner path with explicit smoothing and budget policy. */
++    public static void addContinuousRoundRect(Path target, RectF bounds,
++            MeoMeoCornerGeometry.CornerRadii requestedRadii,
++            float smoothingFraction, boolean preserveSmoothing) {
++        if (target == null) {
++            throw new IllegalArgumentException("target path is required");
++        }
++        if (bounds == null) {
++            throw new IllegalArgumentException("bounds are required");
++        }
++        MeoMeoCornerGeometry.requireSmoothing(smoothingFraction);
++        target.reset();
++        if (bounds.width() <= 0f || bounds.height() <= 0f) {
++            return;
++        }
++
++        MeoMeoCornerGeometry.NormalizedCorners normalized =
++                MeoMeoCornerGeometry.normalizeCornerRadii(
++                        bounds.width(), bounds.height(), requestedRadii);
++        MeoMeoCornerGeometry.CornerPathParams topLeft =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.topLeft, smoothingFraction,
++                        normalized.topLeftBudget, preserveSmoothing);
++        MeoMeoCornerGeometry.CornerPathParams topRight =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.topRight, smoothingFraction,
++                        normalized.topRightBudget, preserveSmoothing);
++        MeoMeoCornerGeometry.CornerPathParams bottomRight =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.bottomRight, smoothingFraction,
++                        normalized.bottomRightBudget, preserveSmoothing);
++        MeoMeoCornerGeometry.CornerPathParams bottomLeft =
++                MeoMeoCornerGeometry.getPathParamsForCorner(
++                        normalized.radii.bottomLeft, smoothingFraction,
++                        normalized.bottomLeftBudget, preserveSmoothing);
++
++        if (!topLeft.hasCorner() && !topRight.hasCorner()
++                && !bottomRight.hasCorner() && !bottomLeft.hasCorner()) {
++            target.addRect(bounds, Path.Direction.CW);
++            return;
++        }
++
++        target.moveTo(bounds.right - topRight.p, bounds.top);
++        appendTopRight(target, bounds, topRight);
++        target.lineTo(bounds.right, bounds.bottom - bottomRight.p);
++        appendBottomRight(target, bounds, bottomRight);
++        target.lineTo(bounds.left + bottomLeft.p, bounds.bottom);
++        appendBottomLeft(target, bounds, bottomLeft);
++        target.lineTo(bounds.left, bounds.top + topLeft.p);
++        appendTopLeft(target, bounds, topLeft);
++        target.close();
++    }
++
++    private static void appendTopRight(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.right, bounds.top);
++            return;
++        }
++        float startX = bounds.right - params.p;
++        path.cubicTo(startX + params.a, bounds.top,
++                startX + params.a + params.b, bounds.top,
++                bounds.right - params.arcSectionLength - params.d,
++                bounds.top + params.d);
++        RectF oval = new RectF(bounds.right - 2f * params.cornerRadius,
++                bounds.top, bounds.right, bounds.top + 2f * params.cornerRadius);
++        path.arcTo(oval, -90f + params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.right - params.d;
++        float arcEndY = bounds.top + params.arcSectionLength + params.d;
++        path.cubicTo(bounds.right, arcEndY + params.c,
++                bounds.right, arcEndY + params.b + params.c,
++                bounds.right, bounds.top + params.p);
++    }
++
++    private static void appendBottomRight(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.right, bounds.bottom);
++            return;
++        }
++        float startY = bounds.bottom - params.p;
++        path.cubicTo(bounds.right, startY + params.a,
++                bounds.right, startY + params.a + params.b,
++                bounds.right - params.d,
++                bounds.bottom - params.arcSectionLength - params.d);
++        RectF oval = new RectF(bounds.right - 2f * params.cornerRadius,
++                bounds.bottom - 2f * params.cornerRadius,
++                bounds.right, bounds.bottom);
++        path.arcTo(oval, params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.right - params.arcSectionLength - params.d;
++        float arcEndY = bounds.bottom - params.d;
++        path.cubicTo(arcEndX - params.c, bounds.bottom,
++                arcEndX - params.b - params.c, bounds.bottom,
++                bounds.right - params.p, bounds.bottom);
++    }
++
++    private static void appendBottomLeft(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.left, bounds.bottom);
++            return;
++        }
++        float startX = bounds.left + params.p;
++        path.cubicTo(startX - params.a, bounds.bottom,
++                startX - params.a - params.b, bounds.bottom,
++                bounds.left + params.arcSectionLength + params.d,
++                bounds.bottom - params.d);
++        RectF oval = new RectF(bounds.left, bounds.bottom - 2f * params.cornerRadius,
++                bounds.left + 2f * params.cornerRadius, bounds.bottom);
++        path.arcTo(oval, 90f + params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.left + params.d;
++        float arcEndY = bounds.bottom - params.arcSectionLength - params.d;
++        path.cubicTo(bounds.left, arcEndY - params.c,
++                bounds.left, arcEndY - params.b - params.c,
++                bounds.left, bounds.bottom - params.p);
++    }
++
++    private static void appendTopLeft(Path path, RectF bounds, MeoMeoCornerGeometry.CornerPathParams params) {
++        if (!params.hasCorner()) {
++            path.lineTo(bounds.left, bounds.top);
++            return;
++        }
++        float startY = bounds.top + params.p;
++        path.cubicTo(bounds.left, startY - params.a,
++                bounds.left, startY - params.a - params.b,
++                bounds.left + params.d,
++                bounds.top + params.arcSectionLength + params.d);
++        RectF oval = new RectF(bounds.left, bounds.top,
++                bounds.left + 2f * params.cornerRadius,
++                bounds.top + 2f * params.cornerRadius);
++        path.arcTo(oval, 180f + params.angleAlphaDegrees,
++                params.arcMeasureDegrees, false);
++        float arcEndX = bounds.left + params.arcSectionLength + params.d;
++        float arcEndY = bounds.top + params.d;
++        path.cubicTo(arcEndX + params.c, bounds.top,
++                arcEndX + params.b + params.c, bounds.top,
++                bounds.left + params.p, bounds.top);
++    }
++
++
++}
+diff --git a/packages/apps/Launcher3/res/values/styles.xml b/packages/apps/Launcher3/res/values/styles.xml
+index e6eb8313a77153529e61a1d9bc5d71380a0ba276..f9d7126eb07e79e9fc7585378afa80d8b2a28682 100644
+--- a/packages/apps/Launcher3/res/values/styles.xml
++++ b/packages/apps/Launcher3/res/values/styles.xml
+@@ -83,7 +83,7 @@
+         <item name="workspaceSurfaceColor">@color/workspace_surface_color</item>
+         <item name="dropTargetHoverTextColor">@color/drop_target_hover_text_color_light</item>
+         <item name="dropTargetHoverButtonColor">@color/drop_target_hover_button_color_light</item>
+-        <item name="overviewScrimColorFallback">@color/overview_scrim</item>
++        <item name="overviewScrimColorFallback">@color/materialColorSurface</item>
+         <item name="overviewScrimForegroundPrimaryBlur">@color/overview_scrim_foreground_primary</item>
+         <item name="overviewScrimForegroundSecondaryBlur">@color/overview_scrim_foreground_secondary</item>
+         <item name="overviewScrimColorBlur">#80FFFFFF</item>
+@@ -150,7 +150,7 @@
+         <item name="loadingIconColor">#99FFFFFF</item>
+         <item name="iconOnlyShortcutColor">#B3FFFFFF</item>
+         <item name="eduHalfSheetBGColor">#DD000000</item>
+-        <item name="overviewScrimColorFallback">@color/overview_scrim_dark</item>
++        <item name="overviewScrimColorFallback">@color/materialColorSurface</item>
+         <item name="overviewScrimForegroundPrimaryBlur">@color/overview_scrim_foreground_primary_dark</item>
+         <item name="overviewScrimForegroundSecondaryBlur">@color/overview_scrim_foreground_secondary_dark</item>
+         <item name="overviewScrimColorBlur">#80000000</item>

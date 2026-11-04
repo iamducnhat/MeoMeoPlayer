@@ -1,0 +1,75 @@
+{
+  "research_date": "2026-10-15",
+  "scope_vi": "Đồ họa và trải nghiệm game cho một Android ARM64 guest có root/đọc RAM cùng phiên trên M3 Pro 18 GB. Ghi chú đầy đủ và methodology nằm trong graphics-and-gaming-paper-notes.md.",
+  "papers": [
+    {
+      "id": "trinity-osdi-2022",
+      "work_family": "trinity",
+      "title": "Trinity: High-Performance Mobile Emulation through Graphics Projection",
+      "authors": ["D. Gao", "H. Lin", "Z. Li", "C. Huang", "Y. Liu", "F. Qian", "L. Gong", "T. Xu"],
+      "year": 2022,
+      "venue": "USENIX OSDI 2022, pp. 285-301",
+      "publication_type": "peer-reviewed conference paper",
+      "landing_url": "https://www.usenix.org/conference/osdi22/presentation/gao",
+      "pdf_url": "https://www.usenix.org/system/files/osdi22-gao.pdf",
+      "sections_read": ["1-2 motivation and workload", "3-6 projection, flow control and data transport", "7 implementation", "8 evaluation and ablations", "9 related work and limits"],
+      "reading_depth": "Full primary text read through paper retrieval; architecture, implementation, evaluation and limitations examined.",
+      "findings_vi": "Graphics projection và shadow contexts/handles giảm số lần guest phải đợi host; flow control và truyền dữ liệu thích nghi giúp giữ độ đều khung hình.",
+      "limits_vi": "Android-x86/QEMU, desktop OpenGL và Intel/AMD hosts. Kết quả phần trăm native trong paper không phải benchmark Apple Silicon hoặc Liên Quân VN.",
+      "design_implication_vi": "Tách control/data path, dùng queue giới hạn và đồng bộ tài nguyên; giữ đường GLES/Vulkan cùng semantics Android."
+    },
+    {
+      "id": "trinity-tocs-2024",
+      "work_family": "trinity",
+      "title": "Trinity: High-Performance and Reliable Mobile Emulation through Graphics Projection",
+      "authors": ["H. Lin", "Z. Li", "D. Gao", "Y. Liu", "F. Qian", "T. Xu", "B. Xiao", "X. Qin"],
+      "year": 2024,
+      "venue": "ACM Transactions on Computer Systems 42(3-4), Article 6",
+      "publication_type": "peer-reviewed journal extension",
+      "doi": "10.1145/3643029",
+      "landing_url": "https://doi.org/10.1145/3643029",
+      "pdf_url": "https://thucloud.com/zhenhua/papers/TOCS%2724%20Trinity%20Emulator.pdf",
+      "sections_read": ["2 workload", "3-6 architecture", "7-8 reliability and implementation", "9 evaluation and methodology", "10 related work"],
+      "reading_depth": "Full author-hosted extension read; counted as the same research family as the OSDI work.",
+      "findings_vi": "Bổ sung runtime quarantine và state introspection để chẩn đoán lỗi bất đồng bộ giữa guest/host. FPS trung bình cần đi cùng thời gian khung hình và hàng đợi.",
+      "limits_vi": "Bản mở rộng của Trinity, không phải một chứng cứ thực nghiệm độc lập trên M3 Pro. Không nghiên cứu Google attestation.",
+      "design_implication_vi": "Chẩn đoán resource lifetime và fence/present wait; tối ưu độ trễ và độ ổn định thay vì chỉ tăng FPS hiển thị."
+    },
+    {
+      "id": "park-kvm-arm-graphics-2017",
+      "title": "Virtualizing Graphics Architecture of Android Mobile Platforms in KVM/ARM Environment",
+      "authors": ["S. Park", "B. Park", "U. Lee", "C. Park"],
+      "year": 2017,
+      "venue": "IEICE Transactions on Information and Systems E100-D(7), pp. 1403-1415",
+      "publication_type": "peer-reviewed journal paper",
+      "doi": "10.1587/transinf.2016EDP7435",
+      "landing_url": "https://globals.ieice.org/en_transactions/information/10.1587/transinf.2016EDP7435/_p",
+      "pdf_url": "https://www.jstage.jst.go.jp/article/transinf/E100.D/7/E100.D_2016EDP7435/_pdf",
+      "sections_read": ["1-3 background", "4 split graphics drivers", "5 fence/interrupt optimization", "6 evaluation", "7-8 limitations and conclusion"],
+      "reading_depth": "Full paper read; prototype and methodology examined.",
+      "findings_vi": "Android graphics virtualization cần giữ đúng quan hệ buffer allocation, GPU submission, Fence, SurfaceFlinger/HWComposer và VSync. Tranh tài nguyên CPU cũng ảnh hưởng kết quả GPU.",
+      "limits_vi": "Cortex-A15/Mali-T604, KVM/ARM, Android Jelly Bean và ION. Không thể bê driver hay số đo sang Android hiện đại trên Mac.",
+      "design_implication_vi": "Thiết kế completion/fence/display timeline rõ ràng; ánh xạ sang Metal synchronization theo phạm vi tài nguyên."
+    },
+    {
+      "id": "daow-mobicom-2019",
+      "title": "Mobile Gaming on Personal Computers with Direct Android Emulation",
+      "authors": ["Q. Yang", "Z. Li", "Y. Liu", "H. Long", "Y. Huang", "J. He", "T. Xu", "E. Zhai"],
+      "year": 2019,
+      "venue": "ACM MobiCom 2019",
+      "publication_type": "peer-reviewed conference paper",
+      "doi": "10.1145/3300061.3300122",
+      "landing_url": "https://doi.org/10.1145/3300061.3300122",
+      "pdf_url": "https://tianyin.github.io/pub/daow.pdf",
+      "sections_read": ["1-3 gaming bottlenecks and smoothness", "4 architecture/input mapping", "5 evaluation and user study", "6 related work"],
+      "reading_depth": "Full author-hosted paper read; implementation and evaluation examined.",
+      "findings_vi": "Độ mượt chịu ảnh hưởng mạnh của biến động frame time, pipeline latency và mapping input. Shared-memory transport giảm chi phí sao chép trong nền tảng của paper.",
+      "limits_vi": "Direct execution trên Windows/x86, không phải Android rooted VM trên HVF. Paper không thiết lập Play Integrity hay chấp nhận của Garena.",
+      "design_implication_vi": "Dùng mapping rõ press/hold/release/cancel, tọa độ chuẩn hóa và input-to-present timestamps."
+    }
+  ],
+  "implementation_correction": {
+    "astc_vi": "M3 thuộc Apple GPU family 9. Cột Mac2 không có ASTC không phủ định khả năng Apple9. Query khả năng đúng format/usage; native ASTC khi renderer đáp ứng, decode/transcode chỉ là fallback có điều kiện.",
+    "hardware_variant_vi": "Người dùng xác nhận M3 Pro 18 GB, chưa xác nhận số CPU/GPU cores. Không suy ra biến thể GPU chỉ từ dung lượng RAM."
+  }
+}

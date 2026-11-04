@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     MeoMeoPlayer host controls the Android navigation keys from the native
+     macOS player toolbar. Keep the guest display free of a second software
+     navigation strip or the 12L taskbar. This is a product overlay rather
+     than a runtime setting, so every app sees the same stable display bounds.
+
+     config_showNavigationBar is intentionally false. qemu.hw.mainkeys=1 in
+     the product properties is the emulator-specific compatibility override
+     used by PhoneWindowManager and remains the source of truth for goldfish
+     boots that otherwise force a software bar.
+-->
+<resources>
+    <!-- Product icon shape: a 22%-radius rounded rectangle. The framework
+         owns this mask for adaptive icons and Home's legacy wrapper alike.
+         This is a MeoMeo design token, not an Apple proprietary icon path. -->
+    <string name="config_icon_mask" translatable="false">M64.799999237,0 C77.121153831,0 83.281731128,0 87.987790823,2.397856951 A22,22 0 0 1 97.602143049,12.012209177 C100,16.718267679 100,22.878844976 100,35.200000763 L100,64.799999237 C100,77.121153831 100,83.281731128 97.602143049,87.987790823 A22,22 0 0 1 87.987790823,97.602143049 C83.281732321,100 77.121155024,100 64.799999237,100 L35.200000763,100 C22.878846169,100 16.718268872,100 12.012209177,97.602143049 A22,22 0 0 1 2.397856951,87.987790823 C0,83.281732321 0,77.121155024 0,64.799999237 L0,35.200000763 C0,22.878846169 0,16.718268872 2.397856951,12.012209177 A22,22 0 0 1 12.012209177,2.397856951 C16.718267679,0 22.878844976,0 35.200000763,0 Z</string>
+
+    <bool name="config_showNavigationBar">false</bool>
+
+    <!--
+         The guest has no assistant implementation. A long press on the
+         Android power key therefore opens Android's native Global Actions
+         surface instead of dispatching an assistant intent that cannot be
+         handled. AOSP Android 16 r4 defines 1 as
+         LONG_PRESS_POWER_GLOBAL_ACTIONS and 5 as assistant.
+
+         Settings.Global.POWER_BUTTON_LONG_PRESS may override this resource
+         on existing userdata; managed QA must verify the effective policy
+         before exercising the surface. This resource only sets the product
+         default and does not initiate shutdown by itself.
+    -->
+    <integer name="config_longPressOnPowerBehavior">1</integer>
+    <bool name="config_longPressOnPowerForAssistantSettingAvailable">false</bool>
+
+    <!-- AOSP mode 0 is the physical 3-button interaction contract (Back,
+         Home, Overview). The macOS player sends those keys and deliberately
+         keeps the guest software bar hidden through config_showNavigationBar
+         and qemu.hw.mainkeys=1. The managed startup policy migrates a stale
+         gestural RRO with cmd overlay only after the known AOSP three-button
+         package is present. See the android-16.0.0_r4 resource contract:
+         https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/core/res/res/values/config.xml -->
+    <integer name="config_navBarInteractionMode">0</integer>
+    <bool name="config_navBarCanMove">false</bool>
+
+    <!-- The player presents a rectangular display with no camera notch.
+         Keep framework insets consistent with the native host skin profile. -->
+    <string name="config_mainBuiltInDisplayCutout" translatable="false"></string>
+    <string name="config_mainBuiltInDisplayCutoutRectApproximation" translatable="false">@string/config_mainBuiltInDisplayCutout</string>
+    <bool name="config_fillMainBuiltInDisplayCutout">false</bool>
+    <bool name="config_maskMainBuiltInDisplayCutout">false</bool>
+</resources>

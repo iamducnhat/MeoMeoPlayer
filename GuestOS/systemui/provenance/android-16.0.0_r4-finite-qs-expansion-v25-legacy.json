@@ -1,0 +1,55 @@
+{
+  "schema": "meomeoplayer.android16-systemui-finite-qs-expansion-provenance.v1",
+  "aosp_tag": "android-16.0.0_r4",
+  "aosp_project": "frameworks/base",
+  "aosp_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-finite-qs-expansion.patch",
+    "sha256": "67d798e7646f91a1eeb25b68d1ada1b3ef09cec6d71981a6736d78ad18fa7fa6"
+  },
+  "helper": {
+    "path": "GuestOS/systemui/apply-finite-qs-expansion-patch.py",
+    "sha256": "0f96a142d3be24f6b6287360667c963f39bf5fa8d7a2f6812e273b1fa6fed317"
+  },
+  "source_evidence": {
+    "checkout": "/srv/meomeoplayer/aosp-android-16",
+    "access": "read-only source inspection",
+    "captured_utc": "2026-10-30",
+    "gitiles_revision_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/"
+  },
+  "source_file": {
+    "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java",
+    "blob_sha1": "9391d2785473e75e3ecade6605043cda83bfe227",
+    "before_sha256": "05f36a630af185097361dcf1b61d59f1be7c024ee8800dac62ef36f71fb043ee",
+    "after_sha256": "2d2393c8e57ba4ce43d38ed64bd644c552e1320049c6ae25f3b9e8afa58284ce",
+    "source_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/shade/QuickSettingsControllerImpl.java"
+  },
+  "contract": {
+    "consumer": "QuickSettingsControllerImpl.computeExpansionFraction",
+    "zero_length_range_guard": "mMaxExpansionHeight - mMinExpansionHeight <= 0",
+    "collapsed_outer_shade_result": "0 when mShadeExpandedFraction <= 0 or mShadeExpandedHeight <= 0",
+    "expanded_outer_shade_result": "1 when mShadeExpandedFraction > 0 and mShadeExpandedHeight > 0",
+    "hidden_animation_result": "0 before zero-length range guard",
+    "positive_range_expression": "Math.min(1f, (mExpansionHeight - mMinExpansionHeight) / expansionRange)",
+    "normal_range_unchanged": true,
+    "font_scale_clamped": false,
+    "renderer_changed": false
+  },
+  "receipt_contract": {
+    "schema": "meomeoplayer.android16-systemui-finite-qs-expansion-patch.v1",
+    "status": "already_applied",
+    "source_inventory_roles": {
+      "patch": "systemui-finite-qs-expansion-patch",
+      "helper": "systemui-finite-qs-expansion-patch-script",
+      "checkout_report": "systemui-finite-qs-expansion-patch-report",
+      "exported_report": "systemui-finite-qs-expansion-patch-report-export"
+    },
+    "runtime_verified": false
+  },
+  "runtime_verified": false,
+  "limitations": [
+    "This record binds the exact r4 source revision and one-file before/after SHA-256 contract.",
+    "It does not claim an AOSP compilation, booted SystemUI process, rendered Quick Settings surface, or accessibility result.",
+    "A subsequent V7 build and runtime QA must verify the finite guard in the guest image."
+  ]
+}

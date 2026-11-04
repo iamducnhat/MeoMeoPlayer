@@ -1,0 +1,8 @@
+diff --git a/android/scripts/unix/gen-android-sdk-toolchain.sh b/android/scripts/unix/gen-android-sdk-toolchain.sh
+--- a/android/scripts/unix/gen-android-sdk-toolchain.sh
++++ b/android/scripts/unix/gen-android-sdk-toolchain.sh
+@@ -784,3 +784,3 @@
+     MIN_XCODE=10
+-    OSX_SDK_SUPPORTED="13.3 15.2 15.5 26.0 26.2 26.4"
++    OSX_SDK_SUPPORTED="13.3 15.2 15.5 26.0 26.2 26.4 26.5"
+     OSX_XCODE=$(xcodebuild -version | tr '\n' ' ')

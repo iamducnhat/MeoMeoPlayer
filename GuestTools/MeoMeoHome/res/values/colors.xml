@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Existing launcher Settings identity blue, shared for a stable Home
+         icon surface while Android owns adaptive masking and safe zones. -->
+    <color name="meomeo_home_icon_background">#3D6DD2</color>
+</resources>

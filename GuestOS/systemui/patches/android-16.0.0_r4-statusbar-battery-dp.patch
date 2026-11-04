@@ -1,0 +1,52 @@
+--- a/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/viewmodel/BatteryViewModel.kt
++++ b/frameworks/base/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/viewmodel/BatteryViewModel.kt
+@@ -17,6 +17,7 @@
+ package com.android.systemui.statusbar.pipeline.battery.ui.viewmodel
+-
++
+ import android.content.Context
++import android.util.TypedValue
+ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.runtime.Composable
+@@ -30,7 +31,6 @@
+ import com.android.systemui.lifecycle.ExclusiveActivatable
+ import com.android.systemui.lifecycle.Hydrator
+ import com.android.systemui.res.R
+-import com.android.systemui.statusbar.core.StatusBarConnectedDisplays
+ import com.android.systemui.statusbar.pipeline.battery.domain.interactor.BatteryAttributionModel.Charging
+ import com.android.systemui.statusbar.pipeline.battery.domain.interactor.BatteryAttributionModel.Defend
+ import com.android.systemui.statusbar.pipeline.battery.domain.interactor.BatteryAttributionModel.PowerSave
+@@ -302,15 +302,23 @@
+-
++
+     companion object {
+         /**
+-         * Status bar battery height, based on a 26.5x13 base canvas. Defined in [sp] so that the
+-         * icon properly scales when the font size changes (consistent with other status bar icons)
++         * Status bar battery height, based on a 26.5x13 base canvas. The product keeps the
++         * status-bar chrome slot fixed in dp; derive an equivalent [sp] value so Compose
++         * applies the platform's non-linear conversion without growing the slot at fontScale 2.
+          */
+         fun getStatusBarBatteryHeight(context: Context): TextUnit {
+-            return if (StatusBarConnectedDisplays.isEnabled) {
+-                (13 * getScaleFactor(context)).sp
+-            } else {
+-                13.sp
+-            }
++            // Keep the status-bar chrome slot in dp while preserving the
++            // framework/Compose non-linear fontScale conversion. A raw
++            // 13.sp grows with accessibility text size and can overflow
++            // this compact guest status bar.
++            val resources = context.resources
++            val heightPx =
++                resources.getDimension(R.dimen.status_bar_battery_unified_icon_height)
++            return TypedValue.deriveDimension(
++                TypedValue.COMPLEX_UNIT_SP,
++                heightPx,
++                resources.displayMetrics,
++            ).sp
+         }
+-
++
+         /**

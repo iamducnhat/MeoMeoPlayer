@@ -1,0 +1,13 @@
+--- a/src/libANGLE/renderer/metal/ContextMtl.mm
++++ b/src/libANGLE/renderer/metal/ContextMtl.mm
+@@ -866,8 +866,8 @@
+     }                                                                                             \
+     else                                                                                          \
+     {                                                                                             \
+-        ANGLE_TRY(setupDraw(context, outIndexMode, 0, outIndexCounti32, instances, convertedType, \
+-                            mappedIndices + outIndexOffset, xfbPass));                            \
++        ANGLE_TRY(setupDraw(context, mode, first, count, instances, gl::DrawElementsType::InvalidEnum, \
++                            nullptr, xfbPass));                                                      \
+                                                                                                   \
+         MTLPrimitiveType mtlType = mtl::GetPrimitiveType(outIndexMode);                           \
+         MTLIndexType mtlIdxType  = mtl::GetIndexType(convertedType);                              \

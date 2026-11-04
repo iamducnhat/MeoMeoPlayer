@@ -1,0 +1,406 @@
+--- a/host/frame_buffer.cpp
++++ b/host/frame_buffer.cpp
+@@ -24,6 +24,7 @@
+ #include <time.h>
+ 
+ #include <iomanip>
++#include <mutex>
+ #include <optional>
+ #include <string>
+ #include <string_view>
+@@ -802,6 +803,22 @@ class FrameBuffer::Impl : public gfxstream::base::Even
+                                    uint8_t* pixelDataInOut);
+ 
+    private:
++    enum class AsyncCaptureRequestState {
++        Pending,
++        Ready,
++        Cancelled,
++    };
++
++    struct AsyncCaptureRequest {
++        std::mutex mutex;
++        AsyncCaptureRequestState state = AsyncCaptureRequestState::Pending;
++        uint64_t generation = 0;
++        uint32_t width = 0;
++        uint32_t height = 0;
++        uint64_t sourceFrame = 0;
++        uint64_t readbackSequence = 0;
++    };
++
+     Impl(FrameBuffer* framebuffer, int p_width, int p_height, const FeatureSet& features,
+          bool useSubWindow);
+ 
+@@ -825,6 +842,16 @@ class FrameBuffer::Impl : public gfxstream::base::Even
+     AsyncResult postImpl(HandleType p_colorbuffer, Post::CompletionCallback callback,
+                          bool needLockAndBind = true, bool repaint = false);
+     bool postImplSync(HandleType p_colorbuffer, bool needLockAndBind = true, bool repaint = false);
++    bool tryGetNativeRgbaScreenshotAsync(uint32_t displayId, uint32_t width, uint32_t height,
++                                         uint8_t* pixels, size_t bytes);
++    bool asyncCaptureRequestPending(uint32_t displayId);
++    void finishAsyncCapture(uint32_t displayId,
++                            const std::shared_ptr<AsyncCaptureRequest>& request,
++                            const char* reason);
++    static void asyncCapturePostCallback(void* opaque, uint32_t displayId, int width, int height,
++                                          int ydir, int format, int type,
++                                          unsigned char* pixels);
++    void onAsyncCapturePost(uint32_t displayId);
+     void setGuestPostedAFrame() {
+         m_guestPostedAFrameTime = std::chrono::steady_clock::now();
+         m_framebuffer->fireEvent({FrameBufferChange::FrameReady, mFrameNumber++});
+@@ -924,6 +951,8 @@ class FrameBuffer::Impl : public gfxstream::base::Even
+         uint32_t height;
+         unsigned char* img = nullptr;
+         bool readBgra;
++        bool asyncCapture = false;
++        uint64_t asyncGeneration = 0;
+         ~onPost() {
+             if (img) {
+                 delete[] img;
+@@ -932,6 +961,17 @@ class FrameBuffer::Impl : public gfxstream::base::Even
+         }
+     };
+     std::map<uint32_t, onPost> m_onPost;
++
++    // MeoMeoPlayer's opt-in one-shot native RGBA capture. The map is kept
++    // separate from m_onPost so a request can be invalidated before the
++    // callback path observes it. The callback owner is never replaced: an
++    // existing recording callback makes the screenshot use the synchronous
++    // path instead.
++    bool m_asyncCaptureOptIn = false;
++    std::mutex m_asyncCaptureMutex;
++    std::map<uint32_t, std::shared_ptr<AsyncCaptureRequest>> m_asyncCaptureRequests;
++    uint64_t m_nextAsyncCaptureGeneration = 1;
++
+     ReadbackWorker* m_readbackWorker = nullptr;
+     gfxstream::base::WorkerThread<Readback> m_readbackThread;
+     std::atomic_bool m_readbackThreadStarted = false;
+@@ -1464,6 +1504,11 @@ std::unique_ptr<FrameBuffer::Impl> FrameBuffer::Impl::
+     GFXSTREAM_INFO("Graphics API Version %s", impl->m_graphicsApiVersion.c_str());
+     GFXSTREAM_INFO("Graphics API Extensions %s", impl->m_graphicsApiExtensions.c_str());
+     GFXSTREAM_INFO("Graphics Device Extensions %s", impl->m_graphicsDeviceExtensions.c_str());
++    GFXSTREAM_INFO(
++            "MeoMeoPlayer async native capture: opt_in=%d async_readback_supported=%d mode=%s",
++            impl->m_asyncCaptureOptIn ? 1 : 0, impl->asyncReadbackSupported() ? 1 : 0,
++            impl->m_asyncCaptureOptIn && impl->asyncReadbackSupported() ? "eligible-only" :
++                                                                          "synchronous-fallback");
+ 
+     if (impl->m_useVulkanComposition) {
+         impl->m_postWorker.reset(
+@@ -1509,6 +1554,8 @@ FrameBuffer::Impl::Impl(FrameBuffer* framebuffer, int 
+       m_windowHeight(p_height),
+       m_useSubWindow(useSubWindow),
+       m_fpsStats(getenv("SHOW_FPS_STATS") != nullptr),
++      m_asyncCaptureOptIn(
++              gfxstream::base::getEnvironmentVariable("MEOMEOPLAYER_ASYNC_CAPTURE") == "1"),
+       m_readbackThread(
+         []() {
+             GFXSTREAM_TRACE_NAME_THREAD("Gfxstream Readback Worker");
+@@ -1537,6 +1584,18 @@ FrameBuffer::Impl::~Impl() {
+ }
+ 
+ FrameBuffer::Impl::~Impl() {
++    {
++        std::lock_guard<std::mutex> captureLock(m_asyncCaptureMutex);
++        for (const auto& [displayId, request] : m_asyncCaptureRequests) {
++            std::lock_guard<std::mutex> requestLock(request->mutex);
++            request->state = AsyncCaptureRequestState::Cancelled;
++            GFXSTREAM_DEBUG(
++                    "MeoMeoPlayer async native capture cancelled display=%u generation=%llu "
++                    "reason=framebuffer-teardown",
++                    displayId, static_cast<unsigned long long>(request->generation));
++        }
++    }
++
+     AutoLock fbLock(m_lock);
+ 
+     m_postThread.enqueue({PostCmd::Exit});
+@@ -2626,8 +2685,244 @@ bool FrameBuffer::Impl::postImplSync(HandleType p_colo
+     }
+ 
+     return posted.Succeeded();
++}
++
++bool FrameBuffer::Impl::asyncCaptureRequestPending(uint32_t displayId) {
++    std::shared_ptr<AsyncCaptureRequest> request;
++    {
++        std::lock_guard<std::mutex> lock(m_asyncCaptureMutex);
++        auto it = m_asyncCaptureRequests.find(displayId);
++        if (it == m_asyncCaptureRequests.end()) {
++            return false;
++        }
++        request = it->second;
++    }
++
++    std::lock_guard<std::mutex> lock(request->mutex);
++    if (request->state != AsyncCaptureRequestState::Pending) {
++        return false;
++    }
++
++    // A resize invalidates the PBO allocation. Do not let a request armed for
++    // an older generation read into a buffer with the new dimensions.
++    uint32_t width = 0;
++    uint32_t height = 0;
++    if (!get_gfxstream_multi_display_operations().get_display_info(
++            displayId, nullptr, nullptr, &width, &height, nullptr, nullptr, nullptr) ||
++        width != request->width || height != request->height) {
++        request->state = AsyncCaptureRequestState::Cancelled;
++        GFXSTREAM_DEBUG(
++                "MeoMeoPlayer async native capture cancelled display=%u generation=%llu "
++                "reason=display-resized",
++                displayId, static_cast<unsigned long long>(request->generation));
++        return false;
++    }
++
++    return true;
+ }
+ 
++void FrameBuffer::Impl::onAsyncCapturePost(uint32_t displayId) {
++    std::shared_ptr<AsyncCaptureRequest> request;
++    {
++        std::lock_guard<std::mutex> lock(m_asyncCaptureMutex);
++        auto it = m_asyncCaptureRequests.find(displayId);
++        if (it == m_asyncCaptureRequests.end()) {
++            return;
++        }
++        request = it->second;
++    }
++
++    std::lock_guard<std::mutex> lock(request->mutex);
++    if (request->state == AsyncCaptureRequestState::Pending) {
++        request->state = AsyncCaptureRequestState::Ready;
++        GFXSTREAM_DEBUG(
++                "MeoMeoPlayer async native capture callback display=%u generation=%llu",
++                displayId, static_cast<unsigned long long>(request->generation));
++    }
++}
++
++void FrameBuffer::Impl::asyncCapturePostCallback(void* opaque, uint32_t displayId, int /*width*/,
++                                                  int /*height*/, int /*ydir*/, int /*format*/,
++                                                  int /*type*/, unsigned char* /*pixels*/) {
++    auto* impl = static_cast<FrameBuffer::Impl*>(opaque);
++    if (impl) {
++        impl->onAsyncCapturePost(displayId);
++    }
++}
++
++void FrameBuffer::Impl::finishAsyncCapture(
++        uint32_t displayId, const std::shared_ptr<AsyncCaptureRequest>& request,
++        const char* reason) {
++    {
++        std::lock_guard<std::mutex> lock(m_asyncCaptureMutex);
++        auto it = m_asyncCaptureRequests.find(displayId);
++        if (it != m_asyncCaptureRequests.end() && it->second == request) {
++            m_asyncCaptureRequests.erase(it);
++        }
++    }
++
++    {
++        std::lock_guard<std::mutex> lock(request->mutex);
++        if (request->state == AsyncCaptureRequestState::Pending) {
++            request->state = AsyncCaptureRequestState::Cancelled;
++        }
++    }
++
++    bool removeReadbackDisplay = false;
++    {
++        AutoLock lock(m_lock);
++        auto it = m_onPost.find(displayId);
++        if (it != m_onPost.end() && it->second.asyncCapture &&
++            it->second.asyncGeneration == request->generation &&
++            it->second.context == this) {
++            m_onPost.erase(it);
++            removeReadbackDisplay = true;
++        }
++    }
++
++    if (removeReadbackDisplay && m_readbackThreadStarted.load(std::memory_order_acquire)) {
++        auto completeFuture = m_readbackThread.enqueue(
++                {ReadbackCmd::DelRecordDisplay, displayId, nullptr, 0, 0, 0});
++        completeFuture.wait();
++    }
++
++    const bool delivered = reason && std::string_view(reason) == "ready-pbo";
++    GFXSTREAM_DEBUG(
++            "MeoMeoPlayer async native capture finished display=%u generation=%llu "
++            "source_frame=%llu readback_sequence=%llu readback_age_frames=0 "
++            "dropped_requests=%u reason=%s",
++            displayId, static_cast<unsigned long long>(request->generation),
++            static_cast<unsigned long long>(request->sourceFrame),
++            static_cast<unsigned long long>(request->readbackSequence), delivered ? 0 : 1, reason);
++}
++
++bool FrameBuffer::Impl::tryGetNativeRgbaScreenshotAsync(uint32_t displayId, uint32_t width,
++                                                        uint32_t height, uint8_t* pixels,
++                                                        size_t bytes) {
++    if (!m_asyncCaptureOptIn || !asyncReadbackSupported() || bytes > UINT32_MAX) {
++        return false;
++    }
++
++    auto request = std::make_shared<AsyncCaptureRequest>();
++    HandleType postedColorBuffer = 0;
++    {
++        AutoLock lock(m_lock);
++        if (m_shuttingDown) {
++            return false;
++        }
++
++        // A recording callback owns the sole existing onPost slot. Keep its
++        // ownership and fall back to the established synchronous screenshot.
++        if (m_onPost.find(displayId) != m_onPost.end()) {
++            GFXSTREAM_DEBUG(
++                    "MeoMeoPlayer async native capture fallback display=%u "
++                    "reason=recording-callback-owned",
++                    displayId);
++            return false;
++        }
++
++        postedColorBuffer = m_lastPostedColorBuffer;
++        if (!postedColorBuffer) {
++            GFXSTREAM_DEBUG(
++                    "MeoMeoPlayer async native capture fallback display=%u "
++                    "reason=no-posted-frame",
++                    displayId);
++            return false;
++        }
++
++        {
++            std::lock_guard<std::mutex> captureLock(m_asyncCaptureMutex);
++            if (m_asyncCaptureRequests.find(displayId) != m_asyncCaptureRequests.end()) {
++                GFXSTREAM_DEBUG(
++                        "MeoMeoPlayer async native capture fallback display=%u "
++                        "reason=request-already-pending",
++                        displayId);
++                return false;
++            }
++            request->generation = m_nextAsyncCaptureGeneration++;
++            request->width = width;
++            request->height = height;
++            request->sourceFrame = mFrameNumber;
++            m_asyncCaptureRequests.emplace(displayId, request);
++        }
++
++        auto& capture = m_onPost[displayId];
++        capture.cb = &FrameBuffer::Impl::asyncCapturePostCallback;
++        capture.context = this;
++        capture.displayId = displayId;
++        capture.width = width;
++        capture.height = height;
++        capture.img = nullptr;
++        capture.readBgra = false;
++        capture.asyncCapture = true;
++        capture.asyncGeneration = request->generation;
++
++        bool expectedReadbackThreadStarted = false;
++        if (m_readbackThreadStarted.compare_exchange_strong(
++                    expectedReadbackThreadStarted, true, std::memory_order_acq_rel)) {
++            m_readbackThread.start();
++            m_readbackThread.enqueue({ReadbackCmd::Init, 0, nullptr, 0, 0, 0});
++        }
++        auto completeFuture = m_readbackThread.enqueue(
++                {ReadbackCmd::AddRecordDisplay, displayId, nullptr, 0, width, height});
++        completeFuture.wait();
++    }
++
++    // Queue exactly one PBO readback for this request. A subsequent flush on
++    // the readback context makes that PBO available even when the guest is
++    // idle, so static frames do not need four synthetic render passes.
++    if (!postImplSync(postedColorBuffer, true, false)) {
++        finishAsyncCapture(displayId, request, "post-failed");
++        return false;
++    }
++
++    {
++        std::lock_guard<std::mutex> lock(request->mutex);
++        request->readbackSequence = 1;
++    }
++
++    bool cancelledBeforeFlush = false;
++    {
++        std::lock_guard<std::mutex> lock(request->mutex);
++        cancelledBeforeFlush = request->state == AsyncCaptureRequestState::Cancelled;
++    }
++    if (cancelledBeforeFlush) {
++        finishAsyncCapture(displayId, request, "cancelled-before-flush");
++        return false;
++    }
++
++    ensureReadbackWorker();
++    if (!m_readbackWorker) {
++        finishAsyncCapture(displayId, request, "readback-worker-unavailable");
++        return false;
++    }
++
++    const auto flushStatus = m_readbackWorker->flushPipeline(displayId);
++    if (flushStatus != ReadbackWorker::FlushResult::OK_READY_FOR_READ) {
++        finishAsyncCapture(displayId, request, "pbo-not-ready");
++        return false;
++    }
++
++    bool cancelledBeforeMap = false;
++    {
++        std::lock_guard<std::mutex> lock(request->mutex);
++        cancelledBeforeMap = request->state == AsyncCaptureRequestState::Cancelled;
++        if (!cancelledBeforeMap) {
++            request->state = AsyncCaptureRequestState::Ready;
++        }
++    }
++    if (cancelledBeforeMap) {
++        finishAsyncCapture(displayId, request, "cancelled-before-map");
++        return false;
++    }
++
++    // getPixels maps the PBO on the dedicated readback context. The render
++    // thread only queued glReadPixels and never waits for this CPU copy.
++    getPixels(pixels, static_cast<uint32_t>(bytes), displayId);
++    finishAsyncCapture(displayId, request, "ready-pbo");
++    return true;
++}
++
+ AsyncResult FrameBuffer::Impl::postImpl(HandleType p_colorbuffer, Post::CompletionCallback callback,
+                                         bool needLockAndBind, bool repaint) {
+     ColorBufferPtr colorBuffer = nullptr;
+@@ -2717,6 +3012,16 @@ AsyncResult FrameBuffer::Impl::postImpl(HandleType p_c
+                 }
+             }
+ 
++            // The MeoMeoPlayer capture sink is request-demand. Do not turn an
++            // opt-in screenshot into a permanent readback callback that runs
++            // for every guest frame. The request also carries the dimensions
++            // used to allocate its PBOs; a resize cancels it before any GL
++            // command can target the old allocation.
++            if (iter.second.asyncCapture &&
++                !asyncCaptureRequestPending(iter.first)) {
++                continue;
++            }
++
+             if (asyncReadbackSupported()) {
+                 ensureReadbackWorker();
+                 const auto status = m_readbackWorker->doNextReadback(
+@@ -2957,6 +3262,26 @@ int FrameBuffer::Impl::getScreenshot(unsigned int nCha
+         return Renderer::GET_SCREENSHOT_RESULT_PIXELS_SIZE;
+     }
+     *cPixels = needed64;
++
++    // The async sink is deliberately narrow. It bypasses the compositor's
++    // scaling, rotation, color transform, and background work, so it is only
++    // correct for the native main display's RGBA8 frame. All other screenshot
++    // requests retain the established synchronous implementation below.
++    const bool asyncNativeRgbaEligible =
++            m_asyncCaptureOptIn && displayId == 0 && nChannels == 4 && desiredWidth == 0 &&
++            desiredHeight == 0 && desiredRotation == GFXSTREAM_ROTATION_0 &&
++            rect.size.w == 0 && rect.size.h == 0 && !displayLayout.has_value() &&
++            mScreenBackgroundImage.m_rgbaData.empty() && !GetColorTransform(displayId).has_value() &&
++            *width == w && *height == h && needed64 <= UINT32_MAX;
++    if (asyncNativeRgbaEligible) {
++        mutex.unlock();
++        if (tryGetNativeRgbaScreenshotAsync(displayId, *width, *height, pixels,
++                                            static_cast<size_t>(needed64))) {
++            return 0;
++        }
++        mutex.lock();
++    }
++
+     if (desiredRotation == GFXSTREAM_ROTATION_90 || desiredRotation == GFXSTREAM_ROTATION_270) {
+         std::swap(*width, *height);
+         std::swap(screenWidth, screenHeight);

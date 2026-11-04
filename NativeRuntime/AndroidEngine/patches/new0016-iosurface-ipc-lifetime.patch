@@ -1,0 +1,277 @@
+--- a/host/meomeo_surface_transport.c
++++ b/host/meomeo_surface_transport.c
+@@ -10,6 +10,7 @@
+ #include <libproc.h>
+ 
+ #include <errno.h>
++#include <pthread.h>
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdatomic.h>
+@@ -95,8 +96,55 @@
+         bool active;
+     } abandon_ledger[MM_SURFACE_TRANSPORT_MAX_ABANDON_LEDGER];
+     size_t abandon_count;
++    /* The request lock protects the bounded abandon ledger and serializes
++       request calls without putting ACK on the request's receive timeout. */
++    pthread_mutex_t request_lock;
++    /* Lifetime synchronization keeps destroy from reclaiming the client
++       while a bounded Mach operation is still using its immutable ports. */
++    pthread_mutex_t lifetime_lock;
++    pthread_cond_t lifetime_condition;
++    size_t active_operations;
++    bool destroying;
+ };
+ 
++static void mm_client_destroy_sync_primitives(mm_surface_client_t *client) {
++    if (client == NULL) {
++        return;
++    }
++    (void)pthread_mutex_destroy(&client->request_lock);
++    (void)pthread_cond_destroy(&client->lifetime_condition);
++    (void)pthread_mutex_destroy(&client->lifetime_lock);
++}
++
++static mm_surface_result_t mm_client_operation_begin(mm_surface_client_t *client) {
++    if (client == NULL) {
++        return MM_SURFACE_RESULT_INVALID_ARGUMENT;
++    }
++    if (pthread_mutex_lock(&client->lifetime_lock) != 0) {
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++    if (client->destroying || client->server_port == MACH_PORT_NULL) {
++        (void)pthread_mutex_unlock(&client->lifetime_lock);
++        return MM_SURFACE_RESULT_DISCONNECTED;
++    }
++    client->active_operations += 1u;
++    (void)pthread_mutex_unlock(&client->lifetime_lock);
++    return MM_SURFACE_RESULT_OK;
++}
++
++static void mm_client_operation_end(mm_surface_client_t *client) {
++    if (client == NULL || pthread_mutex_lock(&client->lifetime_lock) != 0) {
++        return;
++    }
++    if (client->active_operations > 0) {
++        client->active_operations -= 1u;
++    }
++    if (client->destroying && client->active_operations == 0) {
++        (void)pthread_cond_broadcast(&client->lifetime_condition);
++    }
++    (void)pthread_mutex_unlock(&client->lifetime_lock);
++}
++
+ static bool mm_service_name_copy(
+     const char *source,
+     char destination[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME]) {
+@@ -631,8 +679,25 @@
+     client->expected_server_pidversion = config->expected_server_pidversion;
+     client->server_port = MACH_PORT_NULL;
+ 
++    if (pthread_mutex_init(&client->request_lock, NULL) != 0) {
++        free(client);
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++    if (pthread_mutex_init(&client->lifetime_lock, NULL) != 0) {
++        (void)pthread_mutex_destroy(&client->request_lock);
++        free(client);
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++    if (pthread_cond_init(&client->lifetime_condition, NULL) != 0) {
++        (void)pthread_mutex_destroy(&client->lifetime_lock);
++        (void)pthread_mutex_destroy(&client->request_lock);
++        free(client);
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++
+     if (!mm_service_name_copy(config->service_name,
+                               (char[MM_SURFACE_TRANSPORT_MAX_SERVICE_NAME]){0})) {
++        mm_client_destroy_sync_primitives(client);
+         free(client);
+         return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+     }
+@@ -644,6 +709,7 @@
+     kern_return_t result = bootstrap_look_up(
+         client->bootstrap_port, bootstrap_name, &client->server_port);
+     if (result != BOOTSTRAP_SUCCESS) {
++        mm_client_destroy_sync_primitives(client);
+         free(client);
+         return MM_SURFACE_RESULT_SERVICE_UNAVAILABLE;
+     }
+@@ -675,6 +741,18 @@
+     if (client == NULL) {
+         return;
+     }
++
++    /* Reject new operations first, then wait for every operation that already
++       entered the lifetime gate.  This keeps server_port, session_nonce, and
++       the request ledger valid until all bounded Mach calls have returned. */
++    if (pthread_mutex_lock(&client->lifetime_lock) == 0) {
++        client->destroying = true;
++        while (client->active_operations != 0) {
++            (void)pthread_cond_wait(&client->lifetime_condition, &client->lifetime_lock);
++        }
++        (void)pthread_mutex_unlock(&client->lifetime_lock);
++    }
++
+     /* Best effort only; process death remains the final recovery boundary. */
+     (void)mm_client_retry_abandons(client, MM_SURFACE_DEFAULT_SEND_TIMEOUT_MS);
+     for (size_t index = 0; index < MM_SURFACE_TRANSPORT_MAX_ABANDON_LEDGER; index++) {
+@@ -686,6 +764,7 @@
+     if (client->server_port != MACH_PORT_NULL) {
+         (void)mach_port_deallocate(mach_task_self(), client->server_port);
+     }
++    mm_client_destroy_sync_primitives(client);
+     free(client);
+ }
+ 
+@@ -897,21 +976,34 @@
+     mm_surface_client_t *client,
+     uint32_t timeout_ms,
+     mm_surface_frame_t *out_frame) {
+-    if (client == NULL || out_frame == NULL || client->server_port == MACH_PORT_NULL) {
++    if (client == NULL || out_frame == NULL) {
+         return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+     }
+     memset(out_frame, 0, sizeof(*out_frame));
+ 
++    mm_surface_result_t operation_result = mm_client_operation_begin(client);
++    if (operation_result != MM_SURFACE_RESULT_OK) {
++        return operation_result;
++    }
++    if (pthread_mutex_lock(&client->request_lock) != 0) {
++        mm_client_operation_end(client);
++        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++    }
++
++    mm_surface_result_t final_result = MM_SURFACE_RESULT_INTERNAL_ERROR;
++
+     mm_surface_result_t retry_result = mm_client_retry_abandons(client, timeout_ms);
+     if (retry_result != MM_SURFACE_RESULT_OK) {
+-        return retry_result;
++        final_result = retry_result;
++        goto request_done;
+     }
+ 
+     mach_port_t reply_port = MACH_PORT_NULL;
+     kern_return_t result = mach_port_allocate(
+         mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port);
+     if (result != KERN_SUCCESS) {
+-        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++        final_result = MM_SURFACE_RESULT_INTERNAL_ERROR;
++        goto request_done;
+     }
+ 
+     uint64_t request_id = mm_next_request_id(client);
+@@ -937,7 +1029,8 @@
+         MACH_PORT_NULL);
+     if (result != KERN_SUCCESS) {
+         mm_destroy_receive_port(reply_port, 0);
+-        return mm_send_result(result);
++        final_result = mm_send_result(result);
++        goto request_done;
+     }
+ 
+     mm_surface_result_t receive_result = mm_client_receive_reply(
+@@ -946,7 +1039,8 @@
+     if (receive_result == MM_SURFACE_RESULT_OK ||
+         receive_result == MM_SURFACE_RESULT_NO_FRAME) {
+         mm_destroy_receive_port(reply_port, 0);
+-        return receive_result;
++        final_result = receive_result;
++        goto request_done;
+     }
+ 
+     /*
+@@ -960,7 +1054,8 @@
+     if (abandon_result == MM_SURFACE_RESULT_OK ||
+         abandon_result == MM_SURFACE_RESULT_DISCONNECTED) {
+         mm_destroy_receive_port(reply_port, 0);
+-        return receive_result;
++        final_result = receive_result;
++        goto request_done;
+     }
+ 
+     mm_surface_result_t ledger_result = mm_client_record_abandon(
+@@ -969,21 +1064,31 @@
+         /* This should be unreachable because requests are back-pressured while
+            the bounded ledger is non-empty; never silently discard a live
+            receive right if the invariant is violated. */
+-        return MM_SURFACE_RESULT_INTERNAL_ERROR;
++        final_result = MM_SURFACE_RESULT_INTERNAL_ERROR;
++        goto request_done;
+     }
+-    return receive_result;
++    final_result = receive_result;
++
++request_done:
++    (void)pthread_mutex_unlock(&client->request_lock);
++    mm_client_operation_end(client);
++    return final_result;
+ }
+ 
+ mm_surface_result_t mm_surface_client_ack(
+     mm_surface_client_t *client,
+     const mm_surface_metadata_t *metadata,
+     uint32_t timeout_ms) {
+-    if (client == NULL || metadata == NULL || client->server_port == MACH_PORT_NULL ||
+-        metadata->generation == 0 || metadata->sequence == 0 ||
+-        metadata->request_id == 0) {
++    if (client == NULL || metadata == NULL || metadata->generation == 0 ||
++        metadata->sequence == 0 || metadata->request_id == 0) {
+         return MM_SURFACE_RESULT_INVALID_ARGUMENT;
+     }
+ 
++    mm_surface_result_t operation_result = mm_client_operation_begin(client);
++    if (operation_result != MM_SURFACE_RESULT_OK) {
++        return operation_result;
++    }
++
+     mm_surface_ack_message_t message = {0};
+     message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_PORT_NONE);
+     message.header.msgh_size = sizeof(message);
+@@ -1006,14 +1111,22 @@
+         MACH_PORT_NULL,
+         timeout_ms,
+         MACH_PORT_NULL);
+-    return mm_send_result(result);
++    mm_surface_result_t send_result = mm_send_result(result);
++    mm_client_operation_end(client);
++    return send_result;
+ }
+ 
+ mm_surface_result_t mm_surface_client_abandon(
+     mm_surface_client_t *client,
+     uint64_t request_id,
+     uint32_t timeout_ms) {
+-    return mm_client_send_abandon(client, request_id, timeout_ms);
++    mm_surface_result_t operation_result = mm_client_operation_begin(client);
++    if (operation_result != MM_SURFACE_RESULT_OK) {
++        return operation_result;
++    }
++    mm_surface_result_t send_result = mm_client_send_abandon(client, request_id, timeout_ms);
++    mm_client_operation_end(client);
++    return send_result;
+ }
+ 
+ bool mm_surface_peer_is_dead(const mm_surface_peer_t *peer) {
+--- a/host/meomeo_surface_transport.h
++++ b/host/meomeo_surface_transport.h
+@@ -192,8 +192,15 @@
+  * A failed receive is followed by a bounded ABANDON before the reply right is
+  * destroyed.  If that send is temporarily back-pressured, the receive right
+  * remains in a ledger capped at MM_SURFACE_TRANSPORT_MAX_ABANDON_LEDGER and
+- * later requests are blocked until it can be abandoned.  Request, ACK, and
+- * ABANDON calls for one client must be serialized by the caller.
++ * later requests are blocked until it can be abandoned.
++ *
++ * One client permits at most one concurrent request/abandon-ledger operation;
++ * a second request waits behind the first.  ACK and explicit ABANDON calls
++ * may run concurrently with that request because they only read immutable
++ * client identity and server-port state and send one bounded Mach message.
++ * The client object must remain alive until every operation returns.  Destroy
++ * marks the client closed, rejects new operations, waits for active calls to
++ * finish, then releases its Mach rights and memory.
+  */
+ mm_surface_result_t mm_surface_client_request(
+     mm_surface_client_t *client,

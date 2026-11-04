@@ -1,0 +1,60 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0018r1-iosurface-quarantine-attach-gate.patch",
+  "schema": "meomeoplayer.android-engine.iosurface-new0018r1-quarantine-attach-gate.v1",
+  "target": "hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp",
+  "scope_status": "prepared_not_applied",
+  "review_status": "prepared_after_independent_gpu_lifetime_audit_pending_parent_integration",
+  "patch_sha256": "1de6e805c6c54a7cabfead6952e24f166fb37cba68954e7afd011ed807ddbedf",
+  "preimage_sha256": "e20fbcc389456e5a4fd058ac0259876c307183ca90fbf546b7d26fb01fa02e13",
+  "postimage_sha256": "d2f220cb277f99f6992b592474c39fcc05cc1ccfeee3215de3a7a216db3b9bd1",
+  "generated_from": {
+    "base_patch": "NativeRuntime/AndroidEngine/patches/new0018-iosurface-producer-lifetime.patch",
+    "base_patch_sha256": "befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82",
+    "base_postimage_sha256": "e20fbcc389456e5a4fd058ac0259876c307183ca90fbf546b7d26fb01fa02e13",
+    "candidate_source": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0018-iosurface-producer-lifetime-befffe42/source/hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp"
+  },
+  "qualified_fix": [
+    "Rechecks sTransportQuarantined under m_mutex in attachSlotStorageLocked immediately before publishing newly allocated IOSurface/pbuffer storage to a slot.",
+    "Leaves an unsubmitted replacement in the caller-owned SlotStorage object when the gate rejects it; existing submit/replace callers destroy that object only after leaving m_mutex.",
+    "Does not touch or destroy quarantined storage, existing slot storage, or any fence whose GPU lifetime is unproven."
+  ],
+  "candidate_only": {
+    "canonical_build_modified": false,
+    "canonical_source_modified": false,
+    "cpu_readback_added": false,
+    "installed": false,
+    "runtime_launched": false,
+    "software_rendering_fallback": false,
+    "vm_modified": false
+  },
+  "limitations": [
+    "This is a follow-up source delta on the prepared new0018 candidate and is not applied to the canonical checkout.",
+    "It does not change the existing EGL_FOREVER wait behavior; a driver call or fence wait can still block teardown.",
+    "Identity mismatch remains a defensive fail-stop condition; the patch does not clear a producer reservation without a proven owner identity.",
+    "No VM launch, GPU soak, or runtime proof is claimed."
+  ],
+  "verification": {
+    "forward_apply_byte_compare": "pass (new0017 + new0018 + new0018r1 stack; final source hash matches postimage)",
+    "forward_patch_dry_run_against_new0018_postimage": "pass",
+    "reverse_patch_dry_run": "pass",
+    "patch_diff_check": "pass (no whitespace diagnostics)",
+    "arm64_translation_unit_compile": {
+      "status": "pass",
+      "candidate_root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0018r1-iosurface-quarantine-attach-gate-1de6e805-v2",
+      "source_postimage_sha256": "d2f220cb277f99f6992b592474c39fcc05cc1ccfeee3215de3a7a216db3b9bd1",
+      "object_sha256": "c67e53a64eb0aee99cbb6b7fe60e3097217764b866b92a033223714ae4af1ec6",
+      "object_bytes": 807088
+    },
+    "candidate_external_link": {
+      "status": "pass",
+      "dylib_sha256": "37b22e3e5770e60faa1b98d8ba8d49e23e0d527d9472afb1a68de646367acd3c",
+      "dylib_bytes": 16458480,
+      "architecture": "arm64",
+      "codesign_verify_strict": "pass"
+    },
+    "shared_checkout_unchanged": {
+      "status": "pass",
+      "source_sha256": "b51df60a5a9548b460b3ffdf27ae33d484594cda4f27e68911ac9a36a52b8b1c"
+    }
+  }
+}

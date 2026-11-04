@@ -1,0 +1,153 @@
+{
+  "schema": "meomeoplayer.final-b629-gpu0039-native-player-qa-fixture.v1",
+  "created_at_utc": "2026-10-22T13:51:02Z",
+  "status": "stopped_fixture_prepared",
+  "scope": {
+    "filesystem_only": true,
+    "launch_attempted": false,
+    "emulator_booted": false,
+    "adb_called": false,
+    "gui_opened": false,
+    "fresh_userdata_seeded": false,
+    "installation_performed": false,
+    "production_rollout_accepted": false,
+    "software_rendering_requested": false,
+    "host_gpu_required": true
+  },
+  "identity": {
+    "display_name": "MeoMeo Final b629 GPU0039",
+    "instance_id": "844E6FBB-4CA3-45BF-A270-B558AE7CA051",
+    "bundle_id": "dev.meomeoplayer.instance.844e6fbb4ca345bfa270b558ae7ca051",
+    "bundle_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Instances/844e6fbb-4ca3-45bf-a270-b558ae7ca051/MeoMeo Android Device.app",
+    "nonce": "86894624-D48D-4D7D-9C04-03A7712C5877"
+  },
+  "fixture": {
+    "root": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022",
+    "system_clone": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Systems/MeoMeoAndroid.meomeosystem",
+    "devices_store": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/devices.json",
+    "configuration": {
+      "advanced": {},
+      "audioEnabled": false,
+      "cameraEnabled": false,
+      "clipboardEnabled": true,
+      "cpuCount": 4,
+      "devicePreset": "xiaomi_13",
+      "diskGB": 6,
+      "displayDPI": 240,
+      "displayHeight": 900,
+      "displayWidth": 1600,
+      "dnsServers": "",
+      "graphics": "host",
+      "imagePackage": "meomeoplayer;android-16;arm64-v8a",
+      "keepAwake": true,
+      "keyMappingEnabled": true,
+      "keyMappings": [],
+      "launchAtLogin": false,
+      "locale": "en-US",
+      "maxFPS": 240,
+      "memoryMB": 4096,
+      "microphoneEnabled": false,
+      "networkLatency": "none",
+      "networkSpeed": "full",
+      "openPlayerOnStart": true,
+      "proxy": "",
+      "quickBoot": false,
+      "rootEnabled": true,
+      "showDeviceFrame": false,
+      "timeZone": "Asia/Ho_Chi_Minh",
+      "windowScale": 1,
+      "writableSystem": false
+    },
+    "clone_inventory": {
+      "entry_count": 304,
+      "inventory_sha256": "75e3dc86daa5a4763074d0528c477fded5d6376349228fe88969afdd2a4d8344"
+    },
+    "clone_manifest_sha256": "f1c11b2ade77ea5f9193b684609265281b029cc71e9060c3cd6a916a769d83ff"
+  },
+  "input": {
+    "candidate_package": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022-receipt.json",
+      "sha256": "2c50a27a08bbe97cc890503f44670138520f712f322321c277a44f3bc8e0a93e",
+      "size": 2371
+    },
+    "candidate_system_manifest": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system.json",
+      "sha256": "f1c11b2ade77ea5f9193b684609265281b029cc71e9060c3cd6a916a769d83ff",
+      "size": 63403
+    },
+    "candidate_package_manifest_sha256": "f1c11b2ade77ea5f9193b684609265281b029cc71e9060c3cd6a916a769d83ff",
+    "candidate_package_inventory_entries": 304,
+    "host_gpu_angle": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+      "size": 13497632
+    },
+    "host_gpu_backend": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/emulator/lib64/libgfxstream_backend.dylib",
+      "sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+      "size": 16689872
+    },
+    "b629_system_image": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022/system-images/android-36/meomeo/arm64-v8a/system.img",
+      "sha256": "4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9",
+      "size": 3232759808
+    },
+    "b629_guest_system_sha256": "4e58d0678f68d679492cdcef77f07e5d5130602be819a0d164bdc4b0dc4686cf"
+  },
+  "runtime_contract": {
+    "graphics": "host",
+    "angle_sha256": "53e2a1d20a1155bfdea9a667adecd7db3644719dcbb3eb345649afe25cb2d685",
+    "backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "system_image_sha256": "4e7c031226214a00130ddf14f12be2538d8159e3f8e406ec84bf82dd9173f0c9",
+    "diagnostics_environment": {
+      "MEOMEOPLAYER_IOSURFACE": "1"
+    },
+    "diagnostics_probes_enabled": false,
+    "root_enabled": true,
+    "play_store_guest_image_is_b629_baked": true,
+    "play_integrity_runtime_verified": false,
+    "play_store_runtime_verified": false,
+    "engine_frame_rate_target_fps": 240,
+    "panel_presentation_is_host_limited": true
+  },
+  "verification": {
+    "candidate_system_verify": {
+      "command": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/SwiftTest-finalhost005-20261022/arm64-apple-macosx/debug/MeoMeoRuntime system-verify /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/package-final-b629-gpu0039-composition-20261022",
+      "exit_code": 0,
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/final-b629-gpu0039-composition-20261022/system-verify-final-b629-candidate.log",
+        "sha256": "7dc71e8b96aa026930daf1e9d2dbddd9ec8382c11f40c48c282b02ce82f3395d",
+        "size": 646
+      }
+    },
+    "fixture_system_verify": {
+      "command": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/SwiftTest-finalhost005-20261022/arm64-apple-macosx/debug/MeoMeoRuntime system-verify /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/Systems/MeoMeoAndroid.meomeosystem",
+      "exit_code": 0,
+      "log": {
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/system-verify-fixture.log",
+        "sha256": "42473b33ad3a91e7cd784e362c3af89a2d076820ce03f1f66b496c40aa5087d0",
+        "size": 638
+      }
+    },
+    "child_codesign": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/codesign-verification.txt",
+      "sha256": "5cdeb395b33745983062098b863946836568932107d1f1c947018b3a3cf6d050",
+      "size": 441
+    },
+    "canonical_unchanged": {
+      "devices_store": true,
+      "manager_executable": true,
+      "manager_info": true
+    },
+    "candidate_package_unchanged": true
+  },
+  "donors": {
+    "guest": "b629 full-mode guest prefix from the existing b629d4e8 composition run; no AVD userdata directory was copied into this fixture.",
+    "host": "GPU0039 exact signed ANGLE package with unchanged gfxstream Host GPU backend from new0039."
+  },
+  "limitations": [
+    "This receipt proves composition, package integrity, child signing and stopped fixture preparation only. It does not claim a VM boot, ADB, root, Play Store, Play Integrity or visual runtime result.",
+    "The packaged guest userdata.img is the b629 guest-system artifact; no prior per-device AVD/userdata directory was seeded into this fixture.",
+    "The 240 FPS value is the configured engine target; no final b629 runtime frame-rate measurement has been performed in this stopped fixture."
+  ]
+}

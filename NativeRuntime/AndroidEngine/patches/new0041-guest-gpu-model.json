@@ -1,0 +1,246 @@
+{
+  "schema": "meomeoplayer.android-engine.gpu-model-0041.v1",
+  "status": "final_signed_candidate_default_custom_component_passed_product_acceptance_storage_blocked",
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0041-guest-gpu-model.patch",
+  "artifact_sha256": "10a8054b1a3c18fd941f8290c064750b73ddd1b374368126142153eb0d194477",
+  "candidate": {
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023",
+    "source_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/source/hardware/google/gfxstream",
+    "build_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build",
+    "external_candidate_mutated": true,
+    "canonical_engine_modified": false,
+    "installation_performed": false,
+    "vm_or_adb_used": true
+  },
+  "source": {
+    "gfxstream_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "canonical_render_control_sha256": "86c0a2630d3daf9311879190d64c0f3ecfc5402650b831bec66d0690a589e25c",
+    "candidate_render_control_sha256": "9139a61595c47c4e14a9ac777643620fdca3f2190f2d781aad8ed6f801e3b528",
+    "candidate_header_sha256": "e52e8440fbc14665c425d8a55ce633b730fc279fb4e08df2e0dbd11a43d19ba1",
+    "native_probe": "NativeRuntime/AndroidEngine/probes/gpu-model-identity-contract.cpp"
+  },
+  "boundary": {
+    "function": "static rcGetGLString(EGLenum name, void* buffer, EGLint bufferSize)",
+    "source": "hardware/google/gfxstream/host/render_control.cpp",
+    "guest_path": "guest/egl/egl.cpp GL_VENDOR/GL_RENDERER two-query protocol",
+    "overrides": [
+      "GL_RENDERER",
+      "GL_VENDOR"
+    ],
+    "untouched": [
+      "GL_VERSION",
+      "GL_EXTENSIONS",
+      "limits",
+      "features",
+      "Vulkan properties",
+      "shader path",
+      "Host GPU/ANGLE Metal backend"
+    ],
+    "renderer_environment": "MEOMEOPLAYER_GUEST_GPU_RENDERER",
+    "vendor_environment": "MEOMEOPLAYER_GUEST_GPU_VENDOR",
+    "renderer_max_bytes": 255,
+    "vendor_max_bytes": 128,
+    "snapshot": "static const per-process environment snapshot"
+  },
+  "runtime_marker": {
+    "path": "lib64/meomeo-gpu-model.json",
+    "schema": "meomeoplayer.gpu-model.v1",
+    "backend": "gfxstream",
+    "overrides": [
+      "GL_RENDERER",
+      "GL_VENDOR"
+    ],
+    "library_path": "lib64/libgfxstream_backend.dylib",
+    "library_sha256": "ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437",
+    "written": true,
+    "scope": "isolated disposable System0041 QA clone only; no canonical installation"
+  },
+  "verification": {
+    "render_control_translation_unit_compile": "pass; xcrun clang++ arm64 macOS27 SDK",
+    "native_contract_probe_compile": "pass",
+    "native_contract_probe_run": "pass; GPU_MODEL_CONTRACT_PASS",
+    "archive_member_replacement": "pass; render_control.cpp.o only",
+    "patch_dry_run": "pass; canonical source tree",
+    "static_analyzer": "pass exit 0; 3 existing warnings outside helper",
+    "project_abi_compare": "pass; six gfxstream::host project symbols in both object files; no guest_gpu_identity export",
+    "raw_nm_compare": "caveat; addresses and libc++ ABI tags differ under macOS27 SDK; see build/logs/abi.exports.diff",
+    "baseline_codesign": "pass; strict ad-hoc verification",
+    "candidate_codesign": "pass; strict ad-hoc verification",
+    "guest_runtime_glgetstring": "not_run",
+    "backend_adapter_translation_unit_compile": "pass; xcrun clang++ arm64 macOS27 SDK",
+    "backend_adapter_static_analyzer": "pass exit 0; 2 warnings in pre-existing aemu Optional/FunctorThread headers",
+    "candidate_strict_link": "pass; -undefined,error and -dead_strip; no shared android-emu DSO",
+    "candidate_dlopen_rtld_now": "pass; all 27 shipped ABI exports resolved",
+    "candidate_abi_compare": "pass; exact 27 exported symbols match baseline/current shipped sets; service_ops absent",
+    "candidate_relocatable_load_commands": "pass; @loader_path only, no candidate/build absolute path",
+    "candidate_codesign_final": "pass; strict ad-hoc ec156299 revision",
+    "candidate_dlopen_rtld_now_final": "pass; exact27 baseline exports",
+    "guest_runtime_final_ec156299": "pass; default30s andCustom30s withactualGLESresults; hostproductdisplayvalidationpending",
+    "preliminary_guest_gl_identity": "pass on superseded30f8c48f revision only; default30sec andUltra120sec,51extensions,11limits,EGL unchanged,GLerrors0,cleanexit0",
+    "custom_capability_comparison": "pass;51extensions,11limits,EGLconfigurationunchanged,0GLerrors",
+    "final_ultra_120s": "incomplete; driverstoppedwhenfreehostdiskfellbelow1GiB; enginecleanexit0,no completedprobe result"
+  },
+  "artifacts": {
+    "render_control_object": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/objects/render_control.cpp.o",
+      "bytes": 2995552,
+      "sha256": "d882df67280710b0028e9469648a0e94c802d8c8a03b961d7cd20083a4609e3b"
+    },
+    "candidate_static_archive": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/archives/libgfxstream_backend_static.a",
+      "bytes": 32130248,
+      "sha256": "3d910e1cf0fab669f38644ff17bc655c509a720036c8a80767fe245fd966a06a"
+    },
+    "baseline_static_archive": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/archives/libgfxstream_backend_static.baseline0019.a",
+      "bytes": 32202800,
+      "sha256": "261f410d93fcfa97e972b3520ee095ee8d7efe28be2ee8a635bec0a246a56e20"
+    },
+    "baseline_dylib": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/libgfxstream_backend.baseline0019.dylib",
+      "bytes": 16458480,
+      "sha256": "37b22e3e5770e60faa1b98d8ba8d49e23e0d527d9472afb1a68de646367acd3c"
+    },
+    "new_dylib": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib",
+      "bytes": 6413568,
+      "sha256": "ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437",
+      "install_name": "@rpath/libgfxstream_backend.dylib",
+      "rpath": "@loader_path",
+      "signed_strict": true
+    },
+    "backend_adapter_object": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-renderer-adapter-0041/objects/backend_renderer_state.cpp.o",
+      "bytes": 291776,
+      "sha256": "5e6266d8d52f0f20fa22d9fd44caaae7bdbe6288fc0a44cd60ee95281854d187"
+    },
+    "backend_adapter_source": {
+      "path": "NativeRuntime/AndroidEngine/src/backend_renderer_state.cpp",
+      "sha256": "f819331194af86f92977bda9cf43584d5c8ffe48a0b08b44265ccb03c7276e05",
+      "asg_provider": "gfxstream::host::AddressSpaceGraphicsContext",
+      "license": "GPL-2.0-only"
+    }
+  },
+  "relink": {
+    "status": "strict_link_signed_all27_exports_resolve_final_guest_unverified",
+    "recipe": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/link.command",
+    "receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/receipt.json",
+    "log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/link.log",
+    "archive": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-static-current-0041/archives/libgfxstream_backend_static.current0041.a",
+    "archive_sha256": "fd926f2e52326e22de176894f5fd1690dfecce00ee08bcba78cc5df923945fa3",
+    "support_archive": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/archives/libandroid-emu-support-minimal-v3.a",
+    "support_archive_sha256": "85d303261c1f84b872eafb11993d3536223f14b221b09205c8dd3313c0bcce0c",
+    "shared_android_emu_runtime_included": false,
+    "dynamic_lookup": false,
+    "strict_undefined_error": true,
+    "export_count": 27,
+    "output": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-adapter-0041/lib64/libgfxstream_backend.dylib",
+      "exists": true,
+      "size_bytes": 6163552,
+      "sha256": "b3936d99ba4f7b8d46815f67d136cf573dc230e5dcda5858e44ad9dacbb3a8dd",
+      "install_name": "@rpath/libgfxstream_backend.dylib",
+      "rpath": "@loader_path"
+    },
+    "historical_recipe_attempt": {
+      "status": "blocked_missing_historical_dependency_tree",
+      "recipe": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/gfxstream-backend-link.0041.command",
+      "log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/logs/gfxstream-backend-link.0041.log",
+      "missing_input_count": 151,
+      "first_missing_inputs": [
+        "android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend.dir/render_api.cpp.o",
+        "android/android-emugl/combined/gfxstream-host/CMakeFiles/gfxstream_backend.dir/virtio_gpu_gfxstream_renderer.cpp.o",
+        "archives/libgfxstream_common_utils.a",
+        "archives/libgfxstream_features.a",
+        "archives/libgfxstream_host_common.a",
+        "archives/libgfxstream_host_tracing.a",
+        "archives/libaemu-vkcereal-host-common.a",
+        "lib64/libemugl_common.dylib"
+      ],
+      "full_rebuild_attempted": false,
+      "software_rendering_fallback": false
+    },
+    "relocation_audit": {
+      "status": "pass",
+      "rpath": "@loader_path",
+      "absolute_candidate_or_build_paths_in_load_commands": false,
+      "codesign_verify": "pass",
+      "rtld_now_dlsym": "pass",
+      "packaging_contract": "stage all @rpath dependencies beside the backend in destination emulator/lib64"
+    }
+  },
+  "provenance": {
+    "source_candidate": "external candidate only; canonical source read-only",
+    "baseline": "new0019-metal-read-target-refresh-9d143502",
+    "shared_header_repo_copy": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/include/gfxstream/host/guest_gpu_identity.h",
+    "candidate_header": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/source/hardware/google/gfxstream/host/include/gfxstream/host/guest_gpu_identity.h",
+    "probe_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/logs/probe.run.log",
+    "compile_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/logs/render_control.compile.log",
+    "codesign_receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/logs/codesign.receipt.txt"
+  },
+  "limitations": [
+    "The candidate backend DSO is linked and ad-hoc code-sign verified in the isolated candidate only; it has not been installed into a MeoMeo package.",
+    "The candidate DSO has no production marker yet. The runtime worker must not accept it until paired guest validation succeeds and the exact signed hash is recorded at lib64/meomeo-gpu-model.json.",
+    "The native identity probe and RTLD_NOW/dlsym probe do not prove guest GL_RENDERER/GL_VENDOR values or Play Integrity behavior.",
+    "The adapter preserves the backend private renderer bridge but does not run QEMU host startup, host stop hooks, or the guest runtime.",
+    "The current0041 GL-server and GLES-translator archives are canonical-base builds and omit the later new0021/new0024/new0029 source fixes; the linked dylib is therefore blocked from promotion until those members are recomposed and revalidated.",
+    "Relocation and symbol loading are validated only in the isolated candidate. No guest boot, guest GL_RENDERER/GL_VENDOR observation, Play Integrity result, package install, or runtime marker was performed."
+  ],
+  "backend_adapter": {
+    "source": "NativeRuntime/AndroidEngine/src/backend_renderer_state.cpp",
+    "source_sha256": "bdba2c75188751bbb8ddd3189b29933096b852dc1d966676142d81aeab07d5df",
+    "candidate_object": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-renderer-adapter-0041/objects/backend_renderer_state.cpp.o",
+    "candidate_object_sha256": "5e6266d8d52f0f20fa22d9fd44caaae7bdbe6288fc0a44cd60ee95281854d187",
+    "state_scope": "private strong gfxstream::RendererPtr with canonical ASG ConsumerInterface callbacks",
+    "global_preload": "forEachProcessPipeIdRunAndErase -> cleanupProcGLObjects -> waitForProcessCleanup",
+    "stop_order": "Renderer::stop(wait) before reset when wait=true",
+    "qemu_host_dispatch_table_linked": false,
+    "service_ops_exported": false
+  },
+  "gl_lineage_audit": {
+    "status": "retained_from_source_backed_donors_final_guest_unverified",
+    "GL_server": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0021-gpu-compose-blit-diagnostics-20261022/build/libgfxstream-gl-server.a",
+      "sha256": "441b2321bbfb21e200ca49b61a488e7e7a4a85166de2a9dbb16b23e103c673dd"
+    },
+    "GLES_V2": {
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0029-final-gl-error-probe-20261022/build/archives/libGLES_V2_translator_static.a",
+      "sha256": "4b98891595fc771a9fbba92bf1d240eae32a8eca24ac35a6356633597c008075"
+    },
+    "note": "Includes previously shipped new0021 diagnostic layer and new0029 state/error translator layer; ANGLE dylibs unchanged"
+  },
+  "revision_history": [
+    {
+      "sha256": "b3936d99ba4f7b8d46815f67d136cf573dc230e5dcda5858e44ad9dacbb3a8dd",
+      "result": "SIGABRT before boot: wrong AEMU ASG provider accessed uninjected local console agents"
+    },
+    {
+      "sha256": "30f8c48f41e3068df5e44f0783387430312e59a62d9c5a93b22850d9d8a01b42",
+      "result": "CorrectgfxstreamASG; default andUltra component observations passed; omitted later GL diagnostic/state layers so superseded"
+    },
+    {
+      "sha256": "ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437",
+      "result": "Strictlink/sign/exact27exports/default30sec/Custom30seccomparisonpassed; Ultra120sec aborted bydiskguardwithcleanengineexit0; productrolloutpending"
+    }
+  ],
+  "updated_at": "2026-10-22T22:46:38.425762+00:00",
+  "runtime_evidence": {
+    "final_backend_sha256": "ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437",
+    "default_run": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-054822-a82c996a",
+    "custom_run": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-055230-87f6baa6",
+    "comparison": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/final0041-custom-comparison.json",
+    "custom_renderer": "MeoMeo Custom GPU 2026",
+    "custom_vendor": "MeoMeo QA",
+    "scope": "DirectengineGLEScomponentQA; nohostdisplay, appUIapply, snapshotorperformancetargetacceptance",
+    "final_ultra_incomplete_run": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/direct-engine-qa/runs/angle-metal-20261023-055354-03578db5",
+    "host_installation": "stagedcopyonly; existingFSDKnotreplaced; hostUID/applyanddisplayacceptancepending"
+  },
+  "remaining_acceptance": [
+    "Sufficient host storage for uninterrupted test",
+    "Final Ultra120sec completion",
+    "Custom with empty vendor preserves actual vendor",
+    "Host Settings save -> actual Android GL readback",
+    "Native IOSurface display on final backend",
+    "Snapshot compatibility and longer stability soak"
+  ]
+}

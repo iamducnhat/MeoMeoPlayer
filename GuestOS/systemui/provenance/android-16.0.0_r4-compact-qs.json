@@ -1,0 +1,741 @@
+{
+  "aosp_project": "frameworks/base",
+  "aosp_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "aosp_tag": "android-16.0.0_r4",
+  "composition": {
+    "continuous_corners_tile_contract": {
+      "patch_sha256": "545740e56dee8f97fc6af07a5ee508127184d39df608925617e962327ec078d2",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+      "postimage_sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d",
+      "preimage_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+    },
+    "forward_reverse_fuzz": 0,
+    "required_order": [
+      "volume-panel-accessibility",
+      "compact-qs",
+      "compact-notification-width",
+      "continuous-corners"
+    ],
+    "unknown_or_mixed_state": "reject"
+  },
+  "height_policy": {
+    "actual_profile": {
+      "compact_brightness_thumb_height": "48dp",
+      "compact_section_spacing": "4dp",
+      "compact_top_spacing": "4dp",
+      "configuration": "1600x900, sw225dp w400dp h225dp, 640dpi, fontScale=2.0, landscape",
+      "failure_observation": {
+        "cause": "font-scaled 24sp parent header occupies 36dp; the fixed scroll viewport clips the first tile below the 48dp interaction floor",
+        "configuration": "1600x900, sw225dp w400dp h225dp, 640dpi, fontScale=2.0, landscape",
+        "header_bounds_px": [
+          0,
+          0,
+          1600,
+          144
+        ],
+        "pager_bounds_px": [
+          64,
+          480,
+          1536,
+          660
+        ],
+        "raw_first_tile_bounds_px": [
+          64,
+          480,
+          1536,
+          756
+        ],
+        "required_interaction_height_px": 192,
+        "run": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/mumu-improvements-20261030/native-v14-diagnostic-repro-20261031T124000Z-50b31a7/run-900-disk8/run.json",
+        "run_sha256": "4ceff1eac1280cb3c78ea1b599833e04da966ccf4caf320e47b4df4be9e0a3ad",
+        "scroll_view_bounds_px": [
+          0,
+          144,
+          1600,
+          660
+        ],
+        "source_fix_model": {
+          "compact_parent_header_dp": 32,
+          "date_bounds_bottom_px": 119,
+          "header_px_at_640dpi": 128,
+          "projected_visible_first_tile_height_px": 196
+        },
+        "visible_first_tile_height_px": 180
+      },
+      "header_slot": "32dp fixed non-interactive parent slots for large_screen_shade_header_height and qs_header_height; date/system-icon content remains 32sp",
+      "initial_target_contract": "compact source budget uses fixed 32dp non-interactive parent header slots, 4dp top spacing, 4dp section spacing, and a 48dp brightness thumb; the font-scaled date/system-icon content remains 32sp",
+      "resource_qs_padding_top": "4dp",
+      "selected_qualifier": "values-land (h225dp is below h300dp)"
+    },
+    "aosp_source_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+    "captured_utc": "2026-10-30",
+    "compact_parent_header_contract": {
+      "child_content_value": "32sp",
+      "compact_value": "32dp",
+      "font_scale_clamped": false,
+      "interaction_target_floor_dp": 48,
+      "reason": "the V14 dpi-640/font-200 hierarchy measured a 144px parent and a 119px date; 32dp resolves to 128px and leaves 196px of first-tile exposure in the retained 660px viewport",
+      "resources": [
+        "large_screen_shade_header_height",
+        "qs_header_height"
+      ]
+    },
+    "qualifiers": [
+      {
+        "path": "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages/SystemUI/res/values-land/dimens.xml",
+        "sha256": "a60d2d7317d818aea41388887ea6c98a64d1039c293863502db60c5dfb18ccb5",
+        "values": {
+          "large_screen_shade_header_height": "32dp",
+          "meomeo_qs_compact_section_spacing": "4dp",
+          "meomeo_qs_compact_top_spacing": "4dp",
+          "new_qs_header_non_clickable_element_height": "32sp",
+          "overlay_qs_layout_brightness_thumb_height": "48dp",
+          "qs_brightness_margin_top": "0dp",
+          "qs_footer_padding": "8dp",
+          "qs_header_height": "32dp",
+          "qs_header_system_icons_area_height": "0dp",
+          "qs_panel_padding_top": "4dp"
+        },
+        "when": "landscape h<300dp"
+      },
+      {
+        "path": "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages/SystemUI/res/values-h300dp-land/dimens.xml",
+        "sha256": "0c07ce549ec95cb4657d5c76d5c61a77d197c6e7b4e66cb872a8c7f232cb1008",
+        "values": {
+          "large_screen_shade_header_height": "32sp",
+          "meomeo_qs_compact_section_spacing": "4dp",
+          "meomeo_qs_compact_top_spacing": "4dp",
+          "overlay_qs_layout_brightness_thumb_height": "48dp",
+          "qs_brightness_margin_top": "0dp",
+          "qs_footer_padding": "20dp",
+          "qs_header_height": "32sp",
+          "qs_header_system_icons_area_height": "0dp",
+          "qs_panel_padding_top": "4dp"
+        },
+        "when": "landscape h300dp-h399dp"
+      },
+      {
+        "path": "GuestOS/device/meomeo/meomeo_arm64/overlay/frameworks/base/packages/SystemUI/res/values-h400dp-land/dimens.xml",
+        "sha256": "5e79483736eeaec528708a8fcb79648109604e7b031fbe18873eec73a414b53d",
+        "values": {
+          "large_screen_shade_header_height": "32sp",
+          "meomeo_qs_compact_section_spacing": "16dp",
+          "meomeo_qs_compact_top_spacing": "0dp",
+          "overlay_qs_layout_brightness_thumb_height": "52dp",
+          "qs_brightness_margin_top": "8dp",
+          "qs_footer_padding": "20dp",
+          "qs_header_height": "32sp",
+          "qs_header_system_icons_area_height": "@*android:dimen/quick_qs_offset_height",
+          "qs_panel_padding_top": "8dp"
+        },
+        "when": "landscape h>=400dp"
+      }
+    ],
+    "resource_reference_contract": {
+      "compact_brightness_thumb_height": {
+        "compact_overlay_value": "48dp",
+        "interaction_floor_dp": 48,
+        "regular_overlay_value": "52dp",
+        "resolution_contract": "The compact profile preserves a 48dp touch-height floor while regular landscape restores the pinned 52dp AOSP thumb height.",
+        "resource": "overlay_qs_layout_brightness_thumb_height"
+      },
+      "compact_qs_spacing_resources": {
+        "aosp_after_sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a",
+        "aosp_before_sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d",
+        "aosp_blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b",
+        "aosp_path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+        "compact_overlay_values": {
+          "section_spacing": "4dp",
+          "top_spacing": "4dp"
+        },
+        "regular_default_values": {
+          "section_spacing": "16dp",
+          "top_spacing": "0dp"
+        },
+        "resolution_contract": "The compact landscape overlays select the product resources at 4dp; the source branch uses the top resource as a sentinel so taller profiles retain the native qqs header offset, while the section resource replaces the native 16dp arrangement only for the compact qualifiers.",
+        "section_spacing_resource": "meomeo_qs_compact_section_spacing",
+        "top_spacing_resource": "meomeo_qs_compact_top_spacing"
+      },
+      "h400_qs_panel_padding_top": {
+        "aosp_blob_sha1": "70ae5c1832af8e99977e5a5ccfa6e918e1b1159a",
+        "aosp_path": "frameworks/base/packages/SystemUI/res/values-land/dimens.xml",
+        "aosp_phone_landscape_value": "8dp",
+        "overlay_value": "8dp",
+        "resolution_contract": "The pinned SystemUI values-land resource resolves qqs_layout_margin_top to 8dp for phone landscape; the vendor RRO stores that resolved value literally because a cross-package reference can link but leave the target resource ID unresolved at runtime."
+      },
+      "target_package": "com.android.systemui"
+    },
+    "source_chain": [
+      {
+        "blob_sha1": "38de17eb7fd885a24e81ff1a47ade036d532d001",
+        "claim": "large-screen split-shade header height is the configured dimension, bounded by the status-bar height",
+        "lines": "31-37",
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/shade/LargeScreenHeaderHelper.kt"
+      },
+      {
+        "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+        "claim": "the bounded QS viewport keeps the existing single verticalScroll owner; its inner content measures unbounded so the pager and large labels can be reached without changing font scale, and the footer remains a sibling",
+        "lines": "832-863,939-972",
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+      },
+      {
+        "blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b",
+        "claim": "the compact product hook resources provide explicit top and inter-section spacing defaults while leaving the pinned AOSP dimensions intact for regular profiles",
+        "lines": "732-739",
+        "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml"
+      },
+      {
+        "blob_sha1": "defaad60b871946b98c1a197eb3f63173d4417f4",
+        "claim": "brightness, tiles, and media remain in the native spaced column",
+        "lines": "126-134",
+        "path": "frameworks/base/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsContent.kt"
+      },
+      {
+        "blob_sha1": "1fcff4ebc505a879d07ce70ffe99a675ec7e9385",
+        "claim": "the brightness container keeps its 6dp vertical frame and native 40dp track resource",
+        "lines": "386-398,445-469",
+        "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt"
+      }
+    ],
+    "source_urls": [
+      "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/shade/LargeScreenHeaderHelper.kt",
+      "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+      "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/res/values/dimens.xml",
+      "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/compose/features/src/com/android/systemui/qs/ui/composable/QuickSettingsContent.kt",
+      "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt"
+    ]
+  },
+  "helper": {
+    "path": "GuestOS/systemui/apply-compact-qs-patch.py",
+    "sha256": "128d1cf359ff4b9cbd36b706919f8c465df9bd53ad4191e19bbf80ac7ea29bb1"
+  },
+  "layout_contract": {
+    "compact_brightness_thumb_height_dp": 48,
+    "compact_section_spacing_dp": 4,
+    "compact_spacing_selection": "meomeo_qs_compact_top_spacing_and_section_spacing_resources",
+    "compact_top_spacing_dp": 4,
+    "density_overridden": false,
+    "fixed_footer": true,
+    "font_scale_clamped": false,
+    "interaction_target_floor_dp": 48,
+    "nested_vertical_scroll": false,
+    "pager_clips_to_viewport": true,
+    "pager_content_measurement": "natural_cross_axis_height_in_outer_vertical_scroll",
+    "pager_intrinsic_height_measurement": "horizontal_pager_explicit_infinite_cross_axis_with_natural_delegate",
+    "pager_minimum_tile_height_dp": 72,
+    "pager_page_height_policy": "delegate_intrinsic_rows_with_72dp_minimum",
+    "pager_required_height_overrides_viewport": true,
+    "renderer_changed": false,
+    "tile_height_components": [
+      "TileContainer",
+      "LargeStaticTile"
+    ],
+    "tile_height_policy": "heightIn_minimum_72dp_intrinsic_content",
+    "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement"
+  },
+  "limitations": [
+    "The patch and helper prove exact r4 source application and composition contracts only.",
+    "AOSP compilation, booted rendering, accessibility traversal, dynamic color, and animation smoothness still require a subsequent guest build and runtime QA.",
+    "The motivating screenshot records the pre-fix clipping state; no post-fix screenshot is claimed by this artifact.",
+    "The source-level fix is unruntime-verified in this receipt; the compact resource values are ready for a native RRO preview and the next fresh guest build.",
+    "The V14 dpi-640/font-200 failure hierarchy and screenshot are retained as pre-fix evidence; the 32dp parent-slot correction still requires a fresh guest build and runtime QA."
+  ],
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+    "sha256": "0deab4275ccc2c333c0a1562c944ee629371af4f31138ff508a6aaadc90ad5c7"
+  },
+  "predecessors": {
+    "legacy-v1": {
+      "full_state_hashes": [
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+          "sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+          "sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+          "sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d"
+        }
+      ],
+      "patch": {
+        "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-legacy.patch",
+        "sha256": "eedb10af4e8df369a8aeaea7eda8cb2fb75007d1754f83911ac8d6c14556e43a"
+      },
+      "receipt_archive_suffix": ".legacy-v1.json",
+      "reverse": "git-apply-reverse-check-p3",
+      "source_files": [
+        {
+          "after_sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc",
+          "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+          "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+        },
+        {
+          "after_sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393",
+          "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+          "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+        }
+      ],
+      "tile_pristine_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+    },
+    "legacy-v18": {
+      "composition": {
+        "continuous_corners_tile_contract": {
+          "patch_sha256": "545740e56dee8f97fc6af07a5ee508127184d39df608925617e962327ec078d2",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "postimage_sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d",
+          "preimage_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        "forward_reverse_fuzz": 0,
+        "required_order": [
+          "volume-panel-accessibility",
+          "compact-qs",
+          "compact-notification-width",
+          "continuous-corners"
+        ],
+        "unknown_or_mixed_state": "reject"
+      },
+      "full_state_hashes": [
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+          "sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+          "sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+          "sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a"
+        }
+      ],
+      "helper_sha256": "97f9061f126a9cad67e3879375a52f0d6dd7ec91125a9a735f2219d7fe1a62bb",
+      "layout_contract": {
+        "compact_brightness_thumb_height_dp": 48,
+        "compact_section_spacing_dp": 4,
+        "compact_spacing_selection": "meomeo_qs_compact_top_spacing_and_section_spacing_resources",
+        "compact_top_spacing_dp": 4,
+        "density_overridden": false,
+        "fixed_footer": true,
+        "font_scale_clamped": false,
+        "interaction_target_floor_dp": 48,
+        "nested_vertical_scroll": false,
+        "pager_clips_to_viewport": true,
+        "pager_content_measurement": "unbounded_vertical_wrap_content",
+        "pager_minimum_tile_height_dp": 72,
+        "renderer_changed": false,
+        "tile_height_components": [
+          "TileContainer",
+          "LargeStaticTile"
+        ],
+        "tile_height_policy": "heightIn_minimum_72dp_intrinsic_content",
+        "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement"
+      },
+      "patch": {
+        "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-v18.patch",
+        "receipt_path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+        "sha256": "c4adce95ad5e12c51b21f1d6006a3b83ba566060d456bb6be072b0ce853dba16"
+      },
+      "receipt_archive_suffix": ".legacy-v18.json",
+      "source_files": [
+        {
+          "after_sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d",
+          "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+          "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+        },
+        {
+          "after_sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393",
+          "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+          "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+        },
+        {
+          "after_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2",
+          "before_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+          "blob_sha1": "1d254bff91a38ef492e19193fbbd226d3871fc9e",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt"
+        },
+        {
+          "after_sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a",
+          "before_sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de141743d5de0de88d58c427d",
+          "blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b",
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml"
+        }
+      ],
+      "unknown_or_mixed_state": "reject"
+    },
+    "legacy-v19": {
+      "composition": {
+        "continuous_corners_tile_contract": {
+          "patch_sha256": "545740e56dee8f97fc6af07a5ee508127184d39df608925617e962327ec078d2",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "postimage_sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d",
+          "preimage_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        "forward_reverse_fuzz": 0,
+        "required_order": [
+          "volume-panel-accessibility",
+          "compact-qs",
+          "compact-notification-width",
+          "continuous-corners"
+        ],
+        "unknown_or_mixed_state": "reject"
+      },
+      "full_state_hashes": [
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+          "sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+          "sha256": "1fbe1255eb193679fa61c75bce992224545d92e5fbe3b0ff0943f73c87dccb3c"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+          "sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a"
+        }
+      ],
+      "helper_sha256": "3a0fb594488978188a279bded701519b370b40e5b0efeef6e46a672b0bafdc98",
+      "layout_contract": {
+        "compact_brightness_thumb_height_dp": 48,
+        "compact_section_spacing_dp": 4,
+        "compact_spacing_selection": "meomeo_qs_compact_top_spacing_and_section_spacing_resources",
+        "compact_top_spacing_dp": 4,
+        "density_overridden": false,
+        "fixed_footer": true,
+        "font_scale_clamped": false,
+        "interaction_target_floor_dp": 48,
+        "nested_vertical_scroll": false,
+        "pager_clips_to_viewport": true,
+        "pager_content_measurement": "unbounded_vertical_wrap_content",
+        "pager_intrinsic_height_measurement": "pager_local_wrap_content_unbounded_before_minimum",
+        "pager_minimum_tile_height_dp": 72,
+        "renderer_changed": false,
+        "tile_height_components": [
+          "TileContainer",
+          "LargeStaticTile"
+        ],
+        "tile_height_policy": "heightIn_minimum_72dp_intrinsic_content",
+        "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement"
+      },
+      "patch": {
+        "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-v19.patch",
+        "receipt_path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+        "sha256": "535ddb0728214c1254b0d0be929e1c0d646db4b69fbcca3cb4034e91ce56f1f8"
+      },
+      "receipt_archive_suffix": ".legacy-v19.json",
+      "source_files": [
+        {
+          "after_sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d",
+          "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+          "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+        },
+        {
+          "after_sha256": "1fbe1255eb193679fa61c75bce992224545d92e5fbe3b0ff0943f73c87dccb3c",
+          "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+          "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+        },
+        {
+          "after_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2",
+          "before_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+          "blob_sha1": "1d254bff91a38ef492e19193fbbd226d3871fc9e",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt"
+        },
+        {
+          "after_sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a",
+          "before_sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d",
+          "blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b",
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml"
+        }
+      ],
+      "unknown_or_mixed_state": "reject"
+    },
+    "legacy-v2-alpha2": {
+      "full_state_hashes": [
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+          "sha256": "ccd7480d6f507de9fa88da8f8b84e53f64da5f1873bd41e3ec7e5561579fcae4"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+          "sha256": "ee8470351db9fddaac26a8cbef21ba5b086989b0a8f853b7f9740e44114ece8d"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+          "sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d"
+        }
+      ],
+      "patch": {
+        "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-alpha2.patch",
+        "sha256": "a5938a64057fec6eeb6ae0a83e17b368968888471c7201799dadfa11db34cfd5"
+      },
+      "provenance": "GuestOS/systemui/provenance/android-16.0.0_r4-compact-qs-alpha2.json",
+      "receipt_archive_suffix": ".legacy-v2.json",
+      "reverse": "git-apply-reverse-check-p3",
+      "source_files": [
+        {
+          "after_sha256": "ccd7480d6f507de9fa88da8f8b84e53f64da5f1873bd41e3ec7e5561579fcae4",
+          "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+          "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+        },
+        {
+          "after_sha256": "ee8470351db9fddaac26a8cbef21ba5b086989b0a8f853b7f9740e44114ece8d",
+          "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+          "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+        }
+      ],
+      "tile_pristine_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e"
+    },
+    "legacy-v3-composed": {
+      "full_state_hashes": [
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+          "sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+          "sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+          "sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d"
+        }
+      ],
+      "helper_sha256": "875e06a3fbb5b5dbd969735791533f05ba75735ad0af1c0c90d83c675c4a9fb6",
+      "layout_contract": {
+        "density_overridden": false,
+        "fixed_footer": true,
+        "font_scale_clamped": false,
+        "interaction_target_floor_dp": 48,
+        "nested_vertical_scroll": false,
+        "pager_clips_to_viewport": true,
+        "pager_content_measurement": "unbounded_vertical_wrap_content",
+        "pager_minimum_tile_height_dp": 72,
+        "renderer_changed": false,
+        "tile_height_components": [
+          "TileContainer",
+          "LargeStaticTile"
+        ],
+        "tile_height_policy": "heightIn_minimum_72dp_intrinsic_content",
+        "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement"
+      },
+      "patch": {
+        "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-v3.patch",
+        "receipt_path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+        "sha256": "fce4538d61bfb9686f7392dc99a2a310bec7b0e46a7d73a2d4393d286c82ab06"
+      },
+      "receipt_archive_suffix": ".legacy-v3.json",
+      "source_files": [
+        {
+          "after_sha256": "6b164a450a030cd10da10e05f49be44c6df0d5d3c011ad1213cb7f578d3de5bc",
+          "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+          "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+        },
+        {
+          "after_sha256": "732199b730adf8b531af8bde3a130fc8e524ebe4d51270c8af06615d53490393",
+          "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+          "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+        },
+        {
+          "after_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2",
+          "before_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+          "blob_sha1": "1d254bff91a38ef492e19193fbbd226d3871fc9e",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt"
+        }
+      ],
+      "unknown_or_mixed_state": "reject"
+    },
+    "legacy-v21": {
+      "composition": {
+        "continuous_corners_tile_contract": {
+          "patch_sha256": "545740e56dee8f97fc6af07a5ee508127184d39df608925617e962327ec078d2",
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "postimage_sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d",
+          "preimage_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        "forward_reverse_fuzz": 0,
+        "required_order": [
+          "volume-panel-accessibility",
+          "compact-qs",
+          "compact-notification-width",
+          "continuous-corners"
+        ],
+        "unknown_or_mixed_state": "reject"
+      },
+      "full_state_hashes": [
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+          "sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+          "sha256": "4b4fbe920cd3cf232802fd20763120c6a9e21f3ce38050d67686d8e0f18d4bfb"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+          "sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a"
+        }
+      ],
+      "helper_sha256": "20e53761c6fc474d46e00105bfa055c69166fd6285c1af9a37a36171a4430b81",
+      "layout_contract": {
+        "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement",
+        "fixed_footer": true,
+        "pager_minimum_tile_height_dp": 72,
+        "pager_content_measurement": "natural_cross_axis_height_in_outer_vertical_scroll",
+        "pager_intrinsic_height_measurement": "horizontal_pager_unbounded_cross_axis_with_natural_delegate",
+        "pager_page_height_policy": "delegate_intrinsic_rows_with_72dp_minimum",
+        "pager_required_height_overrides_viewport": false,
+        "pager_clips_to_viewport": true,
+        "nested_vertical_scroll": false,
+        "tile_height_policy": "heightIn_minimum_72dp_intrinsic_content",
+        "tile_height_components": [
+          "TileContainer",
+          "LargeStaticTile"
+        ],
+        "font_scale_clamped": false,
+        "density_overridden": false,
+        "renderer_changed": false,
+        "interaction_target_floor_dp": 48,
+        "compact_top_spacing_dp": 4,
+        "compact_section_spacing_dp": 4,
+        "compact_brightness_thumb_height_dp": 48,
+        "compact_spacing_selection": "meomeo_qs_compact_top_spacing_and_section_spacing_resources"
+      },
+      "patch": {
+        "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs-v21.patch",
+        "receipt_path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+        "sha256": "2d197d303da3996c648da252cc2d5b479094874a36278c92f1eb4296c204e2c7"
+      },
+      "receipt_archive_suffix": ".legacy-v21.json",
+      "source_files": [
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+          "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+          "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+          "after_sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+          "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+          "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+          "after_sha256": "4b4fbe920cd3cf232802fd20763120c6a9e21f3ce38050d67686d8e0f18d4bfb"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+          "blob_sha1": "1d254bff91a38ef492e19193fbbd226d3871fc9e",
+          "before_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+          "after_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+        },
+        {
+          "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+          "blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b",
+          "before_sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d",
+          "after_sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a"
+        }
+      ],
+      "unknown_or_mixed_state": "reject"
+    }
+  },
+  "qa_evidence": [
+    {
+      "configuration": "1600x900, sw225dp w400dp h225dp, 640dpi, fontScale=1.0, landscape",
+      "observation": "The initial native r4 QS view exposes only about 41dp of the first tile before the fixed footer, so there is no complete 48dp target at this short height; this is motivating pre-fix evidence.",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/release-aosp-cleanup-20261030/native-final-v8-visual-final/dpi-640-quick-settings.png",
+      "sha256": "e3f30aaad814c8339329a53f3768bc455bf4dd4ac5b16fa28400afca5754dabd"
+    },
+    {
+      "configuration": "1600x900, sw225dp w400dp h225dp, 640dpi, fontScale=2.0, landscape",
+      "observation": "The initial native r4 QS view exposes only a partial first tile before the fixed footer and the tile labels clip inside fixed 72dp expressive tiles; this is motivating pre-fix evidence.",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/release-aosp-cleanup-20261030/native-final-v8-visual-final/dpi-640-font-200-quick-settings.png",
+      "sha256": "1ebd1636f61d11f2f9e78def4ff00df664f80119a82b829e97097321e202a56a"
+    },
+    {
+      "configuration": "1600x900, sw225dp w400dp h225dp, 640dpi, fontScale=2.0, landscape",
+      "observation": "Pre-fix capture shows the 144px header and only a 180px visible first Internet tile before the fixed footer; the tile remains clickable in raw bounds but fails the 192px visible target floor.",
+      "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/mumu-improvements-20261030/native-v14-diagnostic-repro-20261031T124000Z-50b31a7/run-900-disk8/aosp-quick-settings-failure.png",
+      "sha256": "07b5402477a7ea884dffc9ddc0ef214e7f81be1aa8e9607b86543ce499f7a182"
+    }
+  ],
+  "runtime_verified": false,
+  "schema": "meomeoplayer.android16-systemui-compact-qs-provenance.v2",
+  "scope": {
+    "adaptive_tile_height": true,
+    "compact_brightness_thumb_height_changed": true,
+    "compact_spacing_changed": true,
+    "density_overridden": false,
+    "font_scale_clamped": false,
+    "interaction_target_changed": false,
+    "renderer_changed": false
+  },
+  "source_evidence": {
+    "access": "read-only source inspection",
+    "captured_utc": "2026-10-29",
+    "checkout": "/srv/meomeoplayer/aosp-android-16",
+    "gitiles_revision_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/"
+  },
+  "source_files": [
+    {
+      "after_sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d",
+      "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+      "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+      "source_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+    },
+    {
+      "after_sha256": "ba192ee35a4cda47c1c51f8c92ae1167d551df3fbfb6f215ff7fc001fe6a4b3c",
+      "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+      "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+      "source_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+    },
+    {
+      "after_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2",
+      "before_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+      "blob_sha1": "1d254bff91a38ef492e19193fbbd226d3871fc9e",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+      "source_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt"
+    },
+    {
+      "after_sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a",
+      "before_sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d",
+      "blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b",
+      "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+      "source_url": "https://android.googlesource.com/platform/frameworks/base/+/45034f0663f960d9ee5fb0a101a4732b71f6e2f4/packages/SystemUI/res/values/dimens.xml"
+    }
+  ]
+}

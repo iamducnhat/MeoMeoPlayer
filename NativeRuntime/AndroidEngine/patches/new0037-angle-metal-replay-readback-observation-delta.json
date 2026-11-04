@@ -1,0 +1,46 @@
+{
+  "base_angle_sha256": "410fc893f6733fa0b13914c9669c075b680baaf22af93a6a75b901eb6aeea308",
+  "base_release_id": "meomeo-final44-gpu0035-angle-metal-final-msl-vertex-diagnostic-candidate-20261022",
+  "behavior": "observational_only_no_rendering_fallback_no_pixel_readback_no_new_wait",
+  "build_receipt_sha256": "c8420a4122341465976cabdfad99b6cd5d7d956993ad3988a7b7e3094cb20357",
+  "build_system_verify_final_log_sha256": "5159779d39c903bbb781e6990e2cebb62d677fef7b844dfa68a4c8136e2e26f3",
+  "changed_files": [
+    {
+      "path": "src/libANGLE/renderer/metal/MeoMeoMetalProbe.h",
+      "sha256": "c91f9e3a007a0793d5b50c63e8d230ea92eb92bdf5fd3de8f4ca37cbee7bb3bd",
+      "size_bytes": 8018
+    },
+    {
+      "path": "src/libANGLE/renderer/metal/mtl_command_buffer.mm",
+      "sha256": "3975157856b67a91225f5d53d32f1ad24ff31fbc1b28c8c33102b84935a51a20",
+      "size_bytes": 95967
+    },
+    {
+      "path": "src/libANGLE/renderer/metal/FrameBufferMtl.mm",
+      "sha256": "4ef8fa76b0374a090bbc2926c9bf1289d771c39f3f0c9325a994295e634b7981",
+      "size_bytes": 73026
+    }
+  ],
+  "derived_angle_sha256": "5eb3c91fdf28263eda89015de437e3d00710febc81936e2e34e7b6823d12ba0e",
+  "diagnostic_caps": {
+    "default_enabled": false,
+    "max_events_per_transaction": 128,
+    "max_transactions": 8
+  },
+  "fixture_receipt_sha256": "f6ca95ca6d27087abc8f00c0f223ade98c08d94883816855c9e715b4afbdbe27",
+  "offline_gates_passed": [
+    "arm64_compile",
+    "system_verify",
+    "rtld_now_dlopen_source",
+    "rtld_now_dlopen_package",
+    "codesign_source",
+    "codesign_package",
+    "fixture_system_verify"
+  ],
+  "package_manifest_sha256_at_delta": "5524308f6a6bc3e785544082dd1463cf38b9d9ae6e250f043e7614dc36aeeb5c",
+  "patch_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0037-angle-metal-replay-readback-observation-20261022/build-new0037-angle-metal-replay-readback-observation.patch",
+  "patch_sha256": "448585935861380dbfac8b55d36a6d7fe0adab2303b689f1a8ff0bddb6a4f260",
+  "release_id": "meomeo-final44-gpu0037-angle-metal-replay-readback-observation-candidate-20261022",
+  "runtime_result": "not_run_by_builder",
+  "schema": "meomeoplayer.android-engine-angle-replay-readback-observation-delta.v1"
+}

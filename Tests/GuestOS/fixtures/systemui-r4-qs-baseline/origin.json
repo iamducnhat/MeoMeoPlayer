@@ -1,0 +1,30 @@
+{
+  "schema": "meomeoplayer.aosp-qs-baseline-fixture.v1",
+  "source_project": "frameworks/base",
+  "revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "tag": "android-16.0.0_r4",
+  "origin": "git show HEAD:path from pinned AOSP frameworks/base; original source license headers preserved",
+  "capture_receipt_sha256": "9d67e6c52baebdd3c02ffe209fa188301a1d7fb40e44463550a12555024a574a",
+  "files": [
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt",
+      "sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+      "git_blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt",
+      "sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+      "git_blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+      "sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+      "git_blob_sha1": "1d254bff91a38ef492e19193fbbd226d3871fc9e"
+    },
+    {
+      "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml",
+      "sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d",
+      "git_blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b"
+    }
+  ]
+}

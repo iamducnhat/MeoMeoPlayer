@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     MeoMeoPlayer rectangular guest display contract.
+
+     The Android framework is the source of truth for the display cutout.  The
+     host must launch this product with the non-device-specific
+     hw.device.name=meomeo_rectangular profile so the emulator does not inject
+     a Pixel device RRO.  These SystemUI values are a defensive product
+     overlay: if a stale Pixel SystemUI overlay survives an AVD migration,
+     SystemUI must not draw a camera-protection mask on a rectangular display.
+
+     Resource names are from android-16.0.0_r4
+     frameworks/base/packages/SystemUI/res/values/config.xml.  Keep the
+     values empty/false; do not replace them with a made-up cutout geometry.
+-->
+<resources>
+    <string name="config_frontBuiltInDisplayCutoutProtection" translatable="false"></string>
+    <string name="config_protectedCameraId" translatable="false"></string>
+    <string name="config_protectedPhysicalCameraId" translatable="false"></string>
+    <string name="config_protectedScreenUniqueId" translatable="false"></string>
+    <string name="config_innerBuiltInDisplayCutoutProtection" translatable="false"></string>
+    <string name="config_protectedInnerCameraId" translatable="false"></string>
+    <string name="config_protectedInnerPhysicalCameraId" translatable="false"></string>
+    <string name="config_protectedInnerScreenUniqueId" translatable="false"></string>
+    <string name="config_cameraProtectionExcludedPackages" translatable="false"></string>
+    <bool name="config_enableDisplayCutoutProtection">false</bool>
+</resources>

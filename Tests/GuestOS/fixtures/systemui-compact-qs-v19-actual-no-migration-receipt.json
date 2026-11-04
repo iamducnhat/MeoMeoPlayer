@@ -1,0 +1,82 @@
+{
+  "aosp_tag": "android-16.0.0_r4",
+  "composition": {
+    "continuous_corners_tile_contract": {
+      "patch_sha256": "545740e56dee8f97fc6af07a5ee508127184d39df608925617e962327ec078d2",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt",
+      "postimage_sha256": "e829368f490dfc1adaa5271f90b5cbaf1274b0b5b6c9f5bbcd806d50946a4c8d",
+      "preimage_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2"
+    },
+    "forward_reverse_fuzz": 0,
+    "required_order": [
+      "volume-panel-accessibility",
+      "compact-qs",
+      "compact-notification-width",
+      "continuous-corners"
+    ],
+    "unknown_or_mixed_state": "reject"
+  },
+  "layout_contract": {
+    "compact_brightness_thumb_height_dp": 48,
+    "compact_section_spacing_dp": 4,
+    "compact_spacing_selection": "meomeo_qs_compact_top_spacing_and_section_spacing_resources",
+    "compact_top_spacing_dp": 4,
+    "density_overridden": false,
+    "fixed_footer": true,
+    "font_scale_clamped": false,
+    "interaction_target_floor_dp": 48,
+    "nested_vertical_scroll": false,
+    "pager_clips_to_viewport": true,
+    "pager_content_measurement": "unbounded_vertical_wrap_content",
+    "pager_intrinsic_height_measurement": "pager_local_wrap_content_unbounded_before_minimum",
+    "pager_minimum_tile_height_dp": 72,
+    "renderer_changed": false,
+    "tile_height_components": [
+      "TileContainer",
+      "LargeStaticTile"
+    ],
+    "tile_height_policy": "heightIn_minimum_72dp_intrinsic_content",
+    "vertical_scroll_owner": "QSFragmentCompose.QuickSettingsElement"
+  },
+  "patch": {
+    "path": "GuestOS/systemui/patches/android-16.0.0_r4-compact-qs.patch",
+    "sha256": "535ddb0728214c1254b0d0be929e1c0d646db4b69fbcca3cb4034e91ce56f1f8"
+  },
+  "runtime_verified": false,
+  "schema": "meomeoplayer.android16-systemui-compact-qs-patch.v1",
+  "source_files": [
+    {
+      "after_sha256": "95d04d049fdc5dc693ec9e9d8e11995e61cbd0bcc1dd5d504f1c438c5a714a7d",
+      "before_sha256": "9bdf9431e3b642141294b8757a415489a08c5209f4d24b781d594d154208ff24",
+      "blob_sha1": "b32d7ad9654f1d9ff0dab9e57871402ea9e0f846",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/composefragment/QSFragmentCompose.kt"
+    },
+    {
+      "after_sha256": "1fbe1255eb193679fa61c75bce992224545d92e5fbe3b0ff0943f73c87dccb3c",
+      "before_sha256": "4e515da296cd5358ca961cace6255ffc1b927b4b1db4b99b023d4a1f478fd245",
+      "blob_sha1": "899cf6bdddefe8ae2874ebbfce2424c517310572",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/PaginatedGridLayout.kt"
+    },
+    {
+      "after_sha256": "4904306d1a76e54d4f06d8aede3d4e51f1b803fed5a968d396dbd91968a090f2",
+      "before_sha256": "f343189ba5aa42cbf39d26723dc386cbccd115ea75c4c536abcad2d07b123e9e",
+      "blob_sha1": "1d254bff91a38ef492e19193fbbd226d3871fc9e",
+      "path": "frameworks/base/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt"
+    },
+    {
+      "after_sha256": "eab0d827c1427cb881c6bde5d938adba734829de7a4788d17b770415b17d851a",
+      "before_sha256": "cf3403d84e5bb30680a60018f10914bb9c047c62de1417435de0de88d58c427d",
+      "blob_sha1": "db7d27110a888627d97a58f4f790062a4185ed8b",
+      "path": "frameworks/base/packages/SystemUI/res/values/dimens.xml"
+    }
+  ],
+  "source_inventory_roles": {
+    "checkout_report": "systemui-compact-qs-patch-report",
+    "exported_report": "systemui-compact-qs-patch-report-export",
+    "helper": "systemui-compact-qs-patch-script",
+    "patch": "systemui-compact-qs-patch"
+  },
+  "source_project": "frameworks/base",
+  "source_project_revision": "45034f0663f960d9ee5fb0a101a4732b71f6e2f4",
+  "status": "already_applied"
+}

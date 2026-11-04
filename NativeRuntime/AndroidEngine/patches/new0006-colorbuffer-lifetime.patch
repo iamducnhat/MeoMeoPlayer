@@ -1,0 +1,572 @@
+--- a/hardware/google/gfxstream/host/common/include/gfxstream/host/global_state.h
++++ b/hardware/google/gfxstream/host/common/include/gfxstream/host/global_state.h
+@@ -66,6 +66,13 @@
+ 
+     virtual void registerVulkanInstance(uint64_t id, std::string_view appName) const {}
+     virtual void unregisterVulkanInstance(uint64_t id) const {}
++
++    // Keep these additions after every original virtual method so existing
++    // host objects compiled against GlobalState retain their vtable slots.
++    // Callers use an owning reference to avoid a second lookup after the
++    // guest closes or reuses the numeric ColorBuffer handle.
++    virtual void invalidateColorBuffer(const IColorBufferRef& colorBuffer) = 0;
++    virtual void flushColorBuffer(const IColorBufferRef& colorBuffer) = 0;
+ };
+ 
+ }  // namespace host
+--- a/hardware/google/gfxstream/host/frame_buffer.cpp
++++ b/hardware/google/gfxstream/host/frame_buffer.cpp
+@@ -561,7 +561,9 @@
+     void unlockGlobalState() override RELEASE(getGlobalLock());
+ 
+     void invalidateColorBuffer(uint32_t colorBufferHandle) override;
++    void invalidateColorBuffer(const IColorBufferRef& colorBuffer) override;
+     void flushColorBuffer(uint32_t colorBufferHandle) override;
++    void flushColorBuffer(const IColorBufferRef& colorBuffer) override;
+     void flushColorBufferFromBytes(uint32_t colorBufferHandle, const void* bytes,
+                                    size_t bytesSize) override;
+     CancelableFuture scheduleAsyncWork(std::function<void()> work,
+@@ -601,9 +603,11 @@
+     int getDisplayActiveConfig();
+ 
+     bool flushColorBufferFromVk(HandleType colorBufferHandle);
++    bool flushColorBufferFromVk(const IColorBufferRef& colorBuffer);
+     bool flushColorBufferFromVkBytes(HandleType colorBufferHandle, const void* bytes,
+                                      size_t bytesSize);
+     bool invalidateColorBufferForVk(HandleType colorBufferHandle);
++    bool invalidateColorBufferForVk(const IColorBufferRef& colorBuffer);
+ 
+     std::optional<BlobDescriptorInfo> exportColorBuffer(HandleType colorBufferHandle);
+     std::optional<BlobDescriptorInfo> exportBuffer(HandleType bufferHandle);
+@@ -862,6 +866,12 @@
+     FBNativeWindowType m_nativeWindow = 0;
+ 
+     std::unordered_map<HandleType, ReferenceCountedColorBuffer> m_colorbuffers;
++    // A guest close can remove the active handle while a recorded Vulkan or
++    // legacy GL operation still owns the ColorBuffer.  Keep only a weak
++    // generation bridge here; the actual lifetime is held by the Vulkan
++    // object's IColorBufferRef.  New creation of the same handle removes the
++    // old bridge, so reuse always resolves to the active generation.
++    std::unordered_map<HandleType, std::weak_ptr<ColorBuffer>> m_retiredColorbuffers;
+     BufferMap m_buffers;
+ 
+     // A collection of color buffers that were closed without any usages
+@@ -1569,6 +1579,7 @@
+     {
+         AutoLock lock(m_colorBufferMapLock);
+         m_colorbuffers.clear();
++        m_retiredColorbuffers.clear();
+     }
+     m_colorBufferDelayedCloseList.clear();
+ 
+@@ -2097,6 +2108,9 @@
+     }
+ 
+     assert(m_colorbuffers.count(handle) == 0);
++    // A reused guest handle starts a new generation.  Do not let a previous
++    // closed generation remain visible through the weak legacy-GL bridge.
++    m_retiredColorbuffers.erase(handle);
+     // When guest feature flag RefCountPipe is on, no reference counting is
+     // needed. We only memoize the mapping from handle to ColorBuffer.
+     // Explicitly set refcount to 1 to avoid the colorbuffer being added to
+@@ -2263,6 +2277,7 @@
+         if (--c->second.refcount == 0) {
+             if (forced) {
+                 eraseDelayedCloseColorBufferLocked(c->first, c->second.closedTs);
++                m_retiredColorbuffers[c->first] = c->second.cb;
+                 m_colorbuffers.erase(c);
+                 deleted = true;
+             } else {
+@@ -2307,6 +2322,7 @@
+             AutoLock colorBufferMapLock(m_colorBufferMapLock);
+             const auto& cb = m_colorbuffers.find(it->cbHandle);
+             if (cb != m_colorbuffers.end()) {
++                m_retiredColorbuffers[cb->first] = cb->second.cb;
+                 m_colorbuffers.erase(cb);
+             }
+         }
+@@ -3056,7 +3072,8 @@
+     if (it != m_colorbuffers.end()) {
+         it->second.refcount -= 1;
+         if (it->second.refcount == 0) {
+-            m_colorbuffers.erase(p_colorbuffer);
++            m_retiredColorbuffers[p_colorbuffer] = it->second.cb;
++            m_colorbuffers.erase(it);
+             return true;
+         }
+     }
+@@ -3366,6 +3383,7 @@
+                 }
+ #endif
+                 m_colorbuffers.clear();
++                m_retiredColorbuffers.clear();
+                 cleanupComplete = true;
+             }
+         }
+@@ -3429,6 +3447,7 @@
+                 GFXSTREAM_ERROR("warning: on load, stale colorbuffers: %zu", m_colorbuffers.size());
+                 m_colorbuffers.clear();
+             }
++            m_retiredColorbuffers.clear();
+         }
+ #if GFXSTREAM_ENABLE_HOST_GLES
+         if (m_emulationGl) {
+@@ -3640,10 +3659,24 @@
+ IColorBufferRef FrameBuffer::Impl::findColorBuffer(HandleType p_colorbuffer) {
+     AutoLock colorBufferMapLock(m_colorBufferMapLock);
+     auto it = m_colorbuffers.find(p_colorbuffer);
+-    if (it == m_colorbuffers.end()) {
++    if (it != m_colorbuffers.end()) {
++        return std::dynamic_pointer_cast<ColorBuffer>(it->second.cb);
++    }
++
++    // The active handle map may be erased by an immediate guest close while a
++    // Vulkan object still owns the ColorBuffer.  A weak retired entry lets a
++    // legacy GL handle-only command use that same live generation.  The
++    // Vulkan submit path uses its strong IColorBufferRef directly and does not
++    // rely on this bridge.
++    auto retired = m_retiredColorbuffers.find(p_colorbuffer);
++    if (retired == m_retiredColorbuffers.end()) {
+         return nullptr;
+     }
+-    return std::dynamic_pointer_cast<ColorBuffer>(it->second.cb);
++    auto colorBuffer = retired->second.lock();
++    if (!colorBuffer) {
++        m_retiredColorbuffers.erase(retired);
++    }
++    return colorBuffer;
+ }
+ 
+ void FrameBuffer::Impl::openColorBufferByWindow(uint32_t colorBufferHandle) {
+@@ -3706,8 +3739,16 @@
+     invalidateColorBufferForVk(colorBufferHandle);
+ }
+ 
++void FrameBuffer::Impl::invalidateColorBuffer(const IColorBufferRef& colorBuffer) {
++    invalidateColorBufferForVk(colorBuffer);
++}
++
+ void FrameBuffer::Impl::flushColorBuffer(uint32_t colorBufferHandle) {
+     flushColorBufferFromVk(colorBufferHandle);
++}
++
++void FrameBuffer::Impl::flushColorBuffer(const IColorBufferRef& colorBuffer) {
++    flushColorBufferFromVk(colorBuffer);
+ }
+ 
+ void FrameBuffer::Impl::flushColorBufferFromBytes(uint32_t colorBufferHandle, const void* bytes,
+@@ -3926,6 +3967,15 @@
+     return colorBuffer->flushFromVk();
+ }
+ 
++bool FrameBuffer::Impl::flushColorBufferFromVk(const IColorBufferRef& colorBuffer) {
++    AutoLock mutex(m_lock);
++    if (!colorBuffer) {
++        GFXSTREAM_ERROR("%s: cannot flush an unpinned ColorBuffer", __func__);
++        return false;
++    }
++    return colorBuffer->flushFromBackend(Backend::VK);
++}
++
+ bool FrameBuffer::Impl::flushColorBufferFromVkBytes(HandleType colorBufferHandle, const void* bytes,
+                                                     size_t bytesSize) {
+     AutoLock mutex(m_lock);
+@@ -3949,6 +3999,18 @@
+     auto colorBuffer = findColorBuffer(colorBufferHandle);
+     if (!colorBuffer) {
+         GFXSTREAM_ERROR("Failed to find ColorBuffer: %d", colorBufferHandle);
++        return false;
++    }
++    return colorBuffer->invalidateForBackend(Backend::VK);
++}
++
++bool FrameBuffer::Impl::invalidateColorBufferForVk(const IColorBufferRef& colorBuffer) {
++    // It reads contents from GL, which requires a context lock.  The caller
++    // supplies the owning reference, so this path intentionally performs no
++    // numeric-handle lookup.
++    AutoLock mutex(m_lock);
++    if (!colorBuffer) {
++        GFXSTREAM_ERROR("%s: cannot invalidate an unpinned ColorBuffer", __func__);
+         return false;
+     }
+     return colorBuffer->invalidateForBackend(Backend::VK);
+--- a/hardware/google/gfxstream/host/frame_buffer_unittest.cpp
++++ b/hardware/google/gfxstream/host/frame_buffer_unittest.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include "frame_buffer.h"
+ 
++#include <chrono>
+ #include <memory>
+ #include <thread>
+ 
+@@ -27,6 +28,7 @@
+ #include "gfxstream/host/features.h"
+ #include "gfxstream/host/file_stream.h"
+ #include "gfxstream/host/gfxstream_format.h"
++#include "gfxstream/host/global_state.h"
+ #include "gfxstream/host/mem_stream.h"
+ #include "gfxstream/host/testing/GLSnapshotTesting.h"
+ #include "gfxstream/host/testing/GLTestUtils.h"
+@@ -173,6 +175,62 @@
+     mFb->closeColorBuffer(handle);
+ }
+ 
++// A guest resource can be closed after a Vulkan command has recorded it but
++// before the queue submission has retired.  The old object must stay alive
++// through its owning IColorBufferRef, and a later reuse of the numeric guest
++// handle must resolve to a new generation rather than redirecting the old use.
++TEST_F(FrameBufferTest, RetainsColorBufferReferenceAcrossCloseAndHandleReuse) {
++    constexpr HandleType kReusedHandle = 0x5f00;
++
++    ASSERT_TRUE(mFb->createColorBufferWithResourceHandle(
++        mWidth, mHeight, GfxstreamFormat::R8G8B8A8_UNORM, kReusedHandle));
++    ASSERT_EQ(0, mFb->openColorBuffer(kReusedHandle));
++
++    IColorBufferRef recordedRef = mFb->findColorBuffer(kReusedHandle);
++    ASSERT_NE(nullptr, recordedRef);
++    EXPECT_EQ(kReusedHandle, recordedRef->getHndl());
++
++    // Drop the guest-side references.  The delayed close path models the
++    // normal guest close, while recordedRef models the in-flight Vulkan use.
++    mFb->closeColorBuffer(kReusedHandle);
++    mFb->closeColorBuffer(kReusedHandle);
++    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
++
++    // Any later close performs the normal delayed-close sweep.  Keep this
++    // temporary object separate from the handle under test.
++    HandleType sweepHandle =
++        mFb->createColorBuffer(mWidth, mHeight, GfxstreamFormat::R8G8B8A8_UNORM);
++    ASSERT_NE((HandleType)0, sweepHandle);
++    ASSERT_EQ(0, mFb->openColorBuffer(sweepHandle));
++    mFb->closeColorBuffer(sweepHandle);
++    mFb->closeColorBuffer(sweepHandle);
++
++    IColorBufferRef retiredLookup = mFb->findColorBuffer(kReusedHandle);
++    ASSERT_NE(nullptr, retiredLookup);
++    EXPECT_EQ(recordedRef.get(), retiredLookup.get());
++
++    // Exercise the new owning-reference operations after the active handle
++    // map has retired the guest generation.
++    mFb->getGlobalState()->invalidateColorBuffer(recordedRef);
++    mFb->getGlobalState()->flushColorBuffer(recordedRef);
++
++    ASSERT_TRUE(mFb->createColorBufferWithResourceHandle(
++        mWidth, mHeight, GfxstreamFormat::R8G8B8A8_UNORM, kReusedHandle));
++    IColorBufferRef replacementRef = mFb->findColorBuffer(kReusedHandle);
++    ASSERT_NE(nullptr, replacementRef);
++    EXPECT_NE(recordedRef.get(), replacementRef.get());
++    EXPECT_EQ(kReusedHandle, replacementRef->getHndl());
++
++    // The same numeric handle now names the new generation, while the old
++    // reference remains usable until the recorded work releases it.
++    mFb->getGlobalState()->invalidateColorBuffer(replacementRef);
++    mFb->getGlobalState()->flushColorBuffer(replacementRef);
++
++    ASSERT_EQ(0, mFb->openColorBuffer(kReusedHandle));
++    mFb->closeColorBuffer(kReusedHandle);
++    mFb->closeColorBuffer(kReusedHandle);
++}
++
+ // Tests that the color buffer can be update with a test pattern and that
+ // the test pattern can be read back from the color buffer.
+ TEST_F(FrameBufferTest, CreateOpenUpdateCloseColorBuffer) {
+--- a/hardware/google/gfxstream/host/vulkan/vk_decoder_global_state.cpp
++++ b/hardware/google/gfxstream/host/vulkan/vk_decoder_global_state.cpp
+@@ -123,6 +123,23 @@
+                                 const char* typeName) {
+     if (vkObjectMap.find(newEntry) != vkObjectMap.end()) {
+         GFXSTREAM_ERROR("Found duplicate in %s (%p)!", typeName, newEntry);
++    }
++}
++
++// De-duplicate by the owning object, not by the guest handle.  A guest handle
++// may be reused while an older ColorBuffer is still pinned by a recorded
++// command, so handle-only de-duplication could redirect an in-flight use.
++void appendColorBufferUse(std::vector<ColorBufferUse>* uses, HandleType handle,
++                          const IColorBufferRef& ref) {
++    if (!ref) {
++        return;
++    }
++    const auto found = std::find_if(uses->begin(), uses->end(),
++                                    [&ref](const ColorBufferUse& use) {
++                                        return use.ref.get() == ref.get();
++                                    });
++    if (found == uses->end()) {
++        uses->push_back(ColorBufferUse{.handle = handle, .ref = ref});
+     }
+ }
+ 
+@@ -3370,6 +3387,7 @@
+         auto* imageInfo = gfxstream::base::find(mImageInfo, image);
+         if (!imageInfo) return VK_ERROR_OUT_OF_HOST_MEMORY;
+         imageInfo->boundColorBuffer = memoryInfo->boundColorBuffer;
++        imageInfo->boundColorBufferRef = memoryInfo->boundColorBufferRef;
+         if (imageInfo->boundColorBuffer) {
+             deviceInfo->debugUtilsHelper.addDebugLabel(image, "ColorBuffer:%d",
+                                                        *imageInfo->boundColorBuffer);
+@@ -3470,6 +3488,7 @@
+                 if (!imageInfo) return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+                 imageInfo->boundColorBuffer = memoryInfo->boundColorBuffer;
++                imageInfo->boundColorBufferRef = memoryInfo->boundColorBufferRef;
+                 if (memoryInfo->boundColorBuffer && deviceInfo->debugUtilsHelper.isEnabled()) {
+                     deviceInfo->debugUtilsHelper.addDebugLabel(
+                         pBindInfos[i].image, "ColorBuffer:%d", *memoryInfo->boundColorBuffer);
+@@ -3530,6 +3549,7 @@
+         imageViewInfo.device = device;
+         imageViewInfo.needEmulatedAlpha = needEmulatedAlpha;
+         imageViewInfo.boundColorBuffer = imageInfo->boundColorBuffer;
++        imageViewInfo.boundColorBufferRef = imageInfo->boundColorBufferRef;
+         if (imageViewInfo.boundColorBuffer) {
+             deviceInfo->debugUtilsHelper.addDebugLabel(*pView, "ColorBuffer:%d",
+                                                        *imageViewInfo.boundColorBuffer);
+@@ -4807,12 +4827,14 @@
+                     entry->descriptorType = descType;
+                     entry->alives.clear();
+                     entry->boundColorBuffer.reset();
++                    entry->boundColorBufferRef.reset();
+                     if (descriptorTypeContainsImage(descType)) {
+                         auto* imageViewInfo =
+                             gfxstream::base::find(mImageViewInfo, entry->imageInfo.imageView);
+                         if (imageViewInfo) {
+                             entry->alives.push_back(imageViewInfo->alive);
+                             entry->boundColorBuffer = imageViewInfo->boundColorBuffer;
++                            entry->boundColorBufferRef = imageViewInfo->boundColorBufferRef;
+                         }
+                     }
+                     if (descriptorTypeContainsSampler(descType)) {
+@@ -5945,6 +5967,16 @@
+                 continue;
+             }
+             HandleType cb = imageInfo->boundColorBuffer.value();
++            if (imageInfo->boundColorBufferRef) {
++                if (getIMBSrcQueueFamilyIndex(pImageMemoryBarriers[i]) == VK_QUEUE_FAMILY_EXTERNAL) {
++                    appendColorBufferUse(&cmdBufferInfo->acquiredColorBufferRefs, cb,
++                                         imageInfo->boundColorBufferRef);
++                }
++                if (getIMBDstQueueFamilyIndex(pImageMemoryBarriers[i]) == VK_QUEUE_FAMILY_EXTERNAL) {
++                    appendColorBufferUse(&cmdBufferInfo->releasedColorBufferRefs, cb,
++                                         imageInfo->boundColorBufferRef);
++                }
++            }
+             if (getIMBSrcQueueFamilyIndex(pImageMemoryBarriers[i]) == VK_QUEUE_FAMILY_EXTERNAL) {
+                 cmdBufferInfo->acquiredColorBuffers.insert(cb);
+             }
+@@ -6333,6 +6365,7 @@
+             vk_find_struct<VkImportColorBufferGOOGLE>(pAllocateInfo);
+         const VkImportBufferGOOGLE* importBufferInfoPtr =
+             vk_find_struct<VkImportBufferGOOGLE>(pAllocateInfo);
++        IColorBufferRef importedColorBufferRef;
+ 
+         const VkCreateBlobGOOGLE* createBlobInfoPtr =
+             vk_find_struct<VkCreateBlobGOOGLE>(pAllocateInfo);
+@@ -6404,9 +6437,19 @@
+             } else {
+                 shouldUseDedicatedAllocInfo &= colorBufferMemoryUsesDedicatedAlloc;
+ 
+-                if (!m_vkEmulation->getFeatures().GuestVulkanOnly.enabled()) {
+-                    m_vkEmulation->getGlobalState()->invalidateColorBuffer(
++                // Pin the host object before touching imported memory.  The
++                // guest may close the resource while this allocation is in
++                // flight; the ref-based invalidate must remain valid even if
++                // the active handle map is erased.
++                importedColorBufferRef =
++                    m_vkEmulation->getGlobalState()->findColorBuffer(
+                         importCbInfoPtr->colorBuffer);
++                if (!importedColorBufferRef) {
++                    GFXSTREAM_ERROR(
++                        "ColorBuffer:%d has allocation metadata but no live host reference",
++                        importCbInfoPtr->colorBuffer);
++                } else if (!m_vkEmulation->getFeatures().GuestVulkanOnly.enabled()) {
++                    m_vkEmulation->getGlobalState()->invalidateColorBuffer(importedColorBufferRef);
+                 }
+ 
+                 bool opaqueFd = true;
+@@ -6870,6 +6913,7 @@
+ 
+         if (importCbInfoPtr) {
+             memoryInfo.boundColorBuffer = importCbInfoPtr->colorBuffer;
++            memoryInfo.boundColorBufferRef = importedColorBufferRef;
+         }
+ 
+         if (!hostVisible) {
+@@ -7793,6 +7837,8 @@
+ 
+         std::unordered_set<HandleType> acquiredColorBuffers;
+         std::unordered_set<HandleType> releasedColorBuffers;
++        std::vector<ColorBufferUse> acquiredColorBufferRefs;
++        std::vector<ColorBufferUse> releasedColorBufferRefs;
+         VkDevice device = VK_NULL_HANDLE;
+         std::mutex* queueMutex = nullptr;
+         PhysicalQueuePendingOps* pendingOps = nullptr;
+@@ -7824,7 +7870,10 @@
+                                         isValid &= !alive.expired();
+                                     }
+                                     if (isValid && write.boundColorBuffer.has_value()) {
+-                                        acquiredColorBuffers.insert(write.boundColorBuffer.value());
++                                        const HandleType cb = write.boundColorBuffer.value();
++                                        acquiredColorBuffers.insert(cb);
++                                        appendColorBufferUse(&acquiredColorBufferRefs, cb,
++                                                             write.boundColorBufferRef);
+                                     }
+                                 }
+                             }
+@@ -7832,6 +7881,12 @@
+ 
+                         acquiredColorBuffers.merge(cmdBufferInfo->acquiredColorBuffers);
+                         releasedColorBuffers.merge(cmdBufferInfo->releasedColorBuffers);
++                        for (const auto& use : cmdBufferInfo->acquiredColorBufferRefs) {
++                            appendColorBufferUse(&acquiredColorBufferRefs, use.handle, use.ref);
++                        }
++                        for (const auto& use : cmdBufferInfo->releasedColorBufferRefs) {
++                            appendColorBufferUse(&releasedColorBufferRefs, use.handle, use.ref);
++                        }
+                         for (const auto& ite : cmdBufferInfo->cbLayouts) {
+                             m_vkEmulation->setColorBufferCurrentLayout(ite.first, ite.second);
+                         }
+@@ -7877,7 +7932,16 @@
+         }
+ 
+         for (HandleType cb : acquiredColorBuffers) {
+-            m_vkEmulation->getGlobalState()->invalidateColorBuffer(cb);
++            const bool hasPinnedReference = std::any_of(
++                acquiredColorBufferRefs.begin(), acquiredColorBufferRefs.end(),
++                [cb](const ColorBufferUse& use) { return use.handle == cb; });
++            if (!hasPinnedReference) {
++                GFXSTREAM_ERROR(
++                    "ColorBuffer:%d was recorded for acquire without an owning reference", cb);
++            }
++        }
++        for (const auto& use : acquiredColorBufferRefs) {
++            m_vkEmulation->getGlobalState()->invalidateColorBuffer(use.ref);
+         }
+ 
+         if (m_vkEmulation->getFeatures().VulkanDisableCoherentMemoryAndEmulate.enabled()) {
+@@ -8046,7 +8110,17 @@
+                                     string_VkResult(result), result);
+                 } else {
+                     for (HandleType cb : releasedColorBuffers) {
+-                        m_vkEmulation->getGlobalState()->flushColorBuffer(cb);
++                        const bool hasPinnedReference = std::any_of(
++                            releasedColorBufferRefs.begin(), releasedColorBufferRefs.end(),
++                            [cb](const ColorBufferUse& use) { return use.handle == cb; });
++                        if (!hasPinnedReference) {
++                            GFXSTREAM_ERROR(
++                                "ColorBuffer:%d was recorded for release without an owning reference",
++                                cb);
++                        }
++                    }
++                    for (const auto& use : releasedColorBufferRefs) {
++                        m_vkEmulation->getGlobalState()->flushColorBuffer(use.ref);
+                     }
+                 }
+             } else {
+@@ -8875,6 +8949,9 @@
+ 
+         cmdBufferInfo->releasedColorBuffers.insert(fbInfo->attachedColorBuffers.begin(),
+                                                    fbInfo->attachedColorBuffers.end());
++        for (const auto& use : fbInfo->attachedColorBufferRefs) {
++            appendColorBufferUse(&cmdBufferInfo->releasedColorBufferRefs, use.handle, use.ref);
++        }
+         return true;
+     }
+ 
+@@ -9043,8 +9120,12 @@
+             for (uint32_t i = 0; i < pCreateInfo->attachmentCount; i++) {
+                 auto* imageViewInfo = gfxstream::base::find(mImageViewInfo, pCreateInfo->pAttachments[i]);
+                 if (imageViewInfo->boundColorBuffer.has_value()) {
+-                    framebufferInfo.attachedColorBuffers.push_back(
+-                        imageViewInfo->boundColorBuffer.value());
++                    const HandleType handle = imageViewInfo->boundColorBuffer.value();
++                    framebufferInfo.attachedColorBuffers.push_back(handle);
++                    if (imageViewInfo->boundColorBufferRef) {
++                        appendColorBufferUse(&framebufferInfo.attachedColorBufferRefs, handle,
++                                             imageViewInfo->boundColorBufferRef);
++                    }
+                 }
+             }
+         }
+--- a/hardware/google/gfxstream/host/vulkan/vk_decoder_internal_structs.h
++++ b/hardware/google/gfxstream/host/vulkan/vk_decoder_internal_structs.h
+@@ -38,6 +38,7 @@
+ #include "emulated_textures/compressed_image_info.h"
+ #include "gfxstream/common/logging.h"
+ #include "gfxstream/host/handle.h"
++#include "gfxstream/host/color_buffer_interface.h"
+ #include "gfxstream/memory/SharedMemory.h"
+ #include "gfxstream/synchronization/ConditionVariable.h"
+ #include "gfxstream/synchronization/Lock.h"
+@@ -150,6 +151,14 @@
+ struct BoundMemoryRange {
+    VkDeviceSize offset;
+    VkDeviceSize size;
++};
++
++// A ColorBuffer handle is only a name in the guest protocol.  Keep the owning
++// reference next to it whenever a Vulkan object records a use so a guest-side
++// close cannot erase the host object before submit/retirement completes.
++struct ColorBufferUse {
++    HandleType handle = 0;
++    IColorBufferRef ref;
+ };
+ 
+ // We always map the whole size on host.
+@@ -185,6 +194,7 @@
+     std::optional<HandleType> boundBuffer;
+     // ColorBuffer, provided via vkAllocateMemory().
+     std::optional<HandleType> boundColorBuffer;
++    IColorBufferRef boundColorBufferRef;
+     std::unordered_map<VkBuffer, BoundMemoryRange> bufferMemoryRanges;
+ };
+ 
+@@ -362,6 +372,7 @@
+     std::unique_ptr<CompressedImageInfo> compressInfo;
+     // ColorBuffer, provided via vkAllocateMemory().
+     std::optional<HandleType> boundColorBuffer;
++    IColorBufferRef boundColorBufferRef;
+     // TODO: might need to use an array of layouts to represent each sub resource
+     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+     VkDeviceMemory memory = VK_NULL_HANDLE;
+@@ -374,6 +385,7 @@
+ 
+     // Color buffer, provided via vkAllocateMemory().
+     std::optional<HandleType> boundColorBuffer;
++    IColorBufferRef boundColorBufferRef;
+     std::shared_ptr<bool> alive{new bool(true)};
+ };
+ 
+@@ -543,6 +555,7 @@
+         // Weak pointer(s) to detect if all objects on dependency chain are alive.
+         std::vector<std::weak_ptr<bool>> alives;
+         std::optional<HandleType> boundColorBuffer;
++        IColorBufferRef boundColorBufferRef;
+     };
+ 
+     VkDevice device;
+@@ -579,6 +592,7 @@
+ struct FramebufferInfo {
+     VkDevice device;
+     std::vector<HandleType> attachedColorBuffers;
++    std::vector<ColorBufferUse> attachedColorBufferRefs;
+ };
+ 
+ typedef std::function<void()> PreprocessFunc;
+@@ -600,6 +614,8 @@
+     std::vector<uint32_t> dynamicOffsets;
+     std::unordered_set<HandleType> acquiredColorBuffers;
+     std::unordered_set<HandleType> releasedColorBuffers;
++    std::vector<ColorBufferUse> acquiredColorBufferRefs;
++    std::vector<ColorBufferUse> releasedColorBufferRefs;
+     std::unordered_map<HandleType, VkImageLayout> cbLayouts;
+     std::unordered_map<VkImage, VkImageLayout> imageLayouts;
+ 
+@@ -616,6 +632,8 @@
+         dynamicOffsets.clear();
+         acquiredColorBuffers.clear();
+         releasedColorBuffers.clear();
++        acquiredColorBufferRefs.clear();
++        releasedColorBufferRefs.clear();
+         cbLayouts.clear();
+         imageLayouts.clear();
+     }

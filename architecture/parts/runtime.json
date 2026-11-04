@@ -1,0 +1,2941 @@
+{
+  "sources": [
+    {
+      "id": "local_runtime_static",
+      "title": "Read-only static inspection of the installed MuMuPlayer Pro bundle",
+      "url": "research/mumu-inspection/runtime-static.json"
+    },
+    {
+      "id": "local_guest_state",
+      "title": "Read-only state from the selected MuMu Android guest",
+      "url": "research/mumu-inspection/guest-readonly-state.json"
+    },
+    {
+      "id": "android_emulator_acceleration",
+      "title": "Android Emulator acceleration and graphics",
+      "url": "https://developer.android.com/studio/run/emulator-acceleration"
+    },
+    {
+      "id": "android_emulator_cli",
+      "title": "Android Emulator command-line options",
+      "url": "https://developer.android.com/studio/run/emulator-commandline"
+    },
+    {
+      "id": "android_emulator_snapshots",
+      "title": "Android Emulator snapshots",
+      "url": "https://developer.android.com/studio/run/emulator-snapshots"
+    },
+    {
+      "id": "android_emulator_advanced",
+      "title": "Android Emulator advanced usage and limitations",
+      "url": "https://developer.android.com/studio/run/advanced-emulator-usage"
+    },
+    {
+      "id": "aosp_qemu",
+      "title": "AOSP Android QEMU source and supported host targets",
+      "url": "https://android.googlesource.com/platform/external/qemu/+/emu-dev/"
+    },
+    {
+      "id": "aosp_emulator_grpc",
+      "title": "AOSP Android Emulator gRPC control API",
+      "url": "https://android.googlesource.com/platform/external/qemu/+/0ad64c577d2304561b8dab72ab38d535a4c061a9/android/android-grpc/docs/"
+    },
+    {
+      "id": "apple_hypervisor",
+      "title": "Apple Hypervisor framework",
+      "url": "https://developer.apple.com/documentation/Hypervisor"
+    },
+    {
+      "id": "apple_hv_vm_map",
+      "title": "Apple hv_vm_map memory mapping API",
+      "url": "https://developer.apple.com/documentation/hypervisor/hv_vm_map%28_%3A_%3A_%3A_%3A%29"
+    },
+    {
+      "id": "apple_virtualization",
+      "title": "Apple Virtualization framework",
+      "url": "https://developer.apple.com/documentation/virtualization"
+    },
+    {
+      "id": "apple_virtualization_graphics",
+      "title": "Apple Virtualization graphics and Virtio scanout",
+      "url": "https://developer.apple.com/documentation/virtualization/graphics"
+    },
+    {
+      "id": "android_16kb",
+      "title": "AOSP 16 KB page-size support",
+      "url": "https://source.android.com/docs/core/architecture/16kb-page-size/16kb"
+    },
+    {
+      "id": "android_page_sizes",
+      "title": "Android app compatibility with 16 KB page sizes",
+      "url": "https://developer.android.com/guide/practices/page-sizes"
+    },
+    {
+      "id": "android_abis",
+      "title": "Android NDK ABI management",
+      "url": "https://developer.android.com/ndk/guides/abis"
+    },
+    {
+      "id": "android_selinux",
+      "title": "Android SELinux mandatory access control",
+      "url": "https://source.android.com/docs/security/features/selinux"
+    },
+    {
+      "id": "linux_process_vm_readv",
+      "title": "Linux process_vm_readv access semantics",
+      "url": "https://man7.org/linux/man-pages/man2/process_vm_readv.2.html"
+    },
+    {
+      "id": "android_compatibility",
+      "title": "Android compatibility program",
+      "url": "https://source.android.com/docs/compatibility/overview"
+    },
+    {
+      "id": "play_integrity",
+      "title": "Play Integrity verdicts (read-only external observation)",
+      "url": "https://developer.android.com/google/play/integrity/verdicts"
+    },
+    {
+      "id": "key_attestation",
+      "title": "Android key and hardware attestation",
+      "url": "https://developer.android.com/privacy-and-security/security-key-attestation"
+    },
+    {
+      "id": "android_sdk_terms",
+      "title": "Android SDK Terms and Conditions",
+      "url": "https://developer.android.com/studio/terms"
+    },
+    {
+      "id": "android_avd",
+      "title": "Android Virtual Device management",
+      "url": "https://developer.android.com/studio/run/managing-avds"
+    },
+    {
+      "id": "android_vulkan",
+      "title": "Android Vulkan implementation requirements",
+      "url": "https://source.android.com/docs/core/graphics/implement-vulkan"
+    },
+    {
+      "id": "gfxstream",
+      "title": "AOSP gfxstream graphics virtualization component",
+      "url": "https://android.googlesource.com/platform/hardware/google/gfxstream/+/refs/heads/main/README.md"
+    },
+    {
+      "id": "angle",
+      "title": "Google ANGLE graphics translation project",
+      "url": "https://github.com/google/angle"
+    },
+    {
+      "id": "mumu_developer",
+      "title": "MuMu macOS developer support and device configuration",
+      "url": "https://www.mumuplayer.com/help/mac/developer-support-function.html"
+    },
+    {
+      "id": "mumu_cert",
+      "title": "MuMu macOS proxy certificate and packet capture",
+      "url": "https://www.mumuplayer.com/help/mac/certificates-and-packet-capture.html"
+    },
+    {
+      "id": "mumu_abi",
+      "title": "MuMu macOS 32-bit application limitation",
+      "url": "https://www.mumuplayer.com/help/mac/install-32-bit-apps.html"
+    },
+    {
+      "id": "mumu_multi",
+      "title": "MuMu macOS multi-instance support",
+      "url": "https://www.mumuplayer.com/help/mac/multi-instance.html"
+    },
+    {
+      "id": "mumu_files",
+      "title": "MuMu macOS host and guest file transfer",
+      "url": "https://www.mumuplayer.com/help/mac/transfer-files.html"
+    },
+    {
+      "id": "mumu_storage",
+      "title": "MuMu macOS storage directory and device package management",
+      "url": "https://www.mumuplayer.com/help/mac/customize-your-device-storage-directory.html"
+    },
+    {
+      "id": "qemu_images",
+      "title": "QEMU system image and qcow2 documentation",
+      "url": "https://www.qemu.org/docs/master/system/images.html"
+    }
+  ],
+  "structures": [
+    {
+      "id": "S01",
+      "key": "mac_shell",
+      "name_vi": "Vỏ ứng dụng macOS",
+      "purpose_vi": "Cung cấp cửa sổ, profile editor, key mapping, renderer surface, permission UX và diagnostics; chỉ gọi control plane qua IPC, không tự sở hữu trạng thái VM hoặc đọc trực tiếp guest memory.",
+      "status": "design_only",
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "BootPlan",
+        "SessionIdentity",
+        "DeviceProfile",
+        "IdentityBundle",
+        "IdentityBundleRef",
+        "S21.GoogleTrustObservation"
+      ],
+      "modules": [
+        {
+          "name": "AppShellApp",
+          "side": "host",
+          "proposed_path": "Sources/MacShell/AppShellApp.swift",
+          "responsibility_vi": "Khởi tạo NSApplication/SwiftUI scene, kiểm tra entitlement và mở control socket; path là đề xuất, chưa có implementation."
+        },
+        {
+          "name": "InstanceWindowController",
+          "side": "host",
+          "proposed_path": "Sources/MacShell/InstanceWindowController.swift",
+          "responsibility_vi": "Một cửa sổ cho một instance_id, gắn renderer surface, xử lý focus, resize, rotation và đóng cửa sổ."
+        },
+        {
+          "name": "ProfileEditor",
+          "side": "host",
+          "proposed_path": "Sources/MacShell/ProfileEditor.swift",
+          "responsibility_vi": "Chỉnh InstanceSpec.configuration/profile_refs và S10 DeviceProfile qua schema của control plane; chặn trường chỉ được đổi khi stopped hoặc reboot_required."
+        },
+        {
+          "name": "InputCaptureBridge",
+          "side": "host",
+          "proposed_path": "Sources/MacShell/InputCaptureBridge.swift",
+          "responsibility_vi": "Chuyển keyboard, mouse, multitouch, gamepad, trackpad và rotation thành InputEvent có timestamp và instance_id."
+        },
+        {
+          "name": "RendererSurfaceHost",
+          "side": "host",
+          "proposed_path": "Sources/MacShell/RendererSurfaceHost.swift",
+          "responsibility_vi": "Quản lý IOSurface/Metal hoặc surface adapter do runtime trả về; không tự quyết định guest GPU backend."
+        },
+        {
+          "name": "PermissionAndDiagnosticsView",
+          "side": "host",
+          "proposed_path": "Sources/MacShell/PermissionAndDiagnosticsView.swift",
+          "responsibility_vi": "Hiển thị hypervisor/camera/microphone/location status, guest probe, identity status và log với nhãn observed/design_only."
+        }
+      ],
+      "records": [
+        {
+          "name": "ShellSessionViewState",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "control-plane event",
+              "mutability": "immutable",
+              "constraints_vi": "Không lấy display_name làm key."
+            },
+            {
+              "name": "window_frame",
+              "type": "object(x,y,width,height)",
+              "origin": "AppKit",
+              "mutability": "live",
+              "constraints_vi": "UI-only, không thay đổi guest resolution."
+            },
+            {
+              "name": "focused",
+              "type": "boolean",
+              "origin": "AppKit",
+              "mutability": "live",
+              "constraints_vi": "Dùng để chuyển input/background FPS policy."
+            },
+            {
+              "name": "renderer_surface_status",
+              "type": "enum(detached|attached|failed)",
+              "origin": "RendererSurfaceHost",
+              "mutability": "derived",
+              "constraints_vi": "Không dùng status này để khẳng định Vulkan backend."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int|null",
+              "origin": "control-plane event",
+              "mutability": "derived",
+              "constraints_vi": "Renderer/input attachment bị invalid khi epoch đổi."
+            },
+            {
+              "name": "config_revision",
+              "type": "int|null",
+              "origin": "SessionIdentity/ControlEvent",
+              "mutability": "derived",
+              "constraints_vi": "Surface/input attachment stale khi active revision/epoch không còn khớp."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "CreateInstance",
+          "direction": "S01 -> S02",
+          "request": "InstanceSpec mang desired_revision; identity fields dùng IdentityBundle graph reference/request hoặc policy generated.",
+          "response": "instance_id, accepted InstanceSpec, desired_revision=1, active_revision=null và storage status.",
+          "errors": "invalid UUID/name; image/profile mismatch; identity collision; storage unavailable; unsupported page size.",
+          "side_effects_vi": "Tạo record host và instance root qua S07; chưa launch VM và chưa apply guest identity."
+        },
+        {
+          "name": "PatchInstanceConfig",
+          "direction": "S01 -> S02",
+          "request": "instance_id, expected_active_revision (CAS), JSON patch giới hạn theo mutability.",
+          "response": "accepted desired_revision, current active_revision, ResolvedConfig, ChangeSet result=active|pending|rejected; active_revision chỉ tăng sau live acknowledgement.",
+          "errors": "404 instance not found; 409 expected_active_revision conflict hoặc plan changed; 422 invalid setting/ABI/page-size/backend; 423 field requires stopped/reboot; 424 live ApplyConfigRevisionAck failed/partial; 503 config resolver/catalog unavailable.",
+          "side_effects_vi": "Ghi config history; live field dispatch ApplyConfigRevisionAck; field stopped_only/reboot_required ở pending; patch bị reject không mutate guest."
+        },
+        {
+          "name": "StartInstance",
+          "direction": "S01 -> S02",
+          "request": "instance_id, expected_active_revision, optional attach_window=true.",
+          "response": "SessionIdentity (instance_id, guest boot_id, active config_revision, session_epoch) và renderer surface handle sau khi guest_ready.",
+          "errors": "HVF unavailable; image verify failed; identity apply failed; active config acknowledgement failed; boot timeout; renderer unavailable.",
+          "side_effects_vi": "S03 tăng session_epoch, S04 launch QEMU; guest boot_id chỉ được đọc sau guest probe; UI chỉ attach sau khi cả hai cùng fence."
+        },
+        {
+          "name": "InputEvent",
+          "direction": "S01 -> S02",
+          "request": "SessionIdentity, event_id, event_type, coordinates/key/gamepad payload, monotonic timestamp.",
+          "response": "accepted sequence hoặc rejection reason.",
+          "errors": "stale session_epoch/guest boot_id; surface detached; invalid coordinate; instance not focused.",
+          "side_effects_vi": "Chuyển event qua S03/S04 vào đúng guest; không ghi input vào config."
+        },
+        {
+          "name": "GetIdentityAndTrustView",
+          "direction": "S01 -> S02",
+          "request": "instance_id và optional SessionIdentity.",
+          "response": "IdentityBundle graph/provenance view, S11/S12 effective observations, S21.GoogleTrustObservation read_only.",
+          "errors": "guest probe unavailable; stale session; sensitive field policy denied.",
+          "side_effects_vi": "Chỉ đọc state; không đổi logical_modems[].imei, identity graph provenance hoặc S21 verdict."
+        },
+        {
+          "name": "GetInstanceConfigPlan",
+          "direction": "S01 -> S02",
+          "request": "instance_id, optional desired_revision, active_revision, include_pending=true.",
+          "response": "InstanceSpec.desired_revision, ResolvedConfig.active_revision, pending ChangeSet/apply plan và field mutability.",
+          "errors": "404 instance not found; 409 requested revision unavailable hoặc plan changed; 503 config resolver/catalog unavailable.",
+          "side_effects_vi": "Read-only; không mutate guest, identity, disk hoặc active revision."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Tạo instance từ profile",
+          "steps": [
+            "ProfileEditor chọn InstanceSpec.profile_refs/image setting và DeviceProfile và root/gms/page-size policy.",
+            "S01 gửi CreateInstance tới S02; S02 validate mutability và identity constraints.",
+            "S02 yêu cầu S07 tạo instance root và lưu desired_revision=1; active_revision chưa có.",
+            "S01 nhận instance_id, mở editor; chưa có active session_epoch/guest boot_id và chưa có live guest."
+          ]
+        },
+        {
+          "name_vi": "Start và attach cửa sổ",
+          "steps": [
+            "S01 gửi StartInstance với expected_active_revision.",
+            "S02/S03 resolve BootPlan, S04 launch QEMU/HVF, S05 đọc guest boot_id và probe guest.",
+            "Sau khi instance_id/session_epoch/guest boot_id/config_revision (active ack) khớp, S01 nhận renderer surface handle.",
+            "Input và resize chỉ được gửi khi ShellSessionViewState là attached."
+          ]
+        },
+        {
+          "name_vi": "Hiển thị logical_modem IMEI và trạng thái cert",
+          "steps": [
+            "S01 yêu cầu GetIdentityAndTrustView.",
+            "S02 lấy IdentityBundle graph/provenance view và S05 đọc effective S11/S12/S21 observations.",
+            "UI hiển thị rõ generated/user_supplied, observed và unknown; không hiển thị profile string như Google certification.",
+            "Google verdict chỉ được hiển thị qua S21 read_only observation nếu quan sát được từ guest/app context."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/shell/ui-state.json",
+          "contents_vi": "Window frame, focused state, selected tab và renderer attachment preference; không chứa raw identity seed, guest RAM hoặc QMP state.",
+          "lifecycle_vi": "Tạo sau first open; cập nhật live; xóa cùng UI metadata khi instance bị delete."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/diagnostics/export/{timestamp}.json",
+          "contents_vi": "ResolvedConfig effective/provenance fields, SessionIdentity, probe results và source labels; redact logical_modem IMEI/seed theo policy.",
+          "lifecycle_vi": "Chỉ tạo khi người dùng export; không coi là canonical runtime state."
+        }
+      ],
+      "depends_on": [
+        "S02"
+      ],
+      "failure_modes_vi": [
+        "UI còn hiển thị session cũ sau crash nếu không kiểm tra session_epoch và guest boot_id trước mọi action.",
+        "Người dùng đổi logical_modem IMEI/fingerprint live dù Android property và telephony service chỉ nhận thay đổi sau reboot.",
+        "Gắn renderer surface nhầm instance khi nhiều cửa sổ có cùng model name.",
+        "Hiển thị S21 read-only Google observation hoặc S21 read-only Google verdict như một checkbox có thể chỉnh."
+      ],
+      "acceptance_vi": [
+        "Mỗi cửa sổ được định tuyến bằng instance_id + session_epoch + guest boot_id, không bằng display_name.",
+        "Profile editor từ chối field stopped_only/reboot_required khi guest đang running.",
+        "UI hiển thị riêng host capability, guest effective identity và external trust verdict.",
+        "Không có shell path nào tự đọc guest memory; mọi request đi qua S02 và service sameguest."
+      ],
+      "unknowns_vi": [
+        "Surface embedding API cụ thể của renderer sẽ phụ thuộc backend được chọn; hiện chỉ là contract.",
+        "MacOS entitlement set ngoài hypervisor/camera/microphone/location cần xác định khi triển khai.",
+        "Cách expose Metal surface từ custom renderer chưa được chọn."
+      ],
+      "source_ids": [
+        "local_runtime_static",
+        "android_emulator_cli",
+        "android_emulator_advanced",
+        "mumu_developer",
+        "mumu_cert",
+        "play_integrity"
+      ]
+    },
+    {
+      "id": "S02",
+      "key": "control_plane",
+      "name_vi": "Control plane và API điều khiển",
+      "purpose_vi": "Làm authority cho config revision, identity coordination, lifecycle command, event stream, ADB/memory proxy và permission boundary giữa UI, host runtime và guest.",
+      "status": "design_only",
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "ChangeSet",
+        "AgentEnvelope",
+        "SessionIdentity",
+        "MemoryReadResult",
+        "IdentityBundleRef"
+      ],
+      "modules": [
+        {
+          "name": "ControlServer",
+          "side": "host",
+          "proposed_path": "Sources/ControlPlane/ControlServer.swift",
+          "responsibility_vi": "Serve Unix-domain JSON-RPC/HTTP-like API trên control.sock; xác thực caller là shell/CLI local."
+        },
+        {
+          "name": "CommandRouter",
+          "side": "host",
+          "proposed_path": "Sources/ControlPlane/CommandRouter.swift",
+          "responsibility_vi": "Route method tới ConfigResolver, InstanceLifecycle, IdentityCoordinator, MemoryProxy hoặc Diagnostics."
+        },
+        {
+          "name": "ConfigResolver",
+          "side": "host",
+          "proposed_path": "Sources/ControlPlane/ConfigResolver.swift",
+          "responsibility_vi": "Merge InstanceSpec, DeviceProfile, host capabilities và image metadata thành ResolvedConfig/BootPlan."
+        },
+        {
+          "name": "IdentityCoordinator",
+          "side": "host",
+          "proposed_path": "Sources/ControlPlane/IdentityCoordinator.swift",
+          "responsibility_vi": "Generate/validate IdentityBundle graph, cấp bundle mới khi clone và không sửa trực tiếp S21 Google trust state."
+        },
+        {
+          "name": "EventJournal",
+          "side": "host",
+          "proposed_path": "Sources/ControlPlane/EventJournal.swift",
+          "responsibility_vi": "Ghi event sequence theo instance_id/session_epoch và guest boot_id để UI và CLI bắt kịp lifecycle."
+        },
+        {
+          "name": "MemoryProxy",
+          "side": "host",
+          "proposed_path": "Sources/ControlPlane/MemoryProxy.swift",
+          "responsibility_vi": "Forward memory request qua ADB/VM channel đến root reader trong cùng guest; reject stale session và redact dumps theo request."
+        }
+      ],
+      "records": [
+        {
+          "name": "ControlRequestEnvelope",
+          "fields": [
+            {
+              "name": "request_id",
+              "type": "UUID",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Unique trong retry window; dùng để de-duplicate mutation."
+            },
+            {
+              "name": "method",
+              "type": "string",
+              "origin": "API schema",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ method allowlist; không nhận raw qemu argv."
+            },
+            {
+              "name": "instance_id",
+              "type": "UUID|null",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Bắt buộc cho instance-scoped method."
+            },
+            {
+              "name": "session_identity",
+              "type": "SessionIdentity|null",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Bắt buộc cho live guest/memory/input request."
+            },
+            {
+              "name": "expected_active_revision",
+              "type": "int|null",
+              "origin": "caller acknowledged ResolvedConfig.active_revision",
+              "mutability": "immutable",
+              "constraints_vi": "CAS cho patch/start; không dùng desired_revision chưa active."
+            },
+            {
+              "name": "payload",
+              "type": "object",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Validate theo method schema trước khi dispatch."
+            },
+            {
+              "name": "config_revision",
+              "type": "int|null",
+              "origin": "caller active acknowledgement",
+              "mutability": "immutable",
+              "constraints_vi": "Revision active mà live input/memory/stream handle đã ack; mismatch bị fence."
+            }
+          ]
+        },
+        {
+          "name": "ControlEvent",
+          "fields": [
+            {
+              "name": "event_id",
+              "type": "UUID",
+              "origin": "EventJournal",
+              "mutability": "immutable",
+              "constraints_vi": "Không reuse."
+            },
+            {
+              "name": "sequence",
+              "type": "int",
+              "origin": "EventJournal",
+              "mutability": "derived",
+              "constraints_vi": "Monotonic per instance_id; session_epoch và guest boot_id ghi trong payload khi có."
+            },
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "request/session",
+              "mutability": "immutable",
+              "constraints_vi": "Dùng để lọc stream."
+            },
+            {
+              "name": "boot_id",
+              "type": "UUID|null",
+              "origin": "SessionIdentity",
+              "mutability": "immutable",
+              "constraints_vi": "Null cho event trước boot."
+            },
+            {
+              "name": "type",
+              "type": "string",
+              "origin": "control plane",
+              "mutability": "immutable",
+              "constraints_vi": "Ví dụ instance.created, boot.ready, guest.probe_failed."
+            },
+            {
+              "name": "payload",
+              "type": "object",
+              "origin": "event producer",
+              "mutability": "immutable",
+              "constraints_vi": "Không chứa raw memory bytes hoặc secrets."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int|null",
+              "origin": "SessionIdentity",
+              "mutability": "immutable",
+              "constraints_vi": "Fence stream/event khỏi start/restore/reattach trước đó; không suy ra từ boot_id."
+            },
+            {
+              "name": "config_revision",
+              "type": "int|null",
+              "origin": "SessionIdentity/ResolvedConfig.active_revision",
+              "mutability": "immutable",
+              "constraints_vi": "Active revision đã được ack trong event; stream consumer không apply event nếu revision/epoch stale."
+            }
+          ]
+        },
+        {
+          "name": "ConfigPatch",
+          "fields": [
+            {
+              "name": "path",
+              "type": "string",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ path trong InstanceSpec/DeviceProfile overlay allowlist."
+            },
+            {
+              "name": "value",
+              "type": "json",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Validate type, range và mutability."
+            },
+            {
+              "name": "requested_by",
+              "type": "enum(shell|cli|migration)",
+              "origin": "local caller",
+              "mutability": "immutable",
+              "constraints_vi": "Không coi CLI local là external trust authority."
+            },
+            {
+              "name": "base_active_revision",
+              "type": "int",
+              "origin": "caller acknowledged ResolvedConfig.active_revision",
+              "mutability": "immutable",
+              "constraints_vi": "CAS base cho patch; server trả active_revision mới sau apply."
+            }
+          ]
+        },
+        {
+          "name": "ApiError",
+          "fields": [
+            {
+              "name": "code",
+              "type": "string",
+              "origin": "control plane",
+              "mutability": "immutable",
+              "constraints_vi": "Stable machine-readable code."
+            },
+            {
+              "name": "message",
+              "type": "string",
+              "origin": "control plane",
+              "mutability": "immutable",
+              "constraints_vi": "Không chứa secret hoặc full argv."
+            },
+            {
+              "name": "retryable",
+              "type": "boolean",
+              "origin": "error classifier",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ true cho transient socket/resource conditions."
+            },
+            {
+              "name": "current_revision",
+              "type": "int|null",
+              "origin": "state store",
+              "mutability": "read_only",
+              "constraints_vi": "Trả khi revision conflict."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "POST /v1/instances",
+          "direction": "S01/CLI -> S02",
+          "request": "InstanceSpec create payload và optional IdentityBundle creation policy.",
+          "response": "201 {instance_id, desired_revision, active_revision=null, state=created}; data root do S07 tạo.",
+          "errors": "409 identity collision; 422 image/profile mismatch; 507 storage unavailable.",
+          "side_effects_vi": "Tạo config record, instance root và identity reservation; không boot."
+        },
+        {
+          "name": "PATCH /v1/instances/{instance_id}/config",
+          "direction": "S01/CLI -> S02",
+          "request": "ControlRequestEnvelope với expected_active_revision (CAS) và ConfigPatch[]",
+          "response": "200 {desired_revision, active_revision, resolved_config, change_set_result=active|pending|rejected}; active_revision chỉ tăng sau guest acknowledgement.",
+          "errors": "404 instance not found; 409 expected_active_revision conflict hoặc plan changed; 422 invalid setting/ABI/page-size/backend; 423 field requires stopped/reboot; 424 live ApplyConfigRevisionAck failed/partial; 503 config resolver/catalog unavailable.",
+          "side_effects_vi": "Append config history; live field gửi ApplyConfigRevisionAck; field stopped_only/reboot_required giữ pending cho tới stop/reboot; reject không mutate guest."
+        },
+        {
+          "name": "POST /v1/instances/{instance_id}/start",
+          "direction": "S01/CLI -> S02 -> S03",
+          "request": "expected_active_revision, optional renderer/input attachments.",
+          "response": "202 request_id; event stream kết thúc bằng SessionIdentity hoặc ApiError.",
+          "errors": "HVF unavailable; image failed; identity apply failed; active config acknowledgement failed; timeout; port collision.",
+          "side_effects_vi": "Tạo boot session và process; không mutate image base."
+        },
+        {
+          "name": "POST /v1/instances/{instance_id}/stop",
+          "direction": "S01/CLI -> S02 -> S03",
+          "request": "SessionIdentity, mode=graceful|force, timeout_ms.",
+          "response": "200 stopped state và last SessionIdentity.",
+          "errors": "stale session_epoch/boot_id; QMP unavailable; process already exited.",
+          "side_effects_vi": "Gửi system_powerdown trước; force kill chỉ sau timeout; ghi event."
+        },
+        {
+          "name": "GET /v1/instances/{instance_id}/identity",
+          "direction": "S01/CLI -> S02 -> S05",
+          "request": "instance_id và optional SessionIdentity.",
+          "response": "IdentityBundle graph/provenance view, GuestIdentityRuntime và S21.GoogleTrustObservation read_only.",
+          "errors": "guest offline; stale session_epoch/boot_id; identity service unavailable.",
+          "side_effects_vi": "Read-only; không apply lại identity."
+        },
+        {
+          "name": "POST /v1/instances/{instance_id}/memory/read",
+          "direction": "CLI -> S02 -> S05 guest reader",
+          "request": "SessionIdentity, pid, address, length, read_mode=bytes|hash, optional dump_policy.",
+          "response": "ReadResult {pid, address, length_requested, length_read, bytes_or_hash, guest_context}.",
+          "errors": "stale session_epoch/boot_id; pid exited; range invalid; SELinux/reader denial; partial read; guest channel lost.",
+          "side_effects_vi": "Không đọc host memory; request đến reader chạy trong cùng guest và có audit event."
+        },
+        {
+          "name": "GET /v1/events",
+          "direction": "S01/CLI <- S02",
+          "request": "instance_id, after_sequence, optional session_epoch/guest boot_id filter.",
+          "response": "Ordered ControlEvent stream.",
+          "errors": "sequence compacted; invalid cursor; socket closed.",
+          "side_effects_vi": "Read-only; không giữ VM alive."
+        },
+        {
+          "name": "GET /v1/instances/{instance_id}/config/plan",
+          "direction": "S01/CLI -> S02",
+          "request": "instance_id, optional desired_revision, active_revision, include_pending=true",
+          "response": "200 {instance_spec.desired_revision, resolved_config.active_revision, pending_changes, apply_plan, field_mutability}.",
+          "errors": "404 instance not found; 409 requested revision unavailable hoặc plan changed; 503 config resolver/catalog unavailable.",
+          "side_effects_vi": "Read-only; không mutate guest, identity, disk hoặc active revision."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Resolve config có revision",
+          "steps": [
+            "Nhận InstanceSpec/ConfigPatch và expected_active_revision.",
+            "Đọc DeviceProfile từ catalog và ImageSet metadata từ S06.",
+            "Probe host page size/HVF capability từ S04.",
+            "Resolve IdentityBundle graph/provenance constraints, disk layout từ S07 và graphics backend.",
+            "Ghi desired revision và ResolvedConfig; active_revision chỉ advance sau ApplyConfigRevisionAck, hoặc trả ApiError."
+          ]
+        },
+        {
+          "name_vi": "Lifecycle request qua event stream",
+          "steps": [
+            "API trả request_id ngay sau validate envelope.",
+            "S03 tăng session_epoch và emit instance.starting; SessionIdentity đầy đủ được chốt sau guest boot_id probe và cả hai revision acknowledgements.",
+            "S04 launch, S05 guest probe; mỗi bước emit event cùng session_epoch và boot_id.",
+            "S02/S03 đối chiếu boot_config_revision với BootPlan và active_config_revision_ack với ResolvedConfig.active_revision.",
+            "ControlServer emit instance.running chỉ sau revision, page size/ABI/root checks đạt."
+          ]
+        },
+        {
+          "name_vi": "Memory read sameguest",
+          "steps": [
+            "Caller gửi instance_id + session_epoch + guest boot_id + pid/address.",
+            "S02 kiểm tra instance running và cả session_epoch/guest boot_id hiện tại.",
+            "S02 forward framed request qua ADB/VM channel đến root memory service trong guest đó.",
+            "S05 trả bytes/hash và guest context; S02 audit metadata, không cache raw bytes mặc định."
+          ]
+        },
+        {
+          "name_vi": "GET/PATCH config plan và live ack",
+          "steps": [
+            "GET /v1/instances/{instance_id}/config/plan trả desired_revision, active_revision và pending ChangeSet; không mutate guest.",
+            "PATCH dùng expected_active_revision như CAS; resolver kiểm tra mutability, ABI, page-size, backend và ghi desired_revision mới.",
+            "Live ChangeSet được gửi qua ApplyConfigRevisionAck; active_revision chỉ advance khi guest trả exact active_config_revision_ack.",
+            "Field stopped_only/reboot_required vẫn pending; lỗi map thống nhất thành 404/409/422/423/424/503 và không advance active_revision.",
+            "Caller re-GET plan sau acknowledgement hoặc rejection để hiển thị active và pending state tách biệt."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/control/control-state.json",
+          "contents_vi": "Known instance IDs, desired_revision, active_revision, lifecycle state, schema version; không lưu vCPU/RAM state.",
+          "lifecycle_vi": "Atomic replace; recovery đọc sau daemon restart và đánh dấu running cũ là unknown cho tới khi probe."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/config/history/{desired_revision}.json",
+          "contents_vi": "InstanceSpec, accepted patches, ResolvedConfig digest và source/origin labels.",
+          "lifecycle_vi": "Append-only; giữ để audit và migration, không sửa in-place."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/control/events/{instance_id}.ndjson",
+          "contents_vi": "ControlEvent đã redact; event không chứa memory dump, raw modem identifier hoặc seed.",
+          "lifecycle_vi": "Append trong runtime; rotate theo policy; cursor cũ có thể bị compact."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/control/control.sock",
+          "contents_vi": "Unix socket endpoint, không phải durable data.",
+          "lifecycle_vi": "Tạo khi control plane chạy; unlink khi shutdown/recovery."
+        }
+      ],
+      "depends_on": [
+        "S01",
+        "S03",
+        "S05",
+        "S06",
+        "S07"
+      ],
+      "failure_modes_vi": [
+        "Hai caller cùng patch một revision và một request bị áp dụng hai lần nếu thiếu request_id idempotency.",
+        "Daemon restart nhầm process cũ là running mà không xác minh session_epoch/QMP/guest probe.",
+        "Memory proxy nhận session_epoch cũ hoặc boot_id cũ và đọc nhầm process trong instance restart mới.",
+        "API cho phép raw QEMU argv hoặc arbitrary guest path, làm vỡ boundary profile/allowlist."
+      ],
+      "acceptance_vi": [
+        "Mọi mutation có expected_active_revision và tạo event sequence.",
+        "Start/stop/memory/input request bắt buộc instance_id; live guest request bắt buộc session_epoch và guest boot_id sau guest-ready.",
+        "Control state phục hồi được sau daemon restart mà không khẳng định process còn sống.",
+        "Memory API chứng minh reader endpoint thuộc cùng guest session trước khi forward."
+      ],
+      "unknowns_vi": [
+        "JSON-RPC hay HTTP/2 over UDS là lựa chọn triển khai; contract method/path đã định để tránh phụ thuộc transport.",
+        "CLI authentication trên cùng user session cần chốt thêm nếu hỗ trợ nhiều local users.",
+        "Event retention và dump size limit chưa chọn."
+      ],
+      "source_ids": [
+        "aosp_emulator_grpc",
+        "android_emulator_cli",
+        "local_runtime_static",
+        "linux_process_vm_readv",
+        "android_selinux"
+      ]
+    },
+    {
+      "id": "S03",
+      "key": "instance_lifecycle",
+      "name_vi": "Vòng đời instance và session",
+      "purpose_vi": "Đảm bảo mỗi instance có root storage, process, endpoint, session_epoch/guest boot_id, resource lease và guest reader nhất quán; quản lý create/start/stop/crash/recovery/clone handoff.",
+      "status": "design_only",
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "BootPlan",
+        "IdentityBundleRef",
+        "SessionIdentity",
+        "AgentEnvelope",
+        "ProcessIdentity"
+      ],
+      "modules": [
+        {
+          "name": "InstanceRegistry",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/InstanceRegistry.swift",
+          "responsibility_vi": "Theo dõi state machine của từng instance_id và current SessionIdentity."
+        },
+        {
+          "name": "ResourceAllocator",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/ResourceAllocator.swift",
+          "responsibility_vi": "Reserve CPU/RAM/ADB/QMP/display ports và MAC trước launch."
+        },
+        {
+          "name": "ProcessSupervisor",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/ProcessSupervisor.swift",
+          "responsibility_vi": "Spawn/monitor/terminate QEMU process; giữ PID và exit cause theo session_epoch."
+        },
+        {
+          "name": "GuestReadyHandshake",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/GuestReadyHandshake.swift",
+          "responsibility_vi": "Đợi ADB + root reader + page/ABI probes trong đúng guest, không chỉ đợi QEMU PID."
+        },
+        {
+          "name": "AdbTransportBroker",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/AdbTransportBroker.swift",
+          "responsibility_vi": "Map adb serial/forward/reverse cho instance; không chia sẻ root transport."
+        },
+        {
+          "name": "CrashRecovery",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/CrashRecovery.swift",
+          "responsibility_vi": "Đóng endpoint, đánh dấu session failed, giữ disk overlay để forensic và quyết định restart policy."
+        }
+      ],
+      "records": [
+        {
+          "name": "InstanceState",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "S02 state store",
+              "mutability": "immutable",
+              "constraints_vi": "Key của state record."
+            },
+            {
+              "name": "phase",
+              "type": "enum(created|resolving|starting|booting|guest_ready|running|stopping|stopped|failed|unknown)",
+              "origin": "lifecycle reducer",
+              "mutability": "derived",
+              "constraints_vi": "Chuyển state theo event; không set trực tiếp từ UI."
+            },
+            {
+              "name": "session_identity",
+              "type": "SessionIdentity|null",
+              "origin": "S03",
+              "mutability": "derived",
+              "constraints_vi": "Null khi chưa launch; session_epoch mới sau mỗi host start/restore/reattach; boot_id là guest observation."
+            },
+            {
+              "name": "qemu_pid",
+              "type": "int|null",
+              "origin": "ProcessSupervisor",
+              "mutability": "read_only",
+              "constraints_vi": "PID chỉ có nghĩa trong host process lifetime."
+            },
+            {
+              "name": "adb_serial",
+              "type": "string|null",
+              "origin": "AdbTransportBroker",
+              "mutability": "derived",
+              "constraints_vi": "Không dùng thay session_epoch + guest boot_id để chống stale request."
+            },
+            {
+              "name": "resource_lease_id",
+              "type": "UUID|null",
+              "origin": "ResourceAllocator",
+              "mutability": "derived",
+              "constraints_vi": "Release sau stopped/failed cleanup."
+            },
+            {
+              "name": "last_error_code",
+              "type": "string|null",
+              "origin": "lifecycle reducer",
+              "mutability": "read_only",
+              "constraints_vi": "Không chứa full command line hoặc secret."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int|null",
+              "origin": "S03 host lifecycle generation",
+              "mutability": "derived",
+              "constraints_vi": "Current host epoch; tăng dù guest boot_id hoặc PID/starttime trùng sau restore."
+            },
+            {
+              "name": "active_revision",
+              "type": "int|null",
+              "origin": "ResolvedConfig.active_revision",
+              "mutability": "derived",
+              "constraints_vi": "Revision đang được live session acknowledge; khác desired_revision khi pending."
+            }
+          ]
+        },
+        {
+          "name": "ResourceLease",
+          "fields": [
+            {
+              "name": "lease_id",
+              "type": "UUID",
+              "origin": "ResourceAllocator",
+              "mutability": "create_only",
+              "constraints_vi": "Unique mỗi launch."
+            },
+            {
+              "name": "cpu_count",
+              "type": "int",
+              "origin": "ResolvedConfig.effective_values.machine.vcpu_count",
+              "mutability": "immutable",
+              "constraints_vi": "Không thay đổi trong boot."
+            },
+            {
+              "name": "memory_mib",
+              "type": "int",
+              "origin": "ResolvedConfig.effective_values.machine.guest_memory_mib",
+              "mutability": "immutable",
+              "constraints_vi": "Phải còn trong host capacity."
+            },
+            {
+              "name": "adb_port",
+              "type": "int",
+              "origin": "port allocator",
+              "mutability": "immutable",
+              "constraints_vi": "Không trùng instance khác."
+            },
+            {
+              "name": "qmp_socket_path",
+              "type": "path",
+              "origin": "runtime dir",
+              "mutability": "immutable",
+              "constraints_vi": "Chỉ writable bởi runtime user."
+            },
+            {
+              "name": "mac_address",
+              "type": "mac_address",
+              "origin": "IdentityBundle",
+              "mutability": "immutable",
+              "constraints_vi": "Đồng nhất với guest IdentityBundle/network device."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int",
+              "origin": "S03 host lifecycle generation",
+              "mutability": "immutable",
+              "constraints_vi": "Lease chỉ hợp lệ trong epoch này."
+            }
+          ]
+        },
+        {
+          "name": "GuestCapabilityHandshake",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "guest service request",
+              "mutability": "immutable",
+              "constraints_vi": "Guest trả lại token được inject cho cùng session."
+            },
+            {
+              "name": "boot_id",
+              "type": "UUID",
+              "origin": "guest /proc/sys/kernel/random/boot_id observation",
+              "mutability": "immutable",
+              "constraints_vi": "Guest boot UUID; có thể giữ nguyên sau memory snapshot restore; không thay host session_epoch."
+            },
+            {
+              "name": "guest_root_uid",
+              "type": "int",
+              "origin": "guest probe",
+              "mutability": "read_only",
+              "constraints_vi": "Observed UID 0 chưa đủ; phải kèm SELinux context/policy."
+            },
+            {
+              "name": "guest_selinux",
+              "type": "enum(enforcing|permissive|unknown)",
+              "origin": "guest probe",
+              "mutability": "read_only",
+              "constraints_vi": "Permissive là image policy observation, không phải host security bypass."
+            },
+            {
+              "name": "reader_endpoint",
+              "type": "string",
+              "origin": "guest root service",
+              "mutability": "derived",
+              "constraints_vi": "Endpoint phải được forward vào đúng instance session."
+            },
+            {
+              "name": "guest_page_size",
+              "type": "int",
+              "origin": "guest probe",
+              "mutability": "read_only",
+              "constraints_vi": "So với BootPlan expected."
+            },
+            {
+              "name": "ready",
+              "type": "boolean",
+              "origin": "handshake",
+              "mutability": "derived",
+              "constraints_vi": "Chỉ true sau identity/root/page/ABI probes, boot_config_revision match BootPlan và active_config_revision_ack == ResolvedConfig.active_revision."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int",
+              "origin": "S03 host lifecycle token",
+              "mutability": "immutable",
+              "constraints_vi": "Reader/ADB/display handles phải report epoch cùng handshake."
+            },
+            {
+              "name": "boot_config_revision",
+              "type": "int",
+              "origin": "BootPlan.session.config_revision selected for this boot",
+              "mutability": "immutable",
+              "constraints_vi": "Revision bất biến của boot này; phải match revision được chốt trong BootPlan, không đại diện cho live config ack."
+            },
+            {
+              "name": "active_config_revision_ack",
+              "type": "int|null",
+              "origin": "S02 ApplyConfigRevisionAck -> S03/S05 guest",
+              "mutability": "live",
+              "constraints_vi": "Null cho tới khi guest apply thành công; có thể tăng cho live-only update không reboot; phải bằng ResolvedConfig.active_revision trước khi phát hành SessionIdentity."
+            }
+          ]
+        },
+        {
+          "name": "LifecycleCommand",
+          "fields": [
+            {
+              "name": "command_id",
+              "type": "UUID",
+              "origin": "S02",
+              "mutability": "immutable",
+              "constraints_vi": "Idempotency key."
+            },
+            {
+              "name": "kind",
+              "type": "enum(start|stop|restart|recover)",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Không expose raw process kill tùy ý."
+            },
+            {
+              "name": "session_identity",
+              "type": "SessionIdentity|null",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Stop/restart phải xác định session đang target."
+            },
+            {
+              "name": "timeout_ms",
+              "type": "int",
+              "origin": "caller/policy",
+              "mutability": "immutable",
+              "constraints_vi": "Giới hạn bởi policy."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "ReserveResources",
+          "direction": "S03 -> S03 internal",
+          "request": "ResolvedConfig, instance_id và requested session_epoch.",
+          "response": "ResourceLease.",
+          "errors": "CPU/RAM/port/MAC exhausted; stale lease; duplicate MAC.",
+          "side_effects_vi": "Giữ resource lease; chưa spawn QEMU."
+        },
+        {
+          "name": "PrepareInstanceRoot",
+          "direction": "S03 -> S07",
+          "request": "instance_id, image_set_id, IdentityBundleRef, clone/base policy.",
+          "response": "StorageLayout và writable layer handles.",
+          "errors": "parent missing; COW allocation failed; root locked; identity collision.",
+          "side_effects_vi": "Tạo hoặc mở instance root; không sửa image base."
+        },
+        {
+          "name": "LaunchSession",
+          "direction": "S03 -> S04",
+          "request": "BootPlan, ResourceLease có session_epoch và provisional host launch token; actual SessionIdentity được hoàn thiện sau S05 guest-ready và ApplyConfigRevisionAck.",
+          "response": "qemu_pid, QmpSession keyed by session_epoch, process start event; guest boot_id chưa có.",
+          "errors": "binary/hash denied; HVF unavailable; argv/device validation failure.",
+          "side_effects_vi": "Spawn QEMU; process trở thành owner của live guest state."
+        },
+        {
+          "name": "AwaitGuestReady",
+          "direction": "S03 -> S05",
+          "request": "session_epoch, adb_serial, expected boot_config_revision, expected active_revision, page/ABI/root policy; guest boot_id được đọc từ /proc/sys/kernel/random/boot_id.",
+          "response": "GuestCapabilityHandshake gồm boot_config_revision, active_config_revision_ack và actual guest boot_id.",
+          "errors": "ADB timeout; wrong session_epoch hoặc guest boot_id; boot/active revision ack mismatch; root/reader unavailable; page mismatch; SELinux denial.",
+          "side_effects_vi": "Có thể restart/mark failed; không chấp nhận guest chỉ vì kernel đã chạy hoặc chỉ có boot revision."
+        },
+        {
+          "name": "StopSession",
+          "direction": "S03 -> S04",
+          "request": "SessionIdentity, graceful|force, timeout.",
+          "response": "exit status, disk flush result, stopped state.",
+          "errors": "QMP unavailable; stale session_epoch/boot_id; flush failure; process unresponsive.",
+          "side_effects_vi": "Graceful system_powerdown trước; force path ghi crash marker và giữ overlay."
+        },
+        {
+          "name": "ProxyAdb",
+          "direction": "S03 -> S05",
+          "request": "SessionIdentity, adb command/forward spec.",
+          "response": "ADB stdout/stderr/exit code.",
+          "errors": "serial mismatch; guest offline; command denied; forward conflict.",
+          "side_effects_vi": "Chỉ target guest của session; không tự elevate ngoài image root policy."
+        },
+        {
+          "name": "ApplyConfigRevisionAck",
+          "direction": "S02 -> S03 -> S05 guest",
+          "request": "instance_id, session_epoch, guest boot_id, boot_config_revision, target active_revision và live ChangeSet/ResolvedConfig delta.",
+          "response": "GuestCapabilityHandshake với active_config_revision_ack=target active_revision và per-field apply status.",
+          "errors": "stale session_epoch/boot_id; active revision unavailable hoặc CAS mismatch; field requires stopped/reboot; guest agent/renderer/HAL rejected; timeout/partial apply.",
+          "side_effects_vi": "Chỉ apply live fields; không đổi boot_config_revision hoặc identity; chỉ ghi acknowledgement sau khi toàn bộ live ChangeSet thành công, và fence stale handles bằng session_epoch."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Start một instance",
+          "steps": [
+            "S03 tăng session_epoch và reserve ResourceLease; guest boot_id chưa có.",
+            "S07 chuẩn bị root overlay, shared mounts và disk layer handles.",
+            "S04 tạo BootPlan với session_epoch, boot_config_revision, hvf_options, QMP và ADB endpoints rồi launch QEMU.",
+            "S03 đợi ADB, root reader, identity và page/ABI probe từ S05.",
+            "S02 gửi ApplyConfigRevisionAck với active_revision; ngay cả khi active revision bằng boot revision vẫn cần guest acknowledgement.",
+            "Chỉ khi boot_config_revision và active_config_revision_ack đều khớp kỳ vọng, cùng identity/root/page/ABI probes pass, mới chuyển running và báo renderer/UI."
+          ]
+        },
+        {
+          "name_vi": "Crash recovery",
+          "steps": [
+            "ProcessSupervisor nhận exit của qemu_pid gắn với session_epoch; guest boot_id chỉ là observed metadata.",
+            "S03 đóng QMP/ADB ports và ghi crash marker trong runtime dir.",
+            "State chuyển failed hoặc unknown; không tự restore snapshot khi chưa flush/verify overlay.",
+            "Caller chọn restart; restart tạo session_epoch mới và re-probe sameguest."
+          ]
+        },
+        {
+          "name_vi": "Đảm bảo root và reader là sameguest",
+          "steps": [
+            "Reader service nhận instance_id/session_epoch + guest boot token do init guest inject.",
+            "S03 so token reader với ADB serial và QMP session.",
+            "Memory request bị từ chối nếu reader token không khớp live session.",
+            "Clone/snapshot tạo guest mới phải tạo handshake mới; không reuse reader socket."
+          ]
+        },
+        {
+          "name_vi": "Boot revision và active revision handshake",
+          "steps": [
+            "BootPlan mang boot_config_revision bất biến; S05 trả lại đúng revision đã dùng khi guest boot.",
+            "S02 gửi ApplyConfigRevisionAck theo session_epoch + guest boot_id cho ResolvedConfig.active_revision.",
+            "S05 apply live ChangeSet và trả exact active_config_revision_ack; reject hoặc partial apply giữ ready=false.",
+            "S03 chỉ phát hành SessionIdentity sau khi boot_config_revision match và active_config_revision_ack == ResolvedConfig.active_revision.",
+            "SessionIdentity.config_revision là active acknowledgement; mọi input/memory/stream handle vẫn bị fence bởi session_epoch."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/lifecycle/state.json",
+          "contents_vi": "phase, current active_revision, last session identity, last error và resource release marker.",
+          "lifecycle_vi": "Atomic write sau mỗi transition; running sau daemon crash được mark unknown."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}/",
+          "contents_vi": "QMP socket, ADB endpoint metadata, stdout/stderr, serial log, guest-ready probe và crash marker.",
+          "lifecycle_vi": "Ephemeral theo session_epoch; guest boot_id có thể trùng; giữ logs sau failure, xóa socket sau cleanup."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/lifecycle/leases/{lease_id}.json",
+          "contents_vi": "CPU/RAM/port/MAC lease và owner session_epoch. Guest boot_id lưu trong associated SessionIdentity metadata.",
+          "lifecycle_vi": "Xóa/mark released sau stop; stale lease được quét khi control plane khởi động."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S04",
+        "S05",
+        "S07"
+      ],
+      "failure_modes_vi": [
+        "ADB serial còn online nhưng thuộc session_epoch cũ hoặc guest boot_id cũ, khiến memory reader đọc sai session.",
+        "QEMU chết giữa disk flush làm overlay không consistent; không được tự coi là snapshot hợp lệ.",
+        "Hai instance dùng chung MAC, ADB port hoặc writable disk layer.",
+        "Guest boot xong nhưng root reader/SELinux policy chưa sẵn sàng mà state đã chuyển running."
+      ],
+      "acceptance_vi": [
+        "Mỗi start/restore/reattach tạo session_epoch mới và ResourceLease riêng.",
+        "Start chỉ success khi QEMU, ADB, identity, root reader, ABI và page-size probes cùng pass.",
+        "Stop graceful rồi force path được phân biệt trong state/log.",
+        "Một instance clone có disk root, MAC, identity bundle và reader endpoint riêng.",
+        "GuestCapabilityHandshake.ready chỉ true khi boot_config_revision immutable và active_config_revision_ack live cùng đạt expected revision; SessionIdentity chỉ được phát hành sau điều kiện này."
+      ],
+      "unknowns_vi": [
+        "ADB over TCP versus virtio-serial/UDS là lựa chọn transport; contract yêu cầu sameguest token không đổi.",
+        "Restart policy sau GPU hang cần benchmark thực tế.",
+        "QMP event set phụ thuộc QEMU fork; cần map exact event names khi triển khai."
+      ],
+      "source_ids": [
+        "local_runtime_static",
+        "android_emulator_cli",
+        "android_emulator_snapshots",
+        "aosp_emulator_grpc",
+        "mumu_multi"
+      ]
+    },
+    {
+      "id": "S04",
+      "key": "hvf_runtime",
+      "name_vi": "HVF runtime và QEMU host adapter",
+      "purpose_vi": "Cầu nối host Apple Silicon tới QEMU ARM64 guest: probe entitlement/capability, map memory đúng page alignment, tạo QEMU process, QMP, vmnet và device graph; không tự cung cấp Android framework.",
+      "status": "design_only",
+      "record_refs": [
+        "BootPlan",
+        "SessionIdentity",
+        "AgentEnvelope"
+      ],
+      "modules": [
+        {
+          "name": "HvfCapabilityProbe",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/HVF/HvfCapabilityProbe.swift",
+          "responsibility_vi": "Probe host_arch, host_page_size, hypervisor entitlement, vCPU availability và vmnet status."
+        },
+        {
+          "name": "HvfVmAdapter",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/HVF/HvfVmAdapter.swift",
+          "responsibility_vi": "Thin adapter quanh hv_vm_create/map/protect/unmap và vCPU lifecycle; path là đề xuất."
+        },
+        {
+          "name": "QemuAarch64Launcher",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/QEMU/QemuAarch64Launcher.swift",
+          "responsibility_vi": "Resolve allowlisted binary, kernel/initrd/disks/device args và spawn custom/managed QEMU."
+        },
+        {
+          "name": "MemoryRegionPlanner",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/HVF/MemoryRegionPlanner.swift",
+          "responsibility_vi": "Tạo vùng RAM host address/IPA có alignment theo host page; giữ guest page-size metadata riêng."
+        },
+        {
+          "name": "QmpClient",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/QEMU/QmpClient.swift",
+          "responsibility_vi": "Gửi query/status/system_powerdown/quit và query device inventory; không gửi arbitrary monitor commands từ UI."
+        },
+        {
+          "name": "VmnetNetworkAdapter",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/Network/VmnetNetworkAdapter.swift",
+          "responsibility_vi": "Tùy chọn host network backend; user-mode NAT vẫn là fallback theo ResolvedConfig."
+        },
+        {
+          "name": "VirtualizationFrameworkBoundary",
+          "side": "host",
+          "proposed_path": "Sources/Runtime/Virtualization/VirtualizationFrameworkBoundary.swift",
+          "responsibility_vi": "Ghi rõ target Android path dùng Hypervisor.framework + Android QEMU/device model; Virtualization.framework chỉ là experimental generic macOS/Linux VirtIO path, không tự có Goldfish/Ranchu, Android HAL hoặc Android GPU contract."
+        }
+      ],
+      "records": [
+        {
+          "name": "HvfHostCapabilities",
+          "fields": [
+            {
+              "name": "host_arch",
+              "type": "string",
+              "origin": "sysctl/uname",
+              "mutability": "read_only",
+              "constraints_vi": "Phải là arm64 cho target này."
+            },
+            {
+              "name": "host_page_size_bytes",
+              "type": "int",
+              "origin": "getpagesize/sysctl",
+              "mutability": "read_only",
+              "constraints_vi": "Dùng cho hv_vm_map alignment; không ghi vào guest kernel config."
+            },
+            {
+              "name": "hypervisor_entitlement",
+              "type": "boolean",
+              "origin": "signed host process capability",
+              "mutability": "read_only",
+              "constraints_vi": "Thiếu entitlement thì không launch HVF."
+            },
+            {
+              "name": "hvf_available",
+              "type": "boolean",
+              "origin": "hv_vm_create probe",
+              "mutability": "read_only",
+              "constraints_vi": "Probe có thể fail dù binary link Hypervisor.framework."
+            },
+            {
+              "name": "vmnet_available",
+              "type": "boolean",
+              "origin": "host network probe",
+              "mutability": "read_only",
+              "constraints_vi": "Không dùng làm điều kiện CPU boot nếu chọn user NAT."
+            },
+            {
+              "name": "max_vcpu_policy",
+              "type": "int",
+              "origin": "project policy/host probe",
+              "mutability": "derived",
+              "constraints_vi": "Không hứa bằng số core vật lý."
+            }
+          ]
+        },
+        {
+          "name": "MemoryRegionPlan",
+          "fields": [
+            {
+              "name": "host_address",
+              "type": "opaque_pointer",
+              "origin": "host allocator",
+              "mutability": "derived",
+              "constraints_vi": "Không persist; phải host-page aligned."
+            },
+            {
+              "name": "guest_ipa",
+              "type": "uint64",
+              "origin": "VM layout policy",
+              "mutability": "immutable",
+              "constraints_vi": "IPA aligned theo hv_vm_map requirement."
+            },
+            {
+              "name": "size_bytes",
+              "type": "uint64",
+              "origin": "ResolvedConfig.effective_values.machine.guest_memory_mib",
+              "mutability": "immutable",
+              "constraints_vi": "Bội số host page size và không vượt allocation."
+            },
+            {
+              "name": "host_page_size_bytes",
+              "type": "int",
+              "origin": "HvfHostCapabilities",
+              "mutability": "read_only",
+              "constraints_vi": "Host mapping alignment only."
+            },
+            {
+              "name": "guest_page_size_bytes",
+              "type": "int",
+              "origin": "S06 ImageSet",
+              "mutability": "derived",
+              "constraints_vi": "Có thể 4096 hoặc 16384; không buộc bằng host page."
+            }
+          ]
+        },
+        {
+          "name": "QemuProcessSpec",
+          "fields": [
+            {
+              "name": "binary_path",
+              "type": "path",
+              "origin": "managed runtime allowlist",
+              "mutability": "create_only",
+              "constraints_vi": "Hash phải được verify."
+            },
+            {
+              "name": "argv",
+              "type": "array<string>",
+              "origin": "BootPlan resolver",
+              "mutability": "immutable",
+              "constraints_vi": "Không nhận raw argv từ caller; redact trong logs."
+            },
+            {
+              "name": "environment",
+              "type": "map<string,string>",
+              "origin": "runtime policy",
+              "mutability": "immutable",
+              "constraints_vi": "Không chứa identity seed hoặc tokens."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int",
+              "origin": "S03 host lifecycle generation",
+              "mutability": "immutable",
+              "constraints_vi": "Process spec bị invalid sau host epoch change; PID reuse không đủ để accept."
+            }
+          ]
+        },
+        {
+          "name": "QmpSession",
+          "fields": [
+            {
+              "name": "socket_path",
+              "type": "path",
+              "origin": "S03 runtime dir",
+              "mutability": "create_only",
+              "constraints_vi": "Per session_epoch, mode 0600; guest boot_id được ghi trong associated SessionIdentity sau probe."
+            },
+            {
+              "name": "protocol_version",
+              "type": "string",
+              "origin": "QMP greeting",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi nhận để compatibility check."
+            },
+            {
+              "name": "device_inventory_digest",
+              "type": "sha256",
+              "origin": "query-machines/query-devices",
+              "mutability": "derived",
+              "constraints_vi": "Không coi compiled capability là active device nếu query không thấy."
+            },
+            {
+              "name": "connected",
+              "type": "boolean",
+              "origin": "QmpClient",
+              "mutability": "derived",
+              "constraints_vi": "False sau process exit hoặc socket close."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int",
+              "origin": "S03 host lifecycle generation",
+              "mutability": "immutable",
+              "constraints_vi": "QMP commands phải kèm epoch; PID/socket reuse không đủ để accept."
+            }
+          ]
+        },
+        {
+          "name": "BackendDecision",
+          "fields": [
+            {
+              "name": "selected_backend",
+              "type": "enum(hvf_qemu|virtualization_linux_experimental|none)",
+              "origin": "S04 resolver",
+              "mutability": "derived",
+              "constraints_vi": "Android target chỉ pass với hvf_qemu; VZ generic Linux không được silently dùng thay Android device model."
+            },
+            {
+              "name": "android_device_model",
+              "type": "enum(goldfish_ranchu|custom_virtio|none)",
+              "origin": "BootPlan/device graph",
+              "mutability": "immutable",
+              "constraints_vi": "Phải có Android-compatible device model/HAL contract; VZ graphics scanout đơn thuần không đủ."
+            },
+            {
+              "name": "virtualization_framework_scope",
+              "type": "enum(not_selected|generic_macos_linux_guest)",
+              "origin": "Apple framework capability map",
+              "mutability": "read_only",
+              "constraints_vi": "Apple docs scope VZ cho macOS/Linux VM và VirtIO devices; mọi Android port phải nêu custom guest work."
+            },
+            {
+              "name": "decision_reason",
+              "type": "string",
+              "origin": "resolver diagnostic",
+              "mutability": "derived",
+              "constraints_vi": "Nêu host/guest architecture và feature gaps, không quảng cáo VZ như Android support."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "ProbeHVF",
+          "direction": "S04 -> host",
+          "request": "none hoặc requested_vcpu/memory shape.",
+          "response": "HvfHostCapabilities.",
+          "errors": "missing entitlement; hv_vm_create failure; invalid host arch; vmnet unavailable.",
+          "side_effects_vi": "Tạo/destroy probe VM nếu API cho phép; không tạo durable guest."
+        },
+        {
+          "name": "BuildMemoryRegionPlan",
+          "direction": "S04 -> host",
+          "request": "memory_mib, expected guest page size, host capabilities.",
+          "response": "MemoryRegionPlan.",
+          "errors": "alignment failure; allocation failure; size overflow.",
+          "side_effects_vi": "Allocate host region only for session; release on stop."
+        },
+        {
+          "name": "LaunchQemu",
+          "direction": "S03 -> S04",
+          "request": "BootPlan, ResourceLease có session_epoch và provisional host launch token; guest boot_id được đọc sau guest-ready probe.",
+          "response": "qemu_pid, QmpSession, process-start event.",
+          "errors": "binary hash denied; QEMU arg validation; HVF startup; disk/port open failure.",
+          "side_effects_vi": "Launch live VM; host process owns vCPU/RAM/device state."
+        },
+        {
+          "name": "QmpCommand",
+          "direction": "S03/S02 -> S04",
+          "request": "SessionIdentity and allowlisted QMP method with typed args.",
+          "response": "typed QMP response/event.",
+          "errors": "stale session_epoch/boot_id; QMP not connected; command unsupported; process exited.",
+          "side_effects_vi": "Có thể đổi power state hoặc query device; không mutate image base."
+        },
+        {
+          "name": "StopQemu",
+          "direction": "S03 -> S04",
+          "request": "SessionIdentity, graceful|force.",
+          "response": "process exit and flush status.",
+          "errors": "stale session_epoch/boot_id; QMP timeout; force termination failure.",
+          "side_effects_vi": "Graceful QMP trước; force path có crash marker và không tạo snapshot tự động."
+        },
+        {
+          "name": "CheckBackendEligibility",
+          "direction": "S04 -> S02/S06",
+          "request": "target platform=android, host capabilities, requested device model and graphics contract.",
+          "response": "BackendDecision and hard/soft constraints.",
+          "errors": "no Android device model; VZ-only configuration; missing HVF entitlement; graphics contract unavailable.",
+          "side_effects_vi": "Read-only decision; không tạo VZ VM hoặc thay đổi image."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "HVF + page alignment",
+          "steps": [
+            "Probe host architecture, entitlement và host page size.",
+            "Đọc guest_page_size_expected từ ImageSet; giữ nó như metadata độc lập.",
+            "Allocate host RAM và IPA sao cho hv_vm_map address/size/IPA aligned theo host requirement.",
+            "Boot guest kernel; S05 chạy getconf PAGE_SIZE để xác nhận guest page size thực tế.",
+            "Nếu host mapping align được nhưng guest probe mismatch, fail boot contract thay vì sửa runtime page size."
+          ]
+        },
+        {
+          "name_vi": "QEMU session launch",
+          "steps": [
+            "S03 cung cấp BootPlan đã lock kernel/initrd/disk/device graph.",
+            "QemuAarch64Launcher validate binary hash và typed args.",
+            "QEMU mở QMP, disk layers, network và renderer; S04 trả QmpSession.",
+            "S03/S05 tiếp tục guest-ready handshake; S04 không tự tuyên bố Android ready."
+          ]
+        },
+        {
+          "name_vi": "Phân biệt HVF với Virtualization.framework",
+          "steps": [
+            "Resolver chọn Hypervisor.framework + Android QEMU khi target là Android ARM64 có Goldfish/Ranchu hoặc custom Android device graph.",
+            "Virtualization.framework chỉ được ghi nhận là generic Linux/macOS VirtIO experiment; VZ graphics scanout không được coi là Android gralloc/HWC/Vulkan.",
+            "Nếu caller chỉ có VZ configuration, CheckBackendEligibility trả hard failure cho Android profile thay vì boot một guest thiếu HAL/device model.",
+            "BackendDecision được ghi vào BootPlan diagnostics để reviewer thấy framework và device model đã chọn."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}/qemu-spec.redacted.json",
+          "contents_vi": "Binary hash, typed device summary, page alignment, host capability snapshot và redacted argv digest.",
+          "lifecycle_vi": "Tạo mỗi boot; giữ sau failure; không chứa host pointer hoặc secret."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}/qmp.sock",
+          "contents_vi": "Live QMP socket.",
+          "lifecycle_vi": "Ephemeral; unlink khi QEMU exit, không đưa vào snapshot."
+        }
+      ],
+      "depends_on": [
+        "S03",
+        "S05",
+        "S06",
+        "S07"
+      ],
+      "failure_modes_vi": [
+        "Có Hypervisor.framework linkage nhưng app thiếu com.apple.security.hypervisor entitlement.",
+        "Host address/IPA/size không page-aligned, khiến hv_vm_map fail.",
+        "Hiểu nhầm host 16 KiB thành guest 16 KiB và chọn sai kernel/image.",
+        "QEMU có virtio-gpu/virgl compiled nhưng live device graph không expose device đó.",
+        "QMP socket stale sau crash làm lifecycle điều khiển nhầm process."
+      ],
+      "acceptance_vi": [
+        "HVF probe pass trên target Apple Silicon và fail rõ ràng khi entitlement thiếu.",
+        "MemoryRegionPlan ghi host và guest page size riêng; boot pass với guest 4 KiB và 16 KiB nếu image tương ứng.",
+        "QMP query xác nhận active device graph thay vì dựa vào strings trong binary.",
+        "Stop graceful/force phân biệt và không tự snapshot live host pointers.",
+        "Android profile luôn report selected_backend=hvf_qemu và android_device_model có Android contract; không có fallback im lặng sang Virtualization.framework generic Linux."
+      ],
+      "unknowns_vi": [
+        "Exact QEMU fork/version và renderer transport chưa được chọn; local evidence chỉ quan sát MuMu QEMU 8.0.4/HVF linkage.",
+        "Cách lấy IOSurface/Metal surface từ renderer phụ thuộc custom implementation.",
+        "vmnet entitlement và network topology production cần chốt sau khi chọn user NAT/vmnet.",
+        "Nếu sau này chọn VZ, cần một Android kernel/guest VirtIO port và HAL/device-model integration riêng; Apple docs chưa cung cấp turnkey Android path."
+      ],
+      "source_ids": [
+        "local_runtime_static",
+        "apple_hypervisor",
+        "apple_hv_vm_map",
+        "android_emulator_acceleration",
+        "aosp_qemu",
+        "android_16kb",
+        "android_page_sizes",
+        "gfxstream",
+        "apple_virtualization",
+        "apple_virtualization_graphics"
+      ]
+    },
+    {
+      "id": "S05",
+      "key": "guest_platform",
+      "name_vi": "Android guest platform, identity và sameguest reader",
+      "purpose_vi": "Định nghĩa guest kernel/framework/HAL/device model, profile identity graph (modem/SIM/link identifiers), root policy, privileged memory reader, sensors/input và boundary với Play certification/attestation.",
+      "status": "design_only",
+      "record_refs": [
+        "SessionIdentity",
+        "IdentityBundle",
+        "IdentityBundleRef",
+        "ProcessIdentity",
+        "MemoryReadResult",
+        "IdentifierObservation",
+        "S21.GoogleTrustObservation"
+      ],
+      "modules": [
+        {
+          "name": "GuestPlatformManifest",
+          "side": "guest",
+          "proposed_path": "guest/system/etc/emulator/platform-manifest.json",
+          "responsibility_vi": "Expose API level, ABI, kernel, page size expectation, root mode, device model và supported virtual devices; path là đề xuất."
+        },
+        {
+          "name": "IdentityService",
+          "side": "guest",
+          "proposed_path": "guest/system/core/identityd/",
+          "responsibility_vi": "Apply/read IdentityBundle logical_modems/sim_slots/sim_profiles/links qua Android services/HAL được image kiểm soát; không chỉ sửa ro.* string."
+        },
+        {
+          "name": "RootAdbdPolicy",
+          "side": "guest",
+          "proposed_path": "guest/system/core/root-adbd-policy/",
+          "responsibility_vi": "Build-time/runtime policy cho root adbd và explicit app-facing su nếu image development chọn."
+        },
+        {
+          "name": "GuestRootMemoryService",
+          "side": "guest",
+          "proposed_path": "guest/system/core/emulator-memory-reader/",
+          "responsibility_vi": "Privileged sameguest service enumerate process/maps/read selected process memory, audit request và trả result qua framed local channel."
+        },
+        {
+          "name": "GuestInputSensorBroker",
+          "side": "guest",
+          "proposed_path": "guest/device/emulator/input-sensor-broker/",
+          "responsibility_vi": "Nhận typed input/sensor/location events và feed Android virtual HAL/device model."
+        },
+        {
+          "name": "GuestGraphicsHalContract",
+          "side": "guest",
+          "proposed_path": "guest/device/emulator/graphics/hal-contract/",
+          "responsibility_vi": "Declare expected gralloc/HWC/GLES/Vulkan device contract; active renderer vẫn do S04/host backend probe."
+        },
+        {
+          "name": "TrustBoundaryProbe",
+          "side": "guest",
+          "proposed_path": "guest/system/core/trust-boundary-probe/",
+          "responsibility_vi": "Read-only collect S21 Google/Keystore/Widevine observations; không forge hoặc ghi verdict."
+        }
+      ],
+      "records": [
+        {
+          "name": "GuestPlatformManifest",
+          "fields": [
+            {
+              "name": "api_level",
+              "type": "int",
+              "origin": "guest build",
+              "mutability": "read_only",
+              "constraints_vi": "Khớp system/vendor/product image."
+            },
+            {
+              "name": "release",
+              "type": "string",
+              "origin": "guest build",
+              "mutability": "read_only",
+              "constraints_vi": "Không chỉnh live để giả device khác."
+            },
+            {
+              "name": "kernel_release",
+              "type": "string",
+              "origin": "guest uname",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi nhận runtime, không suy ra host kernel."
+            },
+            {
+              "name": "guest_page_size",
+              "type": "int",
+              "origin": "getconf PAGE_SIZE",
+              "mutability": "read_only",
+              "constraints_vi": "Phải khớp image expected; local observed selected guest là 4096."
+            },
+            {
+              "name": "abilist",
+              "type": "array<string>",
+              "origin": "guest properties/package manager",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ claim ARM32 khi thực sự có 32-bit zygote/libs."
+            },
+            {
+              "name": "selinux_mode",
+              "type": "enum(enforcing|permissive|unknown)",
+              "origin": "getenforce",
+              "mutability": "read_only",
+              "constraints_vi": "Local observed selected guest permissive; design image phải khai báo policy."
+            },
+            {
+              "name": "root_adbd",
+              "type": "boolean",
+              "origin": "ADB shell identity probe",
+              "mutability": "read_only",
+              "constraints_vi": "uid=0 vẫn phải kiểm tra SELinux context/capabilities."
+            },
+            {
+              "name": "gms_package_set",
+              "type": "object",
+              "origin": "package manager probe",
+              "mutability": "read_only",
+              "constraints_vi": "Có package GMS/Play không tự chứng minh S21 Google verdict/certification."
+            }
+          ]
+        },
+        {
+          "name": "GuestIdentityRuntime",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "SessionIdentity instance_id",
+              "mutability": "immutable",
+              "constraints_vi": "Phải khớp S03 session."
+            },
+            {
+              "name": "boot_id",
+              "type": "UUID",
+              "origin": "guest /proc/sys/kernel/random/boot_id observation",
+              "mutability": "immutable",
+              "constraints_vi": "Guest boot UUID; có thể giữ nguyên sau memory snapshot restore; không thay host session_epoch."
+            },
+            {
+              "name": "modem_identity_observation_refs",
+              "type": "IdentifierObservation[]",
+              "origin": "S11 effective modem observation",
+              "mutability": "read_only",
+              "constraints_vi": "Map each observation subject to IdentityBundle.logical_modems[].imei; no imei1/imei2 alias."
+            },
+            {
+              "name": "android_id_observation_refs",
+              "type": "IdentifierObservation[]",
+              "origin": "S12 effective app-scoped observation",
+              "mutability": "read_only",
+              "constraints_vi": "S12 owns Android ID observation; no global AndroidID field in IdentityBundle."
+            },
+            {
+              "name": "hardware_identity_observation_refs",
+              "type": "IdentifierObservation[]",
+              "origin": "S11/S10 effective hardware observation",
+              "mutability": "read_only",
+              "constraints_vi": "Map observation to IdentityBundle.hardware; serial is not a modem/SIM or Google verdict."
+            },
+            {
+              "name": "link_identity_observation_refs",
+              "type": "IdentifierObservation[]",
+              "origin": "S11/S12 effective link observation",
+              "mutability": "read_only",
+              "constraints_vi": "Map observation subject to IdentityBundle.links; do not use a host MAC alias."
+            },
+            {
+              "name": "effective_build_observation",
+              "type": "string|null",
+              "origin": "S10/S06 guest build observation",
+              "mutability": "read_only",
+              "constraints_vi": "Build/profile observation; không phải S21 Google verdict."
+            },
+            {
+              "name": "source_identity_bundle_ref",
+              "type": "IdentityBundleRef",
+              "origin": "IdentityService canonical IdentityBundleRef",
+              "mutability": "read_only",
+              "constraints_vi": "Trace runtime graph observation về canonical IdentityBundleRef; artifact_ref là CompiledArtifactRef của payload đã compile, không nhúng digest descriptor tự tham chiếu."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int",
+              "origin": "S03 host lifecycle token",
+              "mutability": "immutable",
+              "constraints_vi": "Guest observation được bind với host epoch dù boot_id có thể unchanged."
+            }
+          ]
+        },
+        {
+          "name": "RootMemoryServicePolicy",
+          "fields": [
+            {
+              "name": "service_uid",
+              "type": "int",
+              "origin": "guest image build",
+              "mutability": "immutable",
+              "constraints_vi": "Expected privileged UID; không tự cấp thêm quyền live."
+            },
+            {
+              "name": "selinux_domain",
+              "type": "string",
+              "origin": "guest sepolicy",
+              "mutability": "immutable",
+              "constraints_vi": "Phải có allow rules cụ thể cho process enumeration/read."
+            },
+            {
+              "name": "allowed_transport",
+              "type": "enum(adb_forward|virtio_serial|local_socket)",
+              "origin": "image/runtime policy",
+              "mutability": "create_only",
+              "constraints_vi": "Host chỉ thấy framed API, không có guest physical-memory API mặc định."
+            },
+            {
+              "name": "target_scope",
+              "type": "enum(selected_pid|user_processes|all_processes)",
+              "origin": "project policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Mặc định selected_pid/user_processes; request phải audit."
+            },
+            {
+              "name": "dump_persistence",
+              "type": "enum(none|explicit_path)",
+              "origin": "project policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Không persist raw dump mặc định."
+            },
+            {
+              "name": "boot_id_binding",
+              "type": "boolean",
+              "origin": "runtime contract",
+              "mutability": "immutable",
+              "constraints_vi": "Bắt buộc true để ngăn đọc nhầm guest/session."
+            },
+            {
+              "name": "session_epoch_binding",
+              "type": "boolean",
+              "origin": "runtime contract",
+              "mutability": "immutable",
+              "constraints_vi": "Reader request phải có host session_epoch ngoài guest boot_id."
+            }
+          ]
+        },
+        {
+          "name": "MemoryReadRequest",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "S02 caller",
+              "mutability": "immutable",
+              "constraints_vi": "Phải match guest token."
+            },
+            {
+              "name": "boot_id",
+              "type": "UUID",
+              "origin": "S02 caller",
+              "mutability": "immutable",
+              "constraints_vi": "Stale session_epoch hoặc boot_id bị reject."
+            },
+            {
+              "name": "pid",
+              "type": "int",
+              "origin": "caller/process enumeration",
+              "mutability": "immutable",
+              "constraints_vi": "PID phải đang thuộc guest session."
+            },
+            {
+              "name": "address",
+              "type": "uint64",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Range được kiểm tra trong guest."
+            },
+            {
+              "name": "length",
+              "type": "uint64",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Có upper bound; chia chunk tránh partial transfer không kiểm soát."
+            },
+            {
+              "name": "mode",
+              "type": "enum(bytes|sha256|maps_only)",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "maps_only không đọc content; bytes/hash đi qua audit."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int",
+              "origin": "S02 caller",
+              "mutability": "immutable",
+              "constraints_vi": "Bắt buộc fence handle stale sau start/restore/reattach."
+            },
+            {
+              "name": "config_revision",
+              "type": "int",
+              "origin": "SessionIdentity.config_revision",
+              "mutability": "immutable",
+              "constraints_vi": "Active revision fence cho live reader handle; không dùng desired_revision."
+            }
+          ]
+        },
+        {
+          "name": "TrustObservationRef",
+          "fields": [
+            {
+              "name": "observation_ref",
+              "type": "S21.GoogleTrustObservation",
+              "origin": "S21 read-only observation store",
+              "mutability": "read_only",
+              "constraints_vi": "Reference tới Google/Keystore/Widevine observation; không embed verdict fields trong IdentityBundle hoặc IdentityBundle storage."
+            },
+            {
+              "name": "observed_at",
+              "type": "timestamp",
+              "origin": "S21",
+              "mutability": "read_only",
+              "constraints_vi": "Timestamp của observation, không phải desired configuration."
+            },
+            {
+              "name": "context_ref",
+              "type": "string",
+              "origin": "S21 app/request context",
+              "mutability": "read_only",
+              "constraints_vi": "Nêu package/request scope; không coi là thiết bị-wide editable identity."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "ApplyIdentityBundle",
+          "direction": "S02/S03 -> S05 guest",
+          "request": "instance_id, provisional session_epoch, canonical IdentityBundle/IdentityBundleRef (bundle_id, instance_id, identity_epoch, config_revision, artifact_ref: CompiledArtifactRef); guest boot_id chưa cần trước boot.",
+          "response": "apply status, effective identity probe sau boot.",
+          "errors": "image not root-capable; property immutable; telephony HAL absent; duplicate MAC; invalid logical_modem IMEI; stale session_epoch/boot_id.",
+          "side_effects_vi": "Ghi guest identity state trước first boot hoặc khi stopped; không đổi live ro.*."
+        },
+        {
+          "name": "ReadGuestManifest",
+          "direction": "S03/S02 <- S05 guest",
+          "request": "SessionIdentity (session_epoch + guest boot_id) và probe selector.",
+          "response": "GuestPlatformManifest + GuestIdentityRuntime.",
+          "errors": "ADB unavailable; wrong session_epoch hoặc guest boot_id; service not ready; property unreadable.",
+          "side_effects_vi": "Read-only; ghi observed probe vào host diagnostics."
+        },
+        {
+          "name": "GuestReadyHandshake",
+          "direction": "S05 guest -> S03",
+          "request": "instance_id, session_epoch, actual guest /proc/sys/kernel/random/boot_id, root/reader token, probe values.",
+          "response": "GuestCapabilityHandshake gồm actual guest boot_id và host session_epoch accepted/rejected.",
+          "errors": "token mismatch; UID/context insufficient; page/ABI mismatch; reader endpoint missing.",
+          "side_effects_vi": "Không tự chuyển lifecycle; chỉ trả evidence."
+        },
+        {
+          "name": "MemoryRead",
+          "direction": "S02 -> S05 guest",
+          "request": "MemoryReadRequest framed over ADB forward/virtio serial/local socket.",
+          "response": "MemoryReadResult.",
+          "errors": "SELinux denial; process_vm_readv/proc access denied; process gone; invalid address; partial read.",
+          "side_effects_vi": "Audit metadata; không thay đổi target process."
+        },
+        {
+          "name": "ListProcessesAndMaps",
+          "direction": "S02 -> S05 guest",
+          "request": "SessionIdentity (session_epoch + guest boot_id), optional uid/package filter.",
+          "response": "PID/module/map list with session_epoch + guest boot token.",
+          "errors": "reader unavailable; package not resolved; stale session.",
+          "side_effects_vi": "Read-only; kết quả có thể stale ngay sau response."
+        },
+        {
+          "name": "InjectVirtualInputSensor",
+          "direction": "S04/S03 -> S05 guest",
+          "request": "SessionIdentity, typed input/sensor/location event.",
+          "response": "accepted sequence or HAL/device-model error.",
+          "errors": "guest device absent; invalid range; stale session_epoch/boot_id; focus policy.",
+          "side_effects_vi": "Có thể làm thay đổi guest UI/sensor state nhưng không identity/cert state."
+        },
+        {
+          "name": "ReadTrustObservation",
+          "direction": "S02/S01 <- S05 guest",
+          "request": "package/request context and SessionIdentity.",
+          "response": "S21.GoogleTrustObservation read_only.",
+          "errors": "GMS absent; app not instrumented; API unavailable; server response not observable.",
+          "side_effects_vi": "Chỉ lưu observation; không patch verdict."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Apply identity trước boot",
+          "steps": [
+            "S02 tạo IdentityBundle graph/provenance và IdentityBundleRef có bundle_id, instance_id, identity_epoch, config_revision, artifact_ref.",
+            "S06 chọn image root-capable và S03 chuẩn bị instance root.",
+            "S05 IdentityService apply vào guest data/config surface được image định nghĩa.",
+            "Guest boot đọc IdentityBundle graph; S11 khởi tạo telephony/modem/SIM, S12 quan sát app-scoped Android ID observation (S12), network link dùng links.",
+            "ReadGuestManifest trả effective values; mismatch với bundle là boot gate hoặc warning theo field."
+          ]
+        },
+        {
+          "name_vi": "Root reader sameguest",
+          "steps": [
+            "GuestRootMemoryService chạy trong Android guest cùng process namespace/filesystem của app target.",
+            "Service nhận instance_id/session_epoch + guest boot token từ init/ADB channel.",
+            "Caller list processes/maps rồi gửi MemoryReadRequest có pid/address/length.",
+            "Service kiểm tra SELinux/capability và process scope, đọc qua guest mechanism, trả partial/status chính xác.",
+            "S02 chỉ forward kết quả từ token-matched guest; không dùng host-side memory reader thay thế."
+          ]
+        },
+        {
+          "name_vi": "Trust boundary",
+          "steps": [
+            "Guest probe gửi S21 read-only Google/Keystore/Widevine observations nếu API và package cho phép.",
+            "S21 observation lưu origin, timestamp và app/request context.",
+            "UI cho phép xem S21 observation nhưng không sửa; IdentityBundle không chứa Google verdict hoặc attestation fields.",
+            "Nếu verdict empty/unknown, giữ unknown thay vì suy ra do profile."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/identity/IdentityBundle.public.json",
+          "contents_vi": "Canonical IdentityBundle graph/provenance public fields and seed reference; no S12 Android ID observations and no S21 Google/Play/Keystore/Widevine verdict fields.",
+          "lifecycle_vi": "Create-only fields immutable; new clone gets new bundle; update stopped_only tạo revision mới."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/guest-observed/{session_epoch}/manifest.json",
+          "contents_vi": "GuestPlatformManifest, GuestIdentityRuntime, root/SELinux/page/ABI probe và trust observations đã redact.",
+          "lifecycle_vi": "Append per boot; không sửa live; giữ sau stop để audit."
+        },
+        {
+          "path_template": "guest:/data/local/emu/identity/identity-state.json",
+          "contents_vi": "Guest-side effective identity state do IdentityService đọc; path đề xuất trong custom development image.",
+          "lifecycle_vi": "Persist trong instance writable overlay; clone phải regenerate identity hoặc explicit preserve policy."
+        },
+        {
+          "path_template": "guest:/data/local/emu/memory-reader/policy.json",
+          "contents_vi": "RootMemoryServicePolicy và session_epoch + guest boot token binding; không chứa host secret.",
+          "lifecycle_vi": "Build/install theo image; load mỗi boot; reader từ chối nếu token mismatch."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/memory/audit.ndjson",
+          "contents_vi": "Request metadata, status, target pid, ranges, timestamps; không lưu raw bytes mặc định.",
+          "lifecycle_vi": "Append-only; raw dump chỉ ở explicit user path và retention riêng."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S03",
+        "S04",
+        "S06"
+      ],
+      "failure_modes_vi": [
+        "Có uid=0 nhưng SELinux domain không cho đọc process khác; root không đồng nghĩa mọi memory access.",
+        "Reader chạy host-side hoặc khác guest, làm kết quả không còn sameguest với target.",
+        "logical_modem IMEI/fingerprint đổi trong config nhưng telephony/build property surfaces không nhất quán.",
+        "Image chỉ có arm64-v8a; profile khai báo ARM32 làm app installer chọn ABI không tồn tại.",
+        "Có GMS/Play APK nhưng không có S21 read-only Google certification observation hoặc accepted S21 read-only Google verdict.",
+        "Keystore/S21 Widevine attestation observation/provisioning không có; không được copy chain/identifier từ thiết bị khác."
+      ],
+      "acceptance_vi": [
+        "Guest probe báo đúng page size, API level, ABI, UID và SELinux mode; local observed fixture là page 4096, arm64-v8a, uid 0, permissive.",
+        "IdentityBundle graph apply tạo/đọc S11/S12 identity observations và logical_modems[].imei chỉ khi telephony guest API hỗ trợ; mọi field có origin.",
+        "Memory reader và target app nằm trong cùng guest/session, được kiểm tra bằng instance_id/session_epoch + guest boot token.",
+        "MemoryReadResult phân biệt ok/partial/denied/process_gone/stale_session.",
+        "S21 Google observation chỉ read_only; không có API set certification hoặc forge attestation."
+      ],
+      "unknowns_vi": [
+        "Exact Android framework service/HAL để expose IdentityBundle.logical_modems[].imei trên custom image cần chọn; chỉ property spoofing là không đủ.",
+        "Root reader sẽ dùng process_vm_readv, /proc/pid/mem hay một native debugger boundary; cần benchmark và sepolicy test.",
+        "App/game có thể mã hóa dữ liệu hoặc chặn debug; đọc bytes không tự giải mã object/logic.",
+        "S21 Google/Keystore/Widevine observation result chỉ xác định được khi chạy đúng image/API và app/server context."
+      ],
+      "source_ids": [
+        "local_guest_state",
+        "local_runtime_static",
+        "android_abis",
+        "android_selinux",
+        "linux_process_vm_readv",
+        "android_compatibility",
+        "play_integrity",
+        "key_attestation",
+        "android_page_sizes",
+        "mumu_developer",
+        "mumu_cert",
+        "mumu_abi"
+      ]
+    },
+    {
+      "id": "S06",
+      "key": "image_boot_chain",
+      "name_vi": "Image catalog và boot chain",
+      "purpose_vi": "Quản lý ImageSet ARM64/AOSP/Google-user-managed, kernel/initrd/system/vendor/product/userdata base, AVB/SELinux/root policy, ABI/page-size metadata và BootPlan inputs.",
+      "status": "design_only",
+      "record_refs": [
+        "InstanceSpec",
+        "ResolvedConfig",
+        "BootPlan",
+        "DeviceProfile",
+        "SessionIdentity"
+      ],
+      "modules": [
+        {
+          "name": "ImageCatalog",
+          "side": "host",
+          "proposed_path": "Sources/Images/ImageCatalog.swift",
+          "responsibility_vi": "Catalog immutable image metadata, digest, ABI, API, page size, root mode, GMS mode và license origin."
+        },
+        {
+          "name": "ImageSetVerifier",
+          "side": "host",
+          "proposed_path": "Sources/Images/ImageSetVerifier.swift",
+          "responsibility_vi": "Verify artifact hashes, required files, architecture and compatibility metadata trước khi profile resolve."
+        },
+        {
+          "name": "BootAssetResolver",
+          "side": "host",
+          "proposed_path": "Sources/Images/BootAssetResolver.swift",
+          "responsibility_vi": "Resolve kernel/initrd/disk paths vào BootPlan; không cho UI raw path trỏ ngoài catalog."
+        },
+        {
+          "name": "AospImageBuildSpec",
+          "side": "build/design",
+          "proposed_path": "architecture/images/AospImageBuildSpec.json",
+          "responsibility_vi": "Mô tả target arm64, optional multilib, root adbd, SELinux policy, API level và 4 KiB/16 KiB kernel choice."
+        },
+        {
+          "name": "AvbChainPolicy",
+          "side": "guest/build",
+          "proposed_path": "guest/build/avb/AvbChainPolicy.json",
+          "responsibility_vi": "Ghi rõ verification/signing mode của development image; không biến test keys thành production trust."
+        },
+        {
+          "name": "GuestBootProbe",
+          "side": "guest",
+          "proposed_path": "guest/system/core/emulator-boot-probe/",
+          "responsibility_vi": "Sau boot kiểm tra getconf PAGE_SIZE, ABI, root/SELinux, package set và session_epoch + guest boot token."
+        }
+      ],
+      "records": [
+        {
+          "name": "ImageSet",
+          "fields": [
+            {
+              "name": "image_set_id",
+              "type": "string",
+              "origin": "ImageCatalog",
+              "mutability": "create_only",
+              "constraints_vi": "Stable id gắn với digest set."
+            },
+            {
+              "name": "source_kind",
+              "type": "enum(aosp_built|android_sdk_user_managed|vendor_bundle)",
+              "origin": "import metadata",
+              "mutability": "immutable",
+              "constraints_vi": "vendor_bundle không tự đồng nghĩa được phép redistribute."
+            },
+            {
+              "name": "api_level",
+              "type": "int",
+              "origin": "system image metadata",
+              "mutability": "read_only",
+              "constraints_vi": "Khớp guest release/sdk."
+            },
+            {
+              "name": "guest_arch",
+              "type": "enum(arm64-v8a)",
+              "origin": "artifact inspection",
+              "mutability": "read_only",
+              "constraints_vi": "Target Apple Silicon path chỉ nhận ARM64 guest."
+            },
+            {
+              "name": "guest_page_size",
+              "type": "int",
+              "origin": "kernel/build metadata",
+              "mutability": "read_only",
+              "constraints_vi": "4096 hoặc 16384; guest probe phải xác nhận."
+            },
+            {
+              "name": "supported_abis",
+              "type": "array<string>",
+              "origin": "image manifest/guest probe",
+              "mutability": "read_only",
+              "constraints_vi": "Chỉ có armeabi-v7a nếu image thật sự có multilib runtime."
+            },
+            {
+              "name": "kernel_path",
+              "type": "path",
+              "origin": "catalog artifact",
+              "mutability": "immutable",
+              "constraints_vi": "Hash trong artifacts."
+            },
+            {
+              "name": "initrd_path",
+              "type": "path",
+              "origin": "catalog artifact",
+              "mutability": "immutable",
+              "constraints_vi": "Hash trong artifacts."
+            },
+            {
+              "name": "system_disk_path",
+              "type": "path",
+              "origin": "catalog artifact",
+              "mutability": "immutable",
+              "constraints_vi": "Read-only base; không sửa trực tiếp từ instance."
+            },
+            {
+              "name": "vendor_product_paths",
+              "type": "array<path>",
+              "origin": "catalog artifact",
+              "mutability": "immutable",
+              "constraints_vi": "Phải cùng build/fingerprint contract."
+            },
+            {
+              "name": "root_mode",
+              "type": "enum(root_adbd|user_adbd)",
+              "origin": "image build",
+              "mutability": "read_only",
+              "constraints_vi": "Root reader requires root_adbd/development policy."
+            },
+            {
+              "name": "gms_mode",
+              "type": "enum(aosp|google_apis|google_play)",
+              "origin": "image source",
+              "mutability": "read_only",
+              "constraints_vi": "Google image distribution/license status phải có source record; không tự claim certification."
+            },
+            {
+              "name": "artifact_digest",
+              "type": "sha256",
+              "origin": "verifier",
+              "mutability": "derived",
+              "constraints_vi": "Digest toàn bộ artifact manifest."
+            }
+          ]
+        },
+        {
+          "name": "BootAsset",
+          "fields": [
+            {
+              "name": "role",
+              "type": "enum(kernel|initrd|system|vendor|product|userdata_base|vbmeta)",
+              "origin": "catalog",
+              "mutability": "immutable",
+              "constraints_vi": "Role duy nhất trong ImageSet."
+            },
+            {
+              "name": "path",
+              "type": "path",
+              "origin": "catalog",
+              "mutability": "immutable",
+              "constraints_vi": "Path phải nằm trong managed image root."
+            },
+            {
+              "name": "sha256",
+              "type": "sha256",
+              "origin": "verifier",
+              "mutability": "derived",
+              "constraints_vi": "Hash mismatch chặn boot."
+            },
+            {
+              "name": "readonly",
+              "type": "boolean",
+              "origin": "image policy",
+              "mutability": "immutable",
+              "constraints_vi": "Base system/vendor/product luôn readonly trong instance."
+            }
+          ]
+        },
+        {
+          "name": "AvbChainPolicy",
+          "fields": [
+            {
+              "name": "verification_mode",
+              "type": "enum(development_key|release_key|disabled_in_lab)",
+              "origin": "image build",
+              "mutability": "immutable",
+              "constraints_vi": "Không đánh đồng development_key với Google-certified boot chain."
+            },
+            {
+              "name": "vbmeta_digest",
+              "type": "sha256|null",
+              "origin": "artifact verifier",
+              "mutability": "derived",
+              "constraints_vi": "Null chỉ khi image lab explicit không có vbmeta."
+            },
+            {
+              "name": "device_state",
+              "type": "enum(locked|unlocked|lab)",
+              "origin": "guest boot policy",
+              "mutability": "read_only",
+              "constraints_vi": "Đây là guest boot state, không phải S21 read-only Google verdict."
+            }
+          ]
+        },
+        {
+          "name": "GuestCompatibilityProbe",
+          "fields": [
+            {
+              "name": "image_set_id",
+              "type": "string",
+              "origin": "BootPlan",
+              "mutability": "immutable",
+              "constraints_vi": "Khớp image đang boot."
+            },
+            {
+              "name": "guest_page_size_observed",
+              "type": "int",
+              "origin": "adb shell getconf PAGE_SIZE",
+              "mutability": "read_only",
+              "constraints_vi": "Phải bằng ImageSet.guest_page_size."
+            },
+            {
+              "name": "abilist_observed",
+              "type": "array<string>",
+              "origin": "guest getprop/package manager",
+              "mutability": "read_only",
+              "constraints_vi": "Không claim ARM32 nếu abilist32 trống."
+            },
+            {
+              "name": "root_observed",
+              "type": "boolean",
+              "origin": "adb identity probe",
+              "mutability": "read_only",
+              "constraints_vi": "Kèm SELinux context."
+            },
+            {
+              "name": "graphics_probe",
+              "type": "object",
+              "origin": "guest Vulkan/GLES probe",
+              "mutability": "read_only",
+              "constraints_vi": "Renderer string là observation, không chứng minh conformance."
+            },
+            {
+              "name": "pass",
+              "type": "boolean",
+              "origin": "gate evaluator",
+              "mutability": "derived",
+              "constraints_vi": "False nếu bất kỳ hard constraint mismatch."
+            },
+            {
+              "name": "session_epoch",
+              "type": "int",
+              "origin": "S03 host lifecycle generation",
+              "mutability": "immutable",
+              "constraints_vi": "Probe kết quả chỉ hợp lệ cho epoch đã tạo."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "RegisterImageSet",
+          "direction": "S06 local import -> S06 catalog",
+          "request": "ImageSet metadata, BootAsset list, source/license record.",
+          "response": "image_set_id và verifier result.",
+          "errors": "missing kernel/initrd; wrong arch; digest mismatch; unsupported page/ABI; license metadata missing.",
+          "side_effects_vi": "Chỉ thêm catalog record; không copy/redistribute Google image tự động."
+        },
+        {
+          "name": "ResolveImage",
+          "direction": "S02/S04 -> S06",
+          "request": "image_set_id/profile_ref, requested API/ABI/page/root/gms constraints.",
+          "response": "Verified ImageSet và BootAsset handles.",
+          "errors": "no compatible image; page-size mismatch; root policy unavailable; Google image not user-managed.",
+          "side_effects_vi": "Read-only catalog lookup."
+        },
+        {
+          "name": "BuildBootPlanInputs",
+          "direction": "S06 -> S04",
+          "request": "ImageSet, storage layer handles, DeviceProfile and host capabilities.",
+          "response": "kernel/initrd/disk/device constraints.",
+          "errors": "profile/image mismatch; missing vendor/product; incompatible guest page size.",
+          "side_effects_vi": "Không sửa image base; tạo plan inputs."
+        },
+        {
+          "name": "VerifyGuestCompatibility",
+          "direction": "S06 <- S05/S03",
+          "request": "SessionIdentity + GuestPlatformManifest/GuestCompatibilityProbe.",
+          "response": "pass/fail with mismatched fields.",
+          "errors": "guest probe unavailable; ABI/page/root mismatch; graphics probe timeout.",
+          "side_effects_vi": "Ghi observed evidence; có thể yêu cầu S03 stop."
+        },
+        {
+          "name": "SelectImageForClone",
+          "direction": "S07 -> S06",
+          "request": "source image_set_id, target ABI/page/root policy.",
+          "response": "immutable base digest and compatibility lock.",
+          "errors": "base not cloneable; license/source unavailable; target policy mismatch.",
+          "side_effects_vi": "Không clone user data; chỉ trả base handle."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Import và lock ImageSet",
+          "steps": [
+            "RegisterImageSet nhận kernel/initrd/disks và source/license metadata.",
+            "Verifier kiểm tra ARM64, artifact digest, page-size metadata, ABI và root/GMS mode.",
+            "Catalog lưu immutable ImageSet; UI chỉ cho chọn verified image.",
+            "InstanceSpec profile_refs/image setting lock ImageSet; S04 dùng BootAsset handles thay vì arbitrary paths."
+          ]
+        },
+        {
+          "name_vi": "4 KiB/16 KiB gate",
+          "steps": [
+            "ImageSet khai báo guest_page_size từ kernel/build metadata.",
+            "S04 map host RAM theo host page size riêng.",
+            "Guest boot probe chạy getconf PAGE_SIZE.",
+            "Mismatched expected/observed dừng session và ghi evidence; không tự đổi host page hoặc kernel."
+          ]
+        },
+        {
+          "name_vi": "ARM32 decision",
+          "steps": [
+            "Catalog đọc supported_abis và image package/zygote metadata.",
+            "Nếu không có armeabi-v7a runtime, profile không được claim ARM32.",
+            "Nếu có multilib image, cài test APK ARM32 và kiểm tra linker/GLES/vendor libs.",
+            "Kết quả vào GuestCompatibilityProbe; không suy ra từ host arm64."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/images/catalog.json",
+          "contents_vi": "ImageSet metadata, BootAsset hashes, ABI/page/root/GMS mode, source/license references.",
+          "lifecycle_vi": "Catalog append/replace theo image_set_id; artifacts immutable và được GC chỉ khi không instance/snapshot tham chiếu."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/image-lock.json",
+          "contents_vi": "image_set_id, artifact digest, guest page/ABI/root/GMS constraints đã dùng cho instance.",
+          "lifecycle_vi": "Tạo khi instance create; immutable trong running session; đổi image yêu cầu stopped và config revision."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/images/{image_set_id}/",
+          "contents_vi": "Kernel/initrd/system/vendor/product/vbmeta artifacts do user/project có quyền quản lý.",
+          "lifecycle_vi": "Read-only base; không ghi guest identity hoặc app data trực tiếp."
+        }
+      ],
+      "depends_on": [
+        "S02",
+        "S04",
+        "S05",
+        "S07"
+      ],
+      "failure_modes_vi": [
+        "Google Play image có trong local SDK nhưng product nhầm là được phép redistribute.",
+        "Kernel 4 KiB được map thành guest 16 KiB chỉ vì host page size 16 KiB.",
+        "Image có arm64-v8a nhưng app cần armeabi-v7a, linker/vendor libs thiếu.",
+        "Root adbd image không có sepolicy cho reader hoặc AVB policy ngăn config apply.",
+        "Build fingerprint/profile không nhất quán giữa system/vendor/product."
+      ],
+      "acceptance_vi": [
+        "Mỗi ImageSet có hash, source, license, ABI, page size, root và GMS metadata trước khi được chọn.",
+        "BootPlan không nhận path ngoài managed catalog.",
+        "Có test gate riêng cho guest 4096 và 16384; host alignment không được dùng làm guest value.",
+        "ARM32 chỉ được đánh dấu supported sau APK runtime test.",
+        "AOSP/user-managed Google image và redistribution status hiển thị tách biệt."
+      ],
+      "unknowns_vi": [
+        "Exact AOSP build target/device tree và API level production chưa chốt.",
+        "AVB/SELinux development policy sẽ phụ thuộc mục tiêu root reader và release mode.",
+        "Google SDK image download/redistribution contract cần legal review trước packaging."
+      ],
+      "source_ids": [
+        "local_runtime_static",
+        "local_guest_state",
+        "aosp_qemu",
+        "android_avd",
+        "android_sdk_terms",
+        "android_16kb",
+        "android_page_sizes",
+        "android_abis",
+        "android_compatibility",
+        "android_selinux"
+      ]
+    },
+    {
+      "id": "S07",
+      "key": "storage_snapshot",
+      "name_vi": "Storage, COW layer và snapshot",
+      "purpose_vi": "Tách image base read-only, instance root, writable guest data, overlay, swap, shared folders và snapshot manifests; xác định rõ trạng thái VM/host/UI/external-server nào được và không được rollback.",
+      "status": "design_only",
+      "record_refs": [
+        "InstanceSpec",
+        "BootPlan",
+        "SessionIdentity",
+        "IdentityBundle",
+        "IdentityBundleRef"
+      ],
+      "modules": [
+        {
+          "name": "InstanceStorageLayout",
+          "side": "host",
+          "proposed_path": "Sources/Storage/InstanceStorageLayout.swift",
+          "responsibility_vi": "Tạo/validate root directory, disk roles, ownership, lock và per-instance permissions."
+        },
+        {
+          "name": "Qcow2OverlayManager",
+          "side": "host",
+          "proposed_path": "Sources/Storage/Qcow2OverlayManager.swift",
+          "responsibility_vi": "Tạo/open COW layer, kiểm tra backing chain, readonly base, cluster metadata và qemu-img validation."
+        },
+        {
+          "name": "SnapshotCoordinator",
+          "side": "host",
+          "proposed_path": "Sources/Storage/SnapshotCoordinator.swift",
+          "responsibility_vi": "Quiesce guest/QMP, flush disks, capture snapshot manifest và restore gate; không snapshot host pointers."
+        },
+        {
+          "name": "CloneManager",
+          "side": "host",
+          "proposed_path": "Sources/Storage/CloneManager.swift",
+          "responsibility_vi": "Clone instance bằng fresh writable overlay, new identity bundle, new MAC/ports và new instance_id."
+        },
+        {
+          "name": "ExternalStateBoundary",
+          "side": "host",
+          "proposed_path": "Sources/Storage/ExternalStateBoundary.swift",
+          "responsibility_vi": "Ghi rõ app/server/account/network state không nằm trong qcow2 rollback và không có API giả rollback server."
+        },
+        {
+          "name": "StorageIntegrityChecker",
+          "side": "host",
+          "proposed_path": "Sources/Storage/StorageIntegrityChecker.swift",
+          "responsibility_vi": "Kiểm tra hash/parent digest, disk consistency, free space và orphan layer."
+        }
+      ],
+      "records": [
+        {
+          "name": "DiskLayer",
+          "fields": [
+            {
+              "name": "layer_id",
+              "type": "UUID",
+              "origin": "S07",
+              "mutability": "create_only",
+              "constraints_vi": "Unique trong catalog."
+            },
+            {
+              "name": "role",
+              "type": "enum(system_base|vendor_base|product_base|data_base|data_overlay|userdata|swap|shared)",
+              "origin": "ImageSet/InstanceStorageLayout",
+              "mutability": "immutable",
+              "constraints_vi": "Role quyết định readonly/writable và snapshot behavior."
+            },
+            {
+              "name": "path",
+              "type": "path",
+              "origin": "S07 allocator",
+              "mutability": "create_only",
+              "constraints_vi": "Nằm trong instance root hoặc managed image root theo role."
+            },
+            {
+              "name": "format",
+              "type": "enum(qcow2|raw|directory)",
+              "origin": "storage policy",
+              "mutability": "immutable",
+              "constraints_vi": "QCOW2 parent chain phải được validate."
+            },
+            {
+              "name": "readonly",
+              "type": "boolean",
+              "origin": "role policy",
+              "mutability": "immutable",
+              "constraints_vi": "Base image readonly; overlay/userdata writable per instance."
+            },
+            {
+              "name": "parent_layer_id",
+              "type": "UUID|null",
+              "origin": "COW allocation",
+              "mutability": "immutable",
+              "constraints_vi": "Parent digest phải khớp manifest."
+            },
+            {
+              "name": "parent_digest",
+              "type": "sha256|null",
+              "origin": "integrity checker",
+              "mutability": "derived",
+              "constraints_vi": "Mismatch chặn open."
+            },
+            {
+              "name": "cluster_size_bytes",
+              "type": "int|null",
+              "origin": "qcow2 metadata",
+              "mutability": "read_only",
+              "constraints_vi": "Ghi nhận để compatibility; local MuMu observation là 65536 cho system qcow2."
+            }
+          ]
+        },
+        {
+          "name": "StorageLayout",
+          "fields": [
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "InstanceSpec",
+              "mutability": "immutable",
+              "constraints_vi": "Root logical owner."
+            },
+            {
+              "name": "base_image_set_id",
+              "type": "string",
+              "origin": "S06",
+              "mutability": "immutable",
+              "constraints_vi": "Không đổi trong snapshot lineage."
+            },
+            {
+              "name": "layers",
+              "type": "array<DiskLayer>",
+              "origin": "S07",
+              "mutability": "derived",
+              "constraints_vi": "Mỗi writable role có owner instance."
+            },
+            {
+              "name": "shared_folder_paths",
+              "type": "array<object>",
+              "origin": "user policy",
+              "mutability": "stopped_only",
+              "constraints_vi": "Mount read-only mặc định; tag không trùng."
+            },
+            {
+              "name": "layout_digest",
+              "type": "sha256",
+              "origin": "manifest",
+              "mutability": "derived",
+              "constraints_vi": "Không hash live memory."
+            }
+          ]
+        },
+        {
+          "name": "SnapshotManifest",
+          "fields": [
+            {
+              "name": "snapshot_id",
+              "type": "UUID",
+              "origin": "S07",
+              "mutability": "create_only",
+              "constraints_vi": "Unique; snapshot không overwrite."
+            },
+            {
+              "name": "instance_id",
+              "type": "UUID",
+              "origin": "source instance",
+              "mutability": "immutable",
+              "constraints_vi": "Restore chỉ vào instance compatible."
+            },
+            {
+              "name": "source_boot_id",
+              "type": "UUID|null",
+              "origin": "guest /proc/sys/kernel/random/boot_id at quiesce",
+              "mutability": "immutable",
+              "constraints_vi": "Guest boot UUID; có thể trùng với restore sau memory snapshot, nên source_session_epoch là host fence."
+            },
+            {
+              "name": "snapshot_kind",
+              "type": "enum(cold_disk|qmp_vm_state|clone_base)",
+              "origin": "S07 policy",
+              "mutability": "immutable",
+              "constraints_vi": "qmp_vm_state chỉ khi QEMU device/GPU state hỗ trợ và được verify."
+            },
+            {
+              "name": "image_set_id",
+              "type": "string",
+              "origin": "StorageLayout",
+              "mutability": "immutable",
+              "constraints_vi": "Restore yêu cầu cùng compatible image digest."
+            },
+            {
+              "name": "layer_manifests",
+              "type": "array<DiskLayer>",
+              "origin": "S07",
+              "mutability": "immutable",
+              "constraints_vi": "Parent chain không được mất."
+            },
+            {
+              "name": "guest_memory_included",
+              "type": "boolean",
+              "origin": "snapshot coordinator",
+              "mutability": "derived",
+              "constraints_vi": "False với cold_disk; không lưu host hvf pointers."
+            },
+            {
+              "name": "external_state_boundary_id",
+              "type": "string",
+              "origin": "ExternalStateBoundary",
+              "mutability": "immutable",
+              "constraints_vi": "Luôn ghi boundary để tránh hiểu snapshot rollback được server."
+            },
+            {
+              "name": "identity_restore_policy",
+              "type": "enum(preserve|regenerate_on_clone)",
+              "origin": "project policy",
+              "mutability": "immutable",
+              "constraints_vi": "Same-instance memory hoặc disk restore luôn preserve IdentityBundleRef/IdentityBundle; regenerate_on_clone chỉ dành cho CloneNewDevice. Identity mới chỉ qua CloneNewDevice, fresh userdata, reboot hoặc explicit stopped operation được ghi riêng; không resume RAM snapshot với identity mới."
+            },
+            {
+              "name": "source_session_epoch",
+              "type": "int|null",
+              "origin": "S03 at quiesce",
+              "mutability": "immutable",
+              "constraints_vi": "Host epoch tại snapshot; restore luôn tạo epoch mới."
+            }
+          ]
+        },
+        {
+          "name": "ExternalStateBoundary",
+          "fields": [
+            {
+              "name": "included_guest_state",
+              "type": "array<string>",
+              "origin": "snapshot policy",
+              "mutability": "immutable",
+              "constraints_vi": "Android files/app data/settings và selected identity state nếu layer được capture."
+            },
+            {
+              "name": "excluded_host_state",
+              "type": "array<string>",
+              "origin": "runtime architecture",
+              "mutability": "immutable",
+              "constraints_vi": "QMP socket, host PID, Metal objects, UI state, leases, host pointers."
+            },
+            {
+              "name": "excluded_external_state",
+              "type": "array<string>",
+              "origin": "system boundary",
+              "mutability": "immutable",
+              "constraints_vi": "Game/account server state, token revocation, cloud saves, rate limits, Google verdict history."
+            },
+            {
+              "name": "rollback_warning",
+              "type": "string",
+              "origin": "product policy",
+              "mutability": "immutable",
+              "constraints_vi": "Hiển thị trước restore/clone nếu guest tokens hoặc account state có thể trở nên stale."
+            }
+          ]
+        },
+        {
+          "name": "CloneSpec",
+          "fields": [
+            {
+              "name": "source_instance_id",
+              "type": "UUID",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Source phải stopped/quiesced hoặc clone policy hỗ trợ live copy."
+            },
+            {
+              "name": "new_instance_id",
+              "type": "UUID",
+              "origin": "S07 generated",
+              "mutability": "create_only",
+              "constraints_vi": "Không reuse source ID."
+            },
+            {
+              "name": "new_identity_bundle_ref",
+              "type": "IdentityBundleRef",
+              "origin": "S02 IdentityCoordinator",
+              "mutability": "create_only",
+              "constraints_vi": "Mặc định bắt buộc IdentityBundleRef mới với bundle_id/instance_id/identity_epoch mới và config_revision phù hợp để tránh identifier collision."
+            },
+            {
+              "name": "copy_mode",
+              "type": "enum(cow|full_copy)",
+              "origin": "caller/policy",
+              "mutability": "immutable",
+              "constraints_vi": "COW parent readonly; full copy cần verify disk space."
+            },
+            {
+              "name": "preserve_guest_data",
+              "type": "boolean",
+              "origin": "caller",
+              "mutability": "immutable",
+              "constraints_vi": "Có thể preserve app data nhưng không preserve external server state."
+            }
+          ]
+        }
+      ],
+      "interfaces": [
+        {
+          "name": "PrepareInstanceRoot",
+          "direction": "S03 -> S07",
+          "request": "instance_id, ImageSet, CloneSpec/null, identity policy.",
+          "response": "StorageLayout và disk handles.",
+          "errors": "missing base; COW parent mismatch; permission/free-space failure; source running without quiesce.",
+          "side_effects_vi": "Tạo writable overlays và locks; không mutate base image."
+        },
+        {
+          "name": "CreateSnapshot",
+          "direction": "S02/S03 -> S07",
+          "request": "instance_id, SessionIdentity hoặc stopped state, snapshot_kind, quiesce policy.",
+          "response": "SnapshotManifest.",
+          "errors": "guest not quiesced; disk flush failure; unsupported QMP VM state; insufficient space; parent changed.",
+          "side_effects_vi": "Flush/close or coordinate QMP; capture disk layers; external server state không rollback."
+        },
+        {
+          "name": "RestoreSnapshot",
+          "direction": "S02/S03 -> S07",
+          "request": "instance_id, snapshot_id, expected image/layout digest, identity_restore_policy=preserve for same-instance restore.",
+          "response": "new stopped StorageLayout and restore report; same-instance IdentityBundleRef được preserve.",
+          "errors": "incompatible image; missing parent; active instance; corrupt layer; external-boundary acknowledgement missing; non-preserve identity policy on same-instance restore.",
+          "side_effects_vi": "Không launch tự động; live QEMU process phải stop trước; same-instance restore giữ IdentityBundleRef/guest identity, còn identity mới phải đi qua clone/fresh userdata/reboot hoặc stopped operation riêng."
+        },
+        {
+          "name": "CloneInstance",
+          "direction": "S02 -> S07",
+          "request": "CloneSpec, source snapshot/layout, target storage root.",
+          "response": "new instance_id, StorageLayout, new IdentityBundleRef.",
+          "errors": "source active; disk space; duplicate identity; COW unsupported; source manifest corrupt.",
+          "side_effects_vi": "Tạo new writable overlay, new MAC/ports/identity reservation; source unchanged."
+        },
+        {
+          "name": "ValidateLayerChain",
+          "direction": "S07 -> S03/S06",
+          "request": "StorageLayout or snapshot_id.",
+          "response": "digest/parent/readonly/free-space report.",
+          "errors": "broken backing file; digest mismatch; writable base; orphan lock.",
+          "side_effects_vi": "Read-only check; may mark instance unsafe to boot."
+        },
+        {
+          "name": "DeleteSnapshot",
+          "direction": "S02 -> S07",
+          "request": "snapshot_id, expected parent references.",
+          "response": "deleted/retained due to dependency.",
+          "errors": "snapshot referenced by clone; active restore; layer lock.",
+          "side_effects_vi": "GC only unreferenced layer; never delete base referenced by instance."
+        }
+      ],
+      "flows": [
+        {
+          "name_vi": "Instance root + reader sameguest",
+          "steps": [
+            "S07 tạo overlay/userdata riêng cho instance_id và mount chúng vào BootPlan.",
+            "S05 GuestRootMemoryService được cài trong chính image/overlay đó, không nằm ngoài host.",
+            "Reader policy và app process cùng guest namespace/filesystem; S03 bind bằng session_epoch + guest boot_id.",
+            "Snapshot/clone chỉ capture guest reader policy như một phần image/data state, còn host reader socket/lease tied to session_epoch luôn tạo mới."
+          ]
+        },
+        {
+          "name_vi": "Cold disk snapshot",
+          "steps": [
+            "S03 graceful stop hoặc guest quiesce trước khi snapshot.",
+            "S07 flush disk, validate backing chain và copy/commit layer manifest.",
+            "SnapshotManifest đánh dấu guest_memory_included=false và snapshot_kind=cold_disk.",
+            "Restore same instance preserves IdentityBundleRef; restore chỉ tạo stopped layout, rồi S03 boot mới với session_epoch mới."
+          ]
+        },
+        {
+          "name_vi": "Clone có identifiers",
+          "steps": [
+            "Source phải stopped/quiesced; CloneManager tạo new_instance_id và new IdentityBundleRef.",
+            "COW overlay trỏ tới readonly source layers.",
+            "IdentityCoordinator tạo logical_modems[].imei, SIM/link graph mới theo policy; S12 tạo/quan sát app-scoped Android ID observation (S12); không copy raw seed mặc định.",
+            "S03 boot clone và S05 kiểm tra effective identifiers + reader sameguest."
+          ]
+        },
+        {
+          "name_vi": "External server state boundary",
+          "steps": [
+            "Manifest ghi guest files/app data included.",
+            "UI warning ghi host UI/QMP/Metal state và server/account/cloud state excluded.",
+            "Restore có thể trả app về token cũ trong guest nhưng server có thể đã revoke/advance.",
+            "Không có API nào tuyên bố rollback được S21 read-only Google verdict, game ban, cloud save hoặc server session."
+          ]
+        },
+        {
+          "name_vi": "Memory snapshot restore giữ identity",
+          "steps": [
+            "qmp_vm_state restore chỉ target same instance với image/device state compatible; đây không phải CloneNewDevice.",
+            "S07 bắt buộc identity_restore_policy=preserve và giữ cùng IdentityBundleRef (bundle_id/identity_epoch); regenerate/new bundle khi resume RAM bị reject.",
+            "S03 tạo session_epoch host mới và rebind QMP/ADB/memory/input handles; guest boot_id có thể giữ nguyên sau memory restore.",
+            "Identity mới chỉ được tạo trong CloneNewDevice, fresh userdata, reboot hoặc explicit stopped operation có record riêng."
+          ]
+        }
+      ],
+      "persistence": [
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/images/{image_set_id}/base/{role}.qcow2",
+          "contents_vi": "Read-only system/vendor/product/userdata base artifacts.",
+          "lifecycle_vi": "Immutable theo digest; GC khi không còn image-lock/snapshot/layer reference."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/disks/{role}.qcow2",
+          "contents_vi": "Per-instance data/userdata/overlay/swap layers; writable guest state.",
+          "lifecycle_vi": "Created with instance root; locked while running; never shared writable giữa instances."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/snapshots/{snapshot_id}/manifest.json",
+          "contents_vi": "SnapshotManifest, layer parent digests, image lock, external boundary và identity restore policy.",
+          "lifecycle_vi": "Immutable; restore/clone reference; delete chỉ khi không child reference."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/shared/{tag}/",
+          "contents_vi": "Host shared-folder data; tách khỏi guest system/data snapshot.",
+          "lifecycle_vi": "Mount/unmount theo policy; mặc định không rewind khi restore guest snapshot."
+        },
+        {
+          "path_template": "~/Library/Application Support/AndroidEmulator/instances/{instance_id}/runtime/{session_epoch}/",
+          "contents_vi": "QMP/ADB sockets, host process logs and leases; external to snapshot.",
+          "lifecycle_vi": "Tạo/xóa theo session; không copy vào clone/snapshot."
+        }
+      ],
+      "depends_on": [
+        "S03",
+        "S04",
+        "S05",
+        "S06"
+      ],
+      "failure_modes_vi": [
+        "Hai instance cùng ghi một COW parent hoặc dùng chung writable userdata.",
+        "Restore layer thành công nhưng QEMU/graphics/image revision không tương thích.",
+        "Snapshot tưởng đã capture RAM/GPU nhưng thực tế chỉ có cold disk.",
+        "Clone copy nguyên IdentityBundle graph gây trùng logical_modems[].imei/SIM/link identities hoặc app-scoped observations.",
+        "Restore guest token/app data nhưng external server state đã thay đổi.",
+        "Di chuyển storage root làm backing path/digest invalid."
+      ],
+      "acceptance_vi": [
+        "Một instance root có system/vendor base readonly và writable data/overlay riêng.",
+        "Hai instances chạy đồng thời không share writable layer, ADB port, MAC hoặc reader endpoint.",
+        "Cold snapshot restore boot được với session_epoch mới và image/layout digest đúng.",
+        "Same-instance memory/cold restore giữ nguyên IdentityBundleRef; CloneNewDevice mặc định tạo IdentityBundle graph mới và S12 observations mới; identity mới chỉ qua explicit clone/fresh-userdata/reboot/stopped operation.",
+        "Manifest tách included guest state khỏi excluded host/external-server state.",
+        "Layer chain validation phát hiện backing file mất, digest mismatch và writable base."
+      ],
+      "unknowns_vi": [
+        "Chọn qcow2 external snapshot, QMP VM state hay cold disk là primary; cần benchmark GPU/device-state.",
+        "QEMU fork cụ thể có hỗ trợ live VM state đầy đủ trên HVF/Metal hay không chưa xác minh.",
+        "COW cluster size, compression và dedup cần đo theo game workload.",
+        "Shared-folder consistency khi snapshot/restore cần policy riêng."
+      ],
+      "source_ids": [
+        "local_runtime_static",
+        "android_emulator_snapshots",
+        "qemu_images",
+        "mumu_multi",
+        "mumu_storage",
+        "mumu_files",
+        "android_sdk_terms"
+      ]
+    }
+  ]
+}

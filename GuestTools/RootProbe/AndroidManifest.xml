@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.meomeoplayer.rootprobe">
+
+    <!--
+        This APK is deliberately an ordinary application. It has no platform
+        certificate, privileged permissions, shared UID, or custom seapp
+        domain. The acceptance script uses its real Android application UID to
+        exercise the broker's grant and revoke path.
+    -->
+    <application
+        android:allowBackup="false"
+        android:label="MeoMeo Root Probe"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!--
+            Opt-in QA target only. The private bound service runs in a second
+            process under the same ordinary application UID; it is never an
+            exported component and is not part of the normal root probe.
+        -->
+        <service
+            android:name=".CompanionCanaryService"
+            android:exported="false"
+            android:process=":root_target" />
+    </application>
+</manifest>

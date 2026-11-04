@@ -1,0 +1,69 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0018-iosurface-producer-lifetime.patch",
+  "candidate_only": {
+    "canonical_build_modified": false,
+    "canonical_source_modified": false,
+    "cpu_readback_added": false,
+    "installed": false,
+    "runtime_launched": false,
+    "software_rendering_fallback": false,
+    "vm_modified": false
+  },
+  "generated_from": {
+    "base_candidate": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0017-iosurface-fence-poll-lock-scope-f681ba48",
+    "base_patch": "NativeRuntime/AndroidEngine/patches/new0017-iosurface-fence-poll-lock-scope.patch",
+    "base_patch_sha256": "f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909",
+    "base_postimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+    "worker_patch_sha256": "fe945b6fe92e539ffe96229b4536483561f3a8b53eef09511fb3d644c93c8573",
+    "worker_postimage_sha256": "8096b6996e9d01c2c2eeb4e810d8e4e1fb51f254383628d929d2aed9b55b6855"
+  },
+  "limitations": [
+    "This is a source candidate delta on new0017, not a canonical engine change or runtime result.",
+    "The translation unit compiled for arm64; no full release graph, candidate dylib link, VM launch, or GPU soak was run by this review.",
+    "EGL_FOREVER waits are intentionally retained for safety; a driver call or fence wait that never returns can keep transport teardown blocked, and this patch does not claim to prevent a driver hang.",
+    "An unverified fence result is treated as a fatal process-level transport condition. The associated sync and up to the three-slot IOSurface/pbuffer ring are retained without destruction until process exit; the gate rejects reinitialization and new requests so quarantine storage cannot grow unbounded.",
+    "No claim is made here about the separate ANGLE recursive-lock/hang detector evidence beyond preventing this transport lifetime race."
+  ],
+  "patch_sha256": "befffe42d9a71169ac7ea8171a497f93e668891955eb50b3b48c5ae27d2a7a82",
+  "postimage_sha256": "e20fbcc389456e5a4fd058ac0259876c307183ca90fbf546b7d26fb01fa02e13",
+  "preimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+  "qualified_fix": [
+    "Claims the pending request and producer slot under m_mutex before any resize or GL/EGL driver call using slot storage.",
+    "Retains producerInFlight through the complete submit operation; ABANDON, expiry, peer death, new requests, and teardown cannot recycle or destroy the slot while the producer owns it.",
+    "Detaches old IOSurface/pbuffer bookkeeping under the mutex, destroys and creates replacement storage outside the mutex, then attaches only after identity and memory-budget checks; no runtime replacement holds m_mutex across EGL/CoreFoundation calls.",
+    "Copies the pbuffer into a local destination handle only after ownership validation and revalidates generation/sequence/slot identity after blit returns.",
+    "Waits for all producer-owned submit operations before post-worker storage teardown, and destroys a returned fence only after EGL_CONDITION_SATISFIED_KHR proves quiescence.",
+    "On EGL_FALSE, timeout, missing wait entry points, or identity uncertainty, does not destroy the sync. It quarantines the fence and matching storage, clears producerInFlight so teardown cannot wait forever, raises a process-level fatal gate, rejects new requests/allocations, and skips unsafe context/surface destruction until process cleanup.",
+    "Keeps the existing fence queue and GPU-only IOSurface path; no CPU readback or software-rendering fallback."
+  ],
+  "review_status": "revised_after_parent_review_pending_integration",
+  "reviewed_paths": {
+    "blit_failure_or_missing_fence": "revised_quarantine_on_unverified_completion",
+    "blit_success_and_fence_enqueue": "pass_by_protocol_review",
+    "client_gone_peer_liveness": "pass_by_protocol_review",
+    "generation_sequence_revalidation": "pass_by_protocol_review",
+    "producer_finished_condvar": "pass_all_release_paths_reviewed",
+    "quarantine_memory_bound": "process_gate_and_three_slot_ring",
+    "request_abandon_expire": "pass_by_protocol_review",
+    "resize_storage_detach_create_attach": "pass_by_protocol_review",
+    "stop_worker_and_destructor": "revised_quarantine_skips_unsafe_destroy",
+    "unqueued_fence_wait_result": "pass_only_satisfied_destroys_and_releases"
+  },
+  "schema": "meomeoplayer.android-engine.iosurface-new0018-producer-lifetime.v1",
+  "scope_status": "prepared_not_applied",
+  "target": "hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp",
+  "verification": {
+    "arm64_translation_unit_compile": {
+      "command_basis": "Exact new0017 candidate compile command from candidate-receipt.json, with only source/output paths redirected to /tmp and no shared build output modified.",
+      "compiler": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/build/objs/toolchain/g++",
+      "object": "/tmp/meomeo-new0018/meomeo_iosurface_capture.cpp.o",
+      "object_sha256": "911c4562c380a96e123877888240e660885f46b933825219ff818f0b221ed78d",
+      "source": "/tmp/meomeo-new0018/meomeo_iosurface_capture.cpp",
+      "status": "pass"
+    },
+    "forward_apply_byte_compare": "pass (worker refined stack plus destructor quarantine guard)",
+    "forward_patch_dry_run_against_new0017_postimage": "pass",
+    "patch_diff_check": "pass (no whitespace diagnostics; git diff --no-index exit 1 denotes expected content difference)",
+    "reverse_patch_dry_run": "pass"
+  }
+}

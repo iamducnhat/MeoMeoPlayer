@@ -1,0 +1,637 @@
+--- a/src/libANGLE/renderer/metal/FrameBufferMtl.mm
++++ b/src/libANGLE/renderer/metal/FrameBufferMtl.mm
+@@ -26,6 +26,7 @@
+ #include "libANGLE/renderer/metal/BufferMtl.h"
+ #include "libANGLE/renderer/metal/DisplayMtl.h"
+ #include "libANGLE/renderer/metal/FrameBufferMtl.h"
++#include "libANGLE/renderer/metal/MeoMeoMetalProbe.h"
+ #include "libANGLE/renderer/metal/SurfaceMtl.h"
+ #include "libANGLE/renderer/metal/mtl_utils.h"
+ #include "libANGLE/renderer/renderer_utils.h"
+@@ -1657,9 +1658,70 @@
+         }
+         ANGLE_MTL_CHECK(contextMtl, texture->samples() == 1, GL_INVALID_OPERATION);
+     }
+-    if (texture->isBeingUsedByGPU(contextMtl))
++    const bool textureWasBusy = texture->isBeingUsedByGPU(contextMtl);
++    if (textureWasBusy)
+     {
+         contextMtl->flushCommandBuffer(mtl::WaitUntilFinished);
++    }
++
++    // GPU0037 readback observation is deliberately placed after the existing
++    // resolve/readiness and fence wait.  It compares the texture actually
++    // handed to ReadTexturePerSliceBytes with the RenderTargetMtl/cache source;
++    // it does not force a resolve, introduce a wait, or copy pixels.
++    if (meomeo_metal_probe::replayProbeEnabled())
++    {
++        const mtl::TextureRef renderTargetTexture = renderTarget->getTexture();
++        id<MTLTexture> readTexture = texture ? texture->get() : nil;
++        id<MTLTexture> targetTexture = renderTargetTexture ? renderTargetTexture->get() : nil;
++        const uint32_t readWidth = readTexture != nil ? static_cast<uint32_t>(readTexture.width) : 0u;
++        const uint32_t readHeight = readTexture != nil ? static_cast<uint32_t>(readTexture.height) : 0u;
++        const uint32_t targetWidth =
++            targetTexture != nil ? static_cast<uint32_t>(targetTexture.width) : 0u;
++        const uint32_t targetHeight =
++            targetTexture != nil ? static_cast<uint32_t>(targetTexture.height) : 0u;
++        if (meomeo_metal_probe::isReplayTargetSize(readWidth, readHeight) ||
++            meomeo_metal_probe::isReplayTargetSize(targetWidth, targetHeight))
++        {
++            static std::atomic<uint32_t> readbackCount{0};
++            const uint32_t readbackOrdinal =
++                readbackCount.fetch_add(1, std::memory_order_relaxed) + 1;
++            if (readbackOrdinal <= meomeo_metal_probe::replayProbeLimit())
++            {
++                const size_t readIndex = mState.getReadIndex();
++                const RenderTargetMtl *cachedRenderTarget =
++                    readIndex < mColorRenderTargets.size() ? mColorRenderTargets[readIndex] : nullptr;
++                std::fprintf(
++                    stderr,
++                    "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=readback "
++                    "readback_id=%u replay_id=%llu framebuffer=0x%llx render_target=0x%llx "
++                    "cached_render_target=0x%llx source_cached=%d "
++                    "read_texture_native=0x%llx read_width=%u read_height=%u read_format=0x%lx "
++                    "render_target_texture_native=0x%llx target_width=%u target_height=%u "
++                    "target_format=0x%lx area=%d,%d,%d,%d busy_before_flush=%d "
++                    "backbuffer=%d\n",
++                    readbackOrdinal,
++                    static_cast<unsigned long long>(meomeo_metal_probe::replayProbeCurrentId),
++                    meomeo_metal_probe::ptr(this),
++                    meomeo_metal_probe::ptr(renderTarget),
++                    meomeo_metal_probe::ptr(cachedRenderTarget),
++                    cachedRenderTarget == renderTarget ? 1 : 0,
++                    meomeo_metal_probe::ptr(readTexture),
++                    readWidth,
++                    readHeight,
++                    readTexture != nil ? static_cast<unsigned long>(readTexture.pixelFormat) : 0ul,
++                    meomeo_metal_probe::ptr(targetTexture),
++                    targetWidth,
++                    targetHeight,
++                    targetTexture != nil ? static_cast<unsigned long>(targetTexture.pixelFormat) : 0ul,
++                    area.x,
++                    area.y,
++                    area.width,
++                    area.height,
++                    textureWasBusy ? 1 : 0,
++                    mBackbuffer ? 1 : 0);
++                std::fflush(stderr);
++            }
++        }
+     }
+ 
+     const mtl::Format &readFormat        = *renderTarget->getFormat();
+--- a/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
++++ b/src/libANGLE/renderer/metal/MeoMeoMetalProbe.h
+@@ -103,6 +103,61 @@
+     return value;
+ }
+ 
++// GPU0037 is an observational replay/readback channel.  It is deliberately
++// independent from every earlier probe so a runtime can opt into the
++// transaction trace without widening the old stage budgets.  The guard is
++// false unless the caller explicitly sets the environment variable; there is
++// no production path or rendering fallback behind it.
++inline bool replayProbeEnabled()
++{
++    static const bool value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE");
++        const bool on   = raw != nullptr && std::strcmp(raw, "1") == 0;
++        if (on)
++        {
++            const char *limitRaw =
++                std::getenv("MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE_LIMIT");
++            std::fprintf(stderr,
++                         "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=armed guard=1 "
++                         "limit=%s max_events=128\n",
++                         limitRaw != nullptr ? limitRaw : "default");
++            std::fflush(stderr);
++        }
++        return on;
++    }();
++    return value;
++}
++
++inline uint32_t replayProbeLimit()
++{
++    static const uint32_t value = [] {
++        const char *raw = std::getenv("MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE_LIMIT");
++        if (raw == nullptr || *raw == '\0')
++        {
++            return 8u;
++        }
++
++        char *end = nullptr;
++        const unsigned long parsed = std::strtoul(raw, &end, 10);
++        if (end == raw || *end != '\0')
++        {
++            return 8u;
++        }
++        return static_cast<uint32_t>(std::min<unsigned long>(parsed, 8ul));
++    }();
++    return value;
++}
++
++inline bool isReplayTargetSize(uint32_t width, uint32_t height)
++{
++    return width == 160u && height == 90u;
++}
++
++// Defined by the Metal command-buffer translation unit.  FramebufferMtl uses
++// the same thread-local value to correlate a post-fence readback observation
++// with the replay transaction that produced the most recent target draw.
++extern thread_local uint64_t replayProbeCurrentId;
++
+ template <int Channel>
+ inline bool allowFinalDiagnosticChannel()
+ {
+--- a/src/libANGLE/renderer/metal/mtl_command_buffer.mm
++++ b/src/libANGLE/renderer/metal/mtl_command_buffer.mm
+@@ -20,6 +20,14 @@
+ #include "libANGLE/renderer/metal/mtl_occlusion_query_pool.h"
+ #include "libANGLE/renderer/metal/mtl_resources.h"
+ 
++namespace rx
++{
++namespace meomeo_metal_probe
++{
++thread_local uint64_t replayProbeCurrentId = 0;
++}  // namespace meomeo_metal_probe
++}  // namespace rx
++
+ // Use to compare the new values with the values already set in the command encoder:
+ static inline bool operator==(const MTLViewport &lhs, const MTLViewport &rhs)
+ {
+@@ -38,6 +46,201 @@
+ 
+ namespace
+ {
++
++// GPU0037 keeps the replay transaction state thread-local.  Command replay
++// happens synchronously on the thread which owns the RenderCommandEncoder, so
++// this gives the diagnostic a stable transaction boundary without introducing
++// a process-wide pointer map or changing command ordering.
++struct MeoMeoReplayProbeState
++{
++    bool active          = false;
++    uint64_t replayId    = 0;
++    uint32_t ordinal     = 0;
++    uint32_t eventCount  = 0;
++    uint32_t requestedW  = 0;
++    uint32_t requestedH  = 0;
++    uint32_t actualW     = 0;
++    uint32_t actualH     = 0;
++    id<MTLTexture> requestedTexture = nil;
++    id<MTLTexture> actualTexture    = nil;
++};
++
++thread_local MeoMeoReplayProbeState gMeoMeoReplayProbeState;
++std::atomic<uint64_t> gMeoMeoReplayProbeTransactions{0};
++
++bool BeginMeoMeoReplayProbe(const MTLRenderPassDescriptor *descriptor,
++                            id<MTLTexture> requestedTexture,
++                            uint32_t requestedWidth,
++                            uint32_t requestedHeight)
++{
++    gMeoMeoReplayProbeState = {};
++    meomeo_metal_probe::replayProbeCurrentId = 0;
++    if (!meomeo_metal_probe::replayProbeEnabled())
++    {
++        return false;
++    }
++
++    MTLRenderPassColorAttachmentDescriptor *colorAttachment =
++        descriptor != nullptr ? descriptor.colorAttachments[0] : nil;
++    id<MTLTexture> actualTexture = colorAttachment != nil ? colorAttachment.texture : nil;
++    const uint32_t actualWidth = actualTexture != nil ? static_cast<uint32_t>(actualTexture.width) : 0u;
++    const uint32_t actualHeight = actualTexture != nil ? static_cast<uint32_t>(actualTexture.height) : 0u;
++    const bool requestedTarget =
++        meomeo_metal_probe::isReplayTargetSize(requestedWidth, requestedHeight);
++    const bool actualTarget = meomeo_metal_probe::isReplayTargetSize(actualWidth, actualHeight);
++    // Arm when either side is the target.  This intentionally preserves a
++    // cached-vs-native dimension mismatch instead of filtering it away.
++    if (!requestedTarget && !actualTarget)
++    {
++        return false;
++    }
++
++    const uint64_t transaction =
++        gMeoMeoReplayProbeTransactions.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (transaction > meomeo_metal_probe::replayProbeLimit())
++    {
++        return false;
++    }
++
++    gMeoMeoReplayProbeState.active            = true;
++    gMeoMeoReplayProbeState.replayId          = transaction;
++    gMeoMeoReplayProbeState.requestedW        = requestedWidth;
++    gMeoMeoReplayProbeState.requestedH        = requestedHeight;
++    gMeoMeoReplayProbeState.actualW           = actualWidth;
++    gMeoMeoReplayProbeState.actualH           = actualHeight;
++    gMeoMeoReplayProbeState.requestedTexture  = requestedTexture;
++    gMeoMeoReplayProbeState.actualTexture     = actualTexture;
++    meomeo_metal_probe::replayProbeCurrentId = transaction;
++
++    if (colorAttachment != nil)
++    {
++        std::fprintf(
++            stderr,
++            "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=begin replay_id=%llu ordinal=0 "
++            "requested_texture=0x%llx requested_width=%u requested_height=%u "
++            "actual_texture=0x%llx actual_width=%u actual_height=%u "
++            "load_action=%u store_action=%u store_options=%u\n",
++            static_cast<unsigned long long>(transaction),
++            meomeo_metal_probe::ptr(requestedTexture),
++            requestedWidth,
++            requestedHeight,
++            meomeo_metal_probe::ptr(actualTexture),
++            actualWidth,
++            actualHeight,
++            static_cast<unsigned int>(colorAttachment.loadAction),
++            static_cast<unsigned int>(colorAttachment.storeAction),
++            static_cast<unsigned int>(colorAttachment.storeActionOptions));
++    }
++    else
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=begin replay_id=%llu "
++                     "ordinal=0 requested_texture=0x%llx requested_width=%u "
++                     "requested_height=%u actual_texture=0x0 actual_width=0 actual_height=0 "
++                     "load_action=0 store_action=0 store_options=0\n",
++                     static_cast<unsigned long long>(transaction),
++                     meomeo_metal_probe::ptr(requestedTexture),
++                     requestedWidth,
++                     requestedHeight);
++    }
++    std::fflush(stderr);
++    return true;
++}
++
++bool AllowMeoMeoReplayEvent(const char *event)
++{
++    if (!gMeoMeoReplayProbeState.active || gMeoMeoReplayProbeState.eventCount >= 128u)
++    {
++        return false;
++    }
++    ++gMeoMeoReplayProbeState.ordinal;
++    ++gMeoMeoReplayProbeState.eventCount;
++    (void)event;
++    return true;
++}
++
++void EndMeoMeoReplayProbe(id<MTLRenderCommandEncoder> encoder)
++{
++    if (!gMeoMeoReplayProbeState.active)
++    {
++        return;
++    }
++    if (AllowMeoMeoReplayEvent("end"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=end replay_id=%llu "
++                     "ordinal=%u events=%u encoder_native=0x%llx\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     gMeoMeoReplayProbeState.eventCount,
++                     meomeo_metal_probe::ptr(encoder));
++        std::fflush(stderr);
++    }
++    gMeoMeoReplayProbeState = {};
++}
++
++void RecordMeoMeoReplayIndexBytes(id<MTLBuffer> indexBuffer,
++                                  size_t bufferOffset,
++                                  uint32_t indexCount,
++                                  MTLIndexType indexType,
++                                  uint32_t *values,
++                                  uint32_t *valueCount,
++                                  bool *readable)
++{
++    *valueCount = 0;
++    *readable   = false;
++    if (indexBuffer == nil || indexCount == 0 || indexCount > 6u)
++    {
++        return;
++    }
++    const size_t bytesPerIndex = indexType == MTLIndexTypeUInt32 ? sizeof(uint32_t) : sizeof(uint16_t);
++    const size_t byteCount = static_cast<size_t>(indexCount) * bytesPerIndex;
++    if (bufferOffset > static_cast<size_t>(indexBuffer.length) ||
++        byteCount > static_cast<size_t>(indexBuffer.length) - bufferOffset)
++    {
++        return;
++    }
++    const uint8_t *contents = static_cast<const uint8_t *>(indexBuffer.contents);
++    if (contents == nullptr)
++    {
++        return;
++    }
++    for (uint32_t i = 0; i < indexCount; ++i)
++    {
++        if (indexType == MTLIndexTypeUInt32)
++        {
++            uint32_t value = 0;
++            std::memcpy(&value, contents + bufferOffset + i * bytesPerIndex, sizeof(value));
++            values[i] = value;
++        }
++        else
++        {
++            uint16_t value = 0;
++            std::memcpy(&value, contents + bufferOffset + i * bytesPerIndex, sizeof(value));
++            values[i] = static_cast<uint32_t>(value);
++        }
++    }
++    *valueCount = indexCount;
++    *readable   = true;
++}
++
++void RecordMeoMeoReplayBufferContents(id<MTLBuffer> buffer,
++                                      uint32_t offset,
++                                      uint64_t *hash,
++                                      uint32_t *sampleBytes)
++{
++    *hash       = 0;
++    *sampleBytes = 0;
++    if (buffer == nil || offset >= buffer.length || buffer.contents == nullptr)
++    {
++        return;
++    }
++    const size_t available = static_cast<size_t>(buffer.length) - offset;
++    const size_t sample = std::min<size_t>(available, 4096u);
++    *hash = meomeo_metal_probe::fnv1a64(
++        static_cast<const uint8_t *>(buffer.contents) + offset, sample);
++    *sampleBytes = static_cast<uint32_t>(sample);
++}
+ 
+ void RecordMeoMeoTargetDraw(const RenderCommandEncoder &encoder,
+                             const char *drawKind,
+@@ -167,6 +370,17 @@
+ {
+     id<MTLRenderPipelineState> state = stream->fetch<id<MTLRenderPipelineState>>();
+     [encoder setRenderPipelineState:state];
++    if (AllowMeoMeoReplayEvent("set_pipeline"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_pipeline "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx pipeline_native=0x%llx\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     meomeo_metal_probe::ptr(state));
++        std::fflush(stderr);
++    }
+     [state ANGLE_MTL_RELEASE];
+ }
+ 
+@@ -239,6 +453,26 @@
+     uint32_t offset      = stream->fetch<uint32_t>();
+     uint32_t index       = stream->fetch<uint32_t>();
+     [encoder setVertexBuffer:buffer offset:offset atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_vertex_buffer"))
++    {
++        uint64_t hash = 0;
++        uint32_t sampleBytes = 0;
++        RecordMeoMeoReplayBufferContents(buffer, offset, &hash, &sampleBytes);
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_vertex_buffer "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx buffer_native=0x%llx "
++                     "index=%u offset=%u length=%lu cpu_sample_bytes=%u cpu_sample_fnv1a64=0x%llx\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     meomeo_metal_probe::ptr(buffer),
++                     index,
++                     offset,
++                     buffer != nil ? static_cast<unsigned long>(buffer.length) : 0ul,
++                     sampleBytes,
++                     static_cast<unsigned long long>(hash));
++        std::fflush(stderr);
++    }
+     [buffer ANGLE_MTL_RELEASE];
+ }
+ 
+@@ -248,6 +482,18 @@
+     uint32_t offset = stream->fetch<uint32_t>();
+     uint32_t index  = stream->fetch<uint32_t>();
+     [encoder setVertexBufferOffset:offset atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_vertex_buffer_offset"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_vertex_buffer_offset "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx index=%u offset=%u\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     index,
++                     offset);
++        std::fflush(stderr);
++    }
+ }
+ 
+ void SetVertexBytesCmd(id<MTLRenderCommandEncoder> encoder, IntermediateCommandStream *stream)
+@@ -256,6 +502,21 @@
+     const uint8_t *bytes = stream->fetch(size);
+     uint32_t index       = stream->fetch<uint32_t>();
+     [encoder setVertexBytes:bytes length:size atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_vertex_bytes"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_vertex_bytes "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx index=%u size=%llu "
++                     "fnv1a64=0x%llx\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     index,
++                     static_cast<unsigned long long>(size),
++                     static_cast<unsigned long long>(
++                         bytes != nullptr ? meomeo_metal_probe::fnv1a64(bytes, size) : 0));
++        std::fflush(stderr);
++    }
+ }
+ 
+ void SetVertexSamplerStateCmd(id<MTLRenderCommandEncoder> encoder,
+@@ -287,6 +548,26 @@
+     uint32_t offset      = stream->fetch<uint32_t>();
+     uint32_t index       = stream->fetch<uint32_t>();
+     [encoder setFragmentBuffer:buffer offset:offset atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_fragment_buffer"))
++    {
++        uint64_t hash = 0;
++        uint32_t sampleBytes = 0;
++        RecordMeoMeoReplayBufferContents(buffer, offset, &hash, &sampleBytes);
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_fragment_buffer "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx buffer_native=0x%llx "
++                     "index=%u offset=%u length=%lu cpu_sample_bytes=%u cpu_sample_fnv1a64=0x%llx\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     meomeo_metal_probe::ptr(buffer),
++                     index,
++                     offset,
++                     buffer != nil ? static_cast<unsigned long>(buffer.length) : 0ul,
++                     sampleBytes,
++                     static_cast<unsigned long long>(hash));
++        std::fflush(stderr);
++    }
+     [buffer ANGLE_MTL_RELEASE];
+ }
+ 
+@@ -296,6 +577,18 @@
+     uint32_t offset = stream->fetch<uint32_t>();
+     uint32_t index  = stream->fetch<uint32_t>();
+     [encoder setFragmentBufferOffset:offset atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_fragment_buffer_offset"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_fragment_buffer_offset "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx index=%u offset=%u\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     index,
++                     offset);
++        std::fflush(stderr);
++    }
+ }
+ 
+ void SetFragmentBytesCmd(id<MTLRenderCommandEncoder> encoder, IntermediateCommandStream *stream)
+@@ -304,6 +597,21 @@
+     const uint8_t *bytes = stream->fetch(size);
+     uint32_t index       = stream->fetch<uint32_t>();
+     [encoder setFragmentBytes:bytes length:size atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_fragment_bytes"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_fragment_bytes "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx index=%u size=%llu "
++                     "full_size_fnv1a64=0x%llx\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     index,
++                     static_cast<unsigned long long>(size),
++                     static_cast<unsigned long long>(
++                         bytes != nullptr ? meomeo_metal_probe::fnv1a64(bytes, size) : 0));
++        std::fflush(stderr);
++    }
+ }
+ 
+ void SetFragmentSamplerStateCmd(id<MTLRenderCommandEncoder> encoder,
+@@ -317,6 +625,21 @@
+                          lodMinClamp:lodMinClamp
+                          lodMaxClamp:lodMaxClamp
+                              atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_fragment_sampler"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_fragment_sampler "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx sampler_native=0x%llx "
++                     "index=%u lod_min=%g lod_max=%g\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     meomeo_metal_probe::ptr(state),
++                     index,
++                     lodMinClamp,
++                     lodMaxClamp);
++        std::fflush(stderr);
++    }
+     [state ANGLE_MTL_RELEASE];
+ }
+ 
+@@ -343,6 +666,22 @@
+         std::fflush(stderr);
+     }
+     [encoder setFragmentTexture:texture atIndex:index];
++    if (AllowMeoMeoReplayEvent("set_fragment_texture"))
++    {
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=set_fragment_texture "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx texture_native=0x%llx "
++                     "index=%u width=%lu height=%lu format=0x%lx\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     meomeo_metal_probe::ptr(texture),
++                     index,
++                     texture != nil ? static_cast<unsigned long>(texture.width) : 0ul,
++                     texture != nil ? static_cast<unsigned long>(texture.height) : 0ul,
++                     texture != nil ? static_cast<unsigned long>(texture.pixelFormat) : 0ul);
++        std::fflush(stderr);
++    }
+     [texture ANGLE_MTL_RELEASE];
+ }
+ 
+@@ -378,6 +717,38 @@
+                          indexType:indexType
+                        indexBuffer:indexBuffer
+                  indexBufferOffset:bufferOffset];
++    if (AllowMeoMeoReplayEvent("draw_indexed"))
++    {
++        uint32_t values[6] = {};
++        uint32_t valueCount = 0;
++        bool readable = false;
++        RecordMeoMeoReplayIndexBytes(indexBuffer, bufferOffset, indexCount, indexType, values,
++                                     &valueCount, &readable);
++        std::fprintf(stderr,
++                     "MEOMEOPLAYER_ANGLE_METAL_REPLAY_PROBE event=draw_indexed "
++                     "replay_id=%llu ordinal=%u encoder_native=0x%llx primitive=%u "
++                     "index_count=%u index_type=%u index_buffer_native=0x%llx "
++                     "index_buffer_offset=%llu index_buffer_length=%lu "
++                     "cpu_indices_readable=%d cpu_index_count=%u cpu_indices=%u,%u,%u,%u,%u,%u\n",
++                     static_cast<unsigned long long>(gMeoMeoReplayProbeState.replayId),
++                     gMeoMeoReplayProbeState.ordinal,
++                     meomeo_metal_probe::ptr(encoder),
++                     static_cast<unsigned int>(primitiveType),
++                     indexCount,
++                     static_cast<unsigned int>(indexType),
++                     meomeo_metal_probe::ptr(indexBuffer),
++                     static_cast<unsigned long long>(bufferOffset),
++                     indexBuffer != nil ? static_cast<unsigned long>(indexBuffer.length) : 0ul,
++                     readable ? 1 : 0,
++                     valueCount,
++                     values[0],
++                     values[1],
++                     values[2],
++                     values[3],
++                     values[4],
++                     values[5]);
++        std::fflush(stderr);
++    }
+     [indexBuffer ANGLE_MTL_RELEASE];
+ }
+ 
+@@ -1379,6 +1750,21 @@
+         ANGLE_MTL_LOG("Creating new render command encoder with desc: %@",
+                       [mCachedRenderPassDescObjC description]);
+ 
++        const RenderPassAttachmentDesc &requestedAttachment =
++            mRenderPassDesc.colorAttachments[0];
++        id<MTLTexture> requestedTexture = requestedAttachment.texture != nullptr
++                                               ? requestedAttachment.texture->get()
++                                               : nil;
++        const uint32_t requestedWidth = requestedTexture != nil
++                                            ? static_cast<uint32_t>(requestedTexture.width)
++                                            : 0u;
++        const uint32_t requestedHeight = requestedTexture != nil
++                                             ? static_cast<uint32_t>(requestedTexture.height)
++                                             : 0u;
++        const bool replayProbeActive =
++            BeginMeoMeoReplayProbe(mCachedRenderPassDescObjC.get(), requestedTexture,
++                                   requestedWidth, requestedHeight);
++
+         id<MTLRenderCommandEncoder> metalCmdEncoder =
+             [cmdBuffer().get() renderCommandEncoderWithDescriptor:mCachedRenderPassDescObjC];
+ 
+@@ -1401,6 +1787,11 @@
+             CmdType cmdType            = mCommands.fetch<CmdType>();
+             CommandEncoderFunc encoder = gCommandEncoders[static_cast<int>(cmdType)];
+             encoder(metalCmdEncoder, &mCommands);
++        }
++
++        if (replayProbeActive)
++        {
++            EndMeoMeoReplayProbe(metalCmdEncoder);
+         }
+ 
+         mCommands.clear();

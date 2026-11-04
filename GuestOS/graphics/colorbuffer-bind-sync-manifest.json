@@ -1,0 +1,104 @@
+{
+  "schema": "meomeoplayer.guest.graphics.colorbuffer-bind-sync.v1",
+  "status": "source-and-probe-ready-linux-builder-required",
+  "purpose": "Reproduce and validate the gfxstream ColorBuffer bind lifetime fix in the Android guest without adding the stress binary to the production image.",
+  "source": {
+    "aosp_tag": "android-16.0.0_r4",
+    "project_path": "hardware/google/gfxstream",
+    "pinned_baseline_revision": "7e9d595b097b23f5fa5c114088245c819e29a9af",
+    "baseline_revision_role": "The peeled gfxstream commit at the official Android 16 r4 tag. The Linux checkout must report this actual revision before applying the patch.",
+    "actual_revision_policy": "If the builder's gfxstream revision differs, do not force the patch or claim the pinned hash is applied. Rebase the three semantic edits onto that revision, run git apply --check or an equivalent reviewed change, and record the actual revision, changed-file hashes, and new patch hash in builder provenance.",
+    "baseline_files": [
+      {
+        "path": "guest/egl/egl.cpp",
+        "sha256_before_new0009": "dad924eb836df784bd01603f1ccb141c18443761f83a1c21598072477240527a"
+      },
+      {
+        "path": "guest/GLESv1/gl.cpp",
+        "sha256_before_new0009": "3ddde4846c075d05252a543dfd447adea40e7dedc31e6627881408e5eec268b6"
+      },
+      {
+        "path": "guest/GLESv2/gl2.cpp",
+        "sha256_before_new0009": "861e9b962019c1b4e935e5ada0307803c4b89fbc1948c0e248e12f47542af9ab"
+      }
+    ],
+    "official_r4_source_provenance": {
+      "gitiles_tag": "https://android.googlesource.com/platform/hardware/google/gfxstream/+/refs/tags/android-16.0.0_r4",
+      "peeled_commit": "7e9d595b097b23f5fa5c114088245c819e29a9af",
+      "files_read_only_checked": true,
+      "patch_dry_run": "patch --batch --forward --fuzz=0 --no-backup-if-mismatch -p1 --dry-run",
+      "after_sha256": {
+        "guest/egl/egl.cpp": "d5a355bfc7b9b1badfe8252bd56b91e023c93693664a77edc23a3746db0d85b6",
+        "guest/GLESv1/gl.cpp": "100ec9f9174f0ec7a81862dbf1e4f38925cfa1a1e2c320643e1b085a35763afa",
+        "guest/GLESv2/gl2.cpp": "15152d032e682feddbbac103cc824fe8e619af3fc6eedd3b33a016edc6033d21"
+      }
+    }
+  },
+  "patch_chain": {
+    "prior_gfxstream_patches": [
+      {
+        "path": "NativeRuntime/AndroidEngine/patches/new0004-explicit-angle-libraries.patch",
+        "sha256": "4c17d00c12093427c90292dff00723a0458946754e2b36342dc50e4eeebfc405"
+      },
+      {
+        "path": "NativeRuntime/AndroidEngine/patches/new0005-egl-on-egl-es-profile.patch",
+        "sha256": "ed61791680a730e9777ab7b1b25f2d6d84d81b322546a77820b002428e63cff2"
+      },
+      {
+        "path": "NativeRuntime/AndroidEngine/patches/new0006-colorbuffer-lifetime.patch",
+        "sha256": "b0a799ae187f93666c8e44c6e537f6cb2b76c0034dfcd33abfbfd3d438be785b"
+      }
+    ],
+    "compatibility_patch": {
+      "path": "GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
+      "sha256": "95ae15265f53e0e2ec3cde7f5bc1fba42b01fbde0ec9082a05d620d0262c8150",
+      "apply_from_aosp_root": "git apply --check -p1 GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
+      "apply_from_gfxstream_project": "git -C hardware/google/gfxstream apply --check -p4 GuestOS/patches/new0009-colorbuffer-bind-sync-compatibility.patch",
+      "changed_files": [
+        "hardware/google/gfxstream/guest/egl/egl.cpp",
+        "hardware/google/gfxstream/guest/GLESv1/gl.cpp",
+        "hardware/google/gfxstream/guest/GLESv2/gl2.cpp"
+      ],
+      "design": "Keep the existing asynchronous rcBindTexture call and immediately issue the existing synchronous rcGetRendererVersion readback on the same render-control stream. The readback fences the bind before the guest-side pbuffer or native-image owner can close its ColorBuffer. No new render-control opcode, software renderer, timeout retention, or log suppression is introduced.",
+      "diagnostic_patch_policy": "new0007 and new0008 remain diagnostic-only host patches. They are not required by this compatibility delta and must not be silently added to a release guest/host package."
+    }
+  },
+  "probe": {
+    "source": "GuestOS/graphics/probes/ColorBufferBindSyncStress.cpp",
+    "source_sha256": "6a3f308c07bb11406b84c86d58f9f072cfe542782326954b5ac82225e3907e24",
+    "android_bp": "GuestOS/graphics/probes/Android.bp",
+    "android_bp_sha256": "204f8b3c283064f77f761681c366d9f37ba596686c253c8fc71cf17e45779780",
+    "aosp_staging": {
+      "source_directory": "GuestOS/graphics/probes",
+      "target_directory": "device/meomeo/meomeo_arm64/graphics/probes",
+      "policy": "Copy this directory into the marked MeoMeoPlayer device overlay for the private builder pass. Do not add its module name to any product makefile or PRODUCT_PACKAGES list."
+    },
+    "soong_module": "meomeo_colorbuffer_bind_sync_stress",
+    "build_command": "m meomeo_colorbuffer_bind_sync_stress",
+    "deployment_policy": "Build on Linux/AOSP, copy the resulting 64-bit binary to a private adb shell or /data/local/tmp path, run validation, collect stdout/stderr and remove the binary. Do not add the module to PRODUCT_PACKAGES or preinstall it in the lightweight guest.",
+    "modes": {
+      "positive_pbuffer": "--mode=pbuffer --iterations=N renders a texture-capable producer pbuffer, switches the context to a separate render pbuffer before eglBindTexImage, then immediately destroys the producer surface. No GL query, readback, context transition, or eglReleaseTexImage call is allowed between bind and destroy because any of them can flush an unfenced guest command. The first glFinish/error query/readback occurs only after close. --retirement-delay-ms=0..30000 optionally waits after close to amplify background retirement and is recorded as probe delay only.",
+      "positive_native_buffer": "--mode=native --iterations=N allocates an AHardwareBuffer, converts it with eglGetNativeClientBufferANDROID, creates an EGL_NATIVE_BUFFER_ANDROID image, binds with glEGLImageTargetTexture2DOES, immediately destroys the EGL image and releases the AHardwareBuffer without a GL query or finish between bind and close, then performs the optional retirement delay and post-close GL/readback checks.",
+      "combined": "--mode=both --iterations=N runs both positive producers. Native-buffer extension absence or a failed native iteration is a failure; it is never reported as a pass. Use --retirement-delay-ms=8000 with a small iteration count to amplify the old pending-command retirement window during comparison runs.",
+      "legacy_negative": "--mode=legacy-negative --iterations=N calls eglBindTexImage and eglReleaseTexImage with EGL_NO_SURFACE and requires the deployed EGL stack to reject both calls with an EGL error. This is an API-error control, not a claim that an unfenced guest race is safe."
+    },
+    "result_contract": "The process exits zero only when every requested core iteration in the selected required mode passes. Output includes requested, executed, passed, failed, unsupported, API-failure, AHardwareBuffer descriptor-failure, release-failure, release-deferred, GL-failure, expected-rejection, and unexpected-success counts. Pbuffer producer release is intentionally deferred/skipped before close so it cannot flush the race; release-deferred records that choice. A missing extension is recorded as unsupported and fails native-only or --require-native validation.",
+    "runtime_requirements": [
+      "A booted Android guest using the matching hardware Metal host backend",
+      "ADB access to the exact guest under test",
+      "A Linux/AOSP-built binary linked against the deployed EGL/GLES stack",
+      "No software-rendering fallback"
+    ]
+  },
+  "verification": {
+    "not_run_here": "This macOS workspace has no Android Bionic/Soong toolchain for this module, so no guest binary or remote build is claimed by this manifest.",
+    "required_builder_evidence": [
+      "actual gfxstream revision and clean apply/rebase evidence",
+      "Soong compile/link command and output binary SHA-256",
+      "positive pbuffer per-iteration result log",
+      "positive native-buffer per-iteration result log or an explicit unsupported failure",
+      "legacy-negative result log",
+      "host GPU backend package provenance and SHA-256"
+    ]
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "schema": "meomeoplayer.gpu-angle-metal-active-encoder-probe-build.v1",
+  "candidate": "new0031-angle-metal-active-encoder-probe-20261022",
+  "created_at_utc": "2026-10-22T10:22:08Z",
+  "build": {
+    "artifact": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+    "artifact_sha256": "bd0a6fbcaadb6acf55769876c60b04e26f3ce7b21d42fdcd6e53e11051e199c4",
+    "artifact_size": 13552448,
+    "package_artifact_sha256": "23548e8d8f7b1720f5ec94a50135e77b72bace54cbe2429cf3509a77568f80fb",
+    "package_artifact_size": 13473776,
+    "command": "ninja -C source/angle/out/arm64-metal libGLESv2.dylib",
+    "incremental_from": "new0030 out/arm64-metal (ContextMtl.o + link)",
+    "log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/build/ninja-angle-0031-final-check.log",
+    "sdk": "/Applications/Xcode-beta.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk",
+    "target": "arm64 macOS dylib",
+    "working_directory": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle"
+  },
+  "source": {
+    "baseline_candidate": "new0030-angle-metal-encoder-probe-20261022",
+    "baseline_file": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0030-angle-metal-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm",
+    "baseline_sha256": "2454afe77abc2f448364634bc6a04457cd1b08cbc59b7dea23f975c85dd97093",
+    "changed_file": "src/libANGLE/renderer/metal/ContextMtl.mm",
+    "changed_file_count": 1,
+    "full_angle_archive_preserved": true,
+    "modified_file": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/src/libANGLE/renderer/metal/ContextMtl.mm",
+    "modified_sha256": "2d95ede9c88a98d3839c70caeba3a02deff65e3eab42ef58ba7f8a955664c87f",
+    "patch": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/build/new0031-angle-metal-active-encoder-probe.patch",
+    "patch_sha256": "2046ec15400ad99b115bce6dd2d9c42fc30d17a98390105c1f7c0119a5c3f819",
+    "prior_0030_direct_stderr_probe_preserved": true,
+    "diagnostic_change": "post-handleDirtyRenderPass final-draw checkpoint for first=21,count=4,viewport=160x90; logs requested/active descriptor and native identities without returning on invalid or mismatched active attachment"
+  },
+  "package": {
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/package-final44-gpu0031-angle-metal-active-encoder-probe-20261022",
+    "manifest": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/package-final44-gpu0031-angle-metal-active-encoder-probe-20261022/system.json",
+    "manifest_sha256": "d7203afcce86d36b43b1cab043dab330c2026affdec33212671c2cffdf23df59",
+    "manifest_file_count": 303,
+    "release_id": "meomeo-final44-gpu0031-angle-metal-active-encoder-probe-candidate-20261022",
+    "angle_dylib": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/package-final44-gpu0031-angle-metal-active-encoder-probe-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+    "angle_dylib_sha256": "23548e8d8f7b1720f5ec94a50135e77b72bace54cbe2429cf3509a77568f80fb",
+    "angle_dylib_size": 13473776,
+    "host_gpu_backend": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/package-final44-gpu0031-angle-metal-active-encoder-probe-20261022/emulator/lib64/libgfxstream_backend.dylib",
+    "host_gpu_backend_sha256": "87a74fb27e2b3ca74360e68ebbd03285dfc7861b9fbcf7b32f5c7b7d4044785b",
+    "system_image": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/package-final44-gpu0031-angle-metal-active-encoder-probe-20261022/system-images/android-36/meomeo/arm64-v8a/system.img",
+    "system_image_sha256": "46f0f791bd294f9dd94a813d00a377cc594381bd3ef342e6c1fe46f42f00bcd3",
+    "no_guest_image_changes": true
+  },
+  "gates": {
+    "adb_called": false,
+    "vm_touched": false,
+    "fixture_launch_attempted": false,
+    "codesign_source": "passed",
+    "codesign_package": "passed",
+    "codesign_source_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/build/codesign-source-0031-final.log",
+    "codesign_package_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/build/codesign-package-0031-final.log",
+    "dlopen_rtld_now": [
+      {
+        "label": "source",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/source/angle/out/arm64-metal/libGLESv2.dylib",
+        "mode": "RTLD_NOW|RTLD_LOCAL",
+        "ok": true,
+        "handle": 1791945936,
+        "software_fallback": false
+      },
+      {
+        "label": "package",
+        "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/package-final44-gpu0031-angle-metal-active-encoder-probe-20261022/emulator/lib64/gles_angle/libGLESv2.dylib",
+        "mode": "RTLD_NOW|RTLD_LOCAL",
+        "ok": true,
+        "handle": 1791946704,
+        "software_fallback": false
+      }
+    ],
+    "dlopen_log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/build/dlopen-0031-final.json",
+    "system_verify": {
+      "status": "files_verified",
+      "log": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0031-angle-metal-active-encoder-probe-20261022/build/system-verify-0031-final.log"
+    },
+    "fixture_preparation": {
+      "status": "prepared_stopped",
+      "receipt": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0031-angle-metal-active-encoder-probe-20261022/gpu0031-angle-metal-active-encoder-probe-fixture-receipt.json",
+      "handoff": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final44-gpu0031-angle-metal-active-encoder-probe-20261022/gpu0031-parent-handoff.json"
+    }
+  },
+  "scope": {
+    "default_guard_off": true,
+    "env_guard": "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE=1",
+    "env_limit": "MEOMEOPLAYER_ANGLE_METAL_ENCODER_PROBE_LIMIT (default 8, max 64; fixture uses 32)",
+    "gpu_backend": "Host GPU / ANGLE Metal",
+    "probe_effect": "direct stderr event=armed plus bounded descriptor/native identity reads; no readback, glFinish, encoder mutation, or fallback",
+    "production_cpu_copy": false,
+    "purpose": "Bounded diagnosis of the exact final 160x90 blur draw after render-pass dirty handling",
+    "software_rendering_fallback": false,
+    "fixture_display_name": "MeoMeo Shader QA 31",
+    "fixture_instance_id": "E1B13037-0A88-4699-B7E5-5759B30EB3DB"
+  },
+  "verification_notes": [
+    "The source and package dylibs loaded with RTLD_NOW|RTLD_LOCAL in the offline loader gate.",
+    "The managed-system verifier reported files_verified; it does not establish boot, root, Play, or runtime GPU success.",
+    "The fresh fixture preparation completed without VM boot, ADB, GUI launch, or userdata preallocation; parent owns the later bounded runtime test."
+  ]
+}

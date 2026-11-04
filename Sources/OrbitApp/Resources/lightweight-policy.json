@@ -1,0 +1,187 @@
+{
+  "schema": "meomeoplayer.guest.lightweight-policy.v1",
+  "profile": "gaming_4gb",
+  "status": "source_policy",
+  "scope": "AOSP product composition and MeoMeoHome presentation",
+  "device_target": {
+    "use_case": "Liên Quân Mobile and general Android gaming",
+    "guest_memory_gib": 4,
+    "low_ram_mode": false,
+    "low_ram_mode_reason": "Android low-RAM behavior changes framework and app memory policy. Keep normal heuristics until a before/after boot and game-session measurement shows a benefit.",
+    "runtime_mutation": false,
+    "note": "This file is copied into the product image as documentation and policy data. It does not uninstall packages from an already running guest."
+  },
+  "runtime_profile": {
+    "schema": "meomeoplayer.guest.lightweight-runtime.v1",
+    "default_for_managed_guest": true,
+    "explicit_opt_in_for_external_guest": true,
+    "operation": "disable-user-only",
+    "restoration": "receipt-only",
+    "receipt_schema": "meomeoplayer.guest.lightweight-receipt.v1",
+    "note": "The host may apply this profile after boot only with a fenced managed guest. It records the observed per-instance state outside the guest and restores only packages it changed."
+  },
+  "build_application": {
+    "make_file": "GuestOS/device/meomeo/meomeo_arm64/meomeo_arm64.mk",
+    "profile_variable": "MEOMEO_LIGHTWEIGHT_PROFILE=gaming_4gb",
+    "mechanism": "Select the non-installable MeoMeoBrowserLegacyOptionalAppOverrides compatibility module whenever MeoMeoBrowser is shipped, and select MeoMeoLightweightOptionalAppOverrides only for gaming_4gb; their standard overrides lists are applied by AOSP's final product-installed-modules pass after product inheritance.",
+    "why_final_filter": "AOSP product files record inherited PRODUCT_PACKAGES as @inherit nodes and expand them later. A local filter-out in the product file cannot reliably remove inherited core.mk entries. The selected manifest-only modules participate in AOSP's module-overrides pass; the broad gaming list is profile-gated, while the browser compatibility module is selected whenever MeoMeoBrowser is shipped.",
+    "provider_rule": "Only app modules in safe_disable_user are removed from the product list. Provider, framework, input, Google and root entries in core_keep are not candidates."
+  },
+  "core_keep": [
+    {
+      "kind": "product_owned",
+      "build_modules": ["MeoMeoHome", "MeoMeoBrowser", "MeoMeoRoot", "meomeorootd", "MeoMeoSu", "MeoMeoRootShell", "MeoMeoRootCtl"],
+      "package_names": ["dev.meomeoplayer.home", "dev.meomeoplayer.browser", "dev.meomeoplayer.root"],
+      "reason": "Launcher, native browser shell, root consent UI, broker and root protocol are part of the product contract."
+    },
+    {
+      "kind": "google_play_runtime",
+      "build_modules": ["MeoMeoPlayStore", "MeoMeoGmsCore", "MeoMeoGsf"],
+      "package_names": ["com.android.vending", "com.google.android.gms", "com.google.android.gsf"],
+      "reason": "Keep Play Store, Google Play services and Google Services Framework available in the same guest profile."
+    },
+    {
+      "kind": "framework_and_install",
+      "build_modules": ["Settings", "SystemUI", "PackageInstaller", "DocumentsUI", "MediaProvider", "ExternalStorageProvider", "PermissionController", "WebView", "WebViewGoogle", "InputDevices", "LatinIME", "SettingsProvider"],
+      "package_names": ["com.android.settings", "com.android.systemui", "com.android.providers.media", "com.android.externalstorage", "com.android.permissioncontroller", "com.android.inputmethod.latin", "com.android.providers.settings", "com.android.webview", "com.google.android.webview", "com.android.packageinstaller", "com.google.android.packageinstaller", "com.google.android.documentsui", "com.android.documentsui"],
+      "reason": "Settings, host navigation integration, package installation, file access, media, permissions, WebView and keyboard are required for a usable emulator. Package-name variants are listed because AOSP/GMS images can use different WebView, DocumentsUI and PackageInstaller identities."
+    },
+    {
+      "kind": "providers_and_runtime_services",
+      "build_modules": ["CalendarProvider", "ContactsProvider", "DownloadProvider", "ExternalStorageProvider", "MtpDocumentsProvider", "TelephonyProvider", "BlockedNumberProvider", "CaptivePortalLogin", "FusedLocation"],
+      "package_names": ["com.android.providers.calendar", "com.android.providers.contacts", "com.android.providers.downloads", "com.android.providers.media", "com.android.providers.media.module", "com.android.externalstorage", "com.android.providers.telephony", "com.android.providers.blockednumber", "com.android.captiveportallogin", "com.android.location.fused"],
+      "reason": "The lightweight profile must not break storage, media, permissions, downloads, account/contact access, networking or game runtime dependencies."
+    }
+  ],
+  "safe_disable_user": [
+    {
+      "package_names": ["com.android.dreams.basic"],
+      "build_modules": ["BasicDreams"],
+      "protected_dependencies": ["DreamManagerService"],
+      "reason": "The bundled Basic Dreams screensaver is a demo surface and is not needed for a gaming guest; the framework dream service remains part of Android.",
+      "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
+    },
+    {
+      "package_names": ["com.android.calendar"],
+      "build_modules": ["Calendar"],
+      "protected_dependencies": ["com.android.providers.calendar", "CalendarProvider"],
+      "reason": "AOSP calendar UI is a bundled user app and is not needed for the gaming desktop; its provider remains protected.",
+      "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
+    },
+    {
+      "package_names": ["com.android.camera2"],
+      "build_modules": ["Camera2"],
+      "protected_dependencies": ["camera.provider", "android.hardware.camera"],
+      "reason": "The bundled camera UI is optional for the gaming profile; camera framework and HAL capability remain untouched.",
+      "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
+    },
+    {
+      "package_names": ["com.android.contacts"],
+      "build_modules": ["Contacts"],
+      "protected_dependencies": ["com.android.providers.contacts", "ContactsProvider"],
+      "reason": "The bundled contacts UI is optional; the contacts provider remains available for account and app interoperability.",
+      "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
+    },
+    {
+      "package_names": ["com.android.gallery3d"],
+      "build_modules": ["Gallery2"],
+      "protected_dependencies": ["MediaProvider", "ExternalStorageProvider"],
+      "reason": "The legacy gallery UI is optional; media and external storage providers remain protected.",
+      "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
+    },
+    {
+      "package_names": ["com.android.email"],
+      "build_modules": ["Email"],
+      "protected_dependencies": ["WebView", "PermissionController", "DownloadProvider"],
+      "reason": "The bundled email client is optional for a gaming guest; shared WebView, permissions and downloads remain protected.",
+      "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
+    },
+    {
+      "package_names": ["com.android.music"],
+      "build_modules": ["Music"],
+      "protected_dependencies": ["MediaProvider", "AudioFlinger"],
+      "reason": "The legacy music UI is optional; media services remain protected.",
+      "restoration": "Set MEOMEO_LIGHTWEIGHT_PROFILE=full and rebuild the product."
+    },
+    {
+      "package_names": ["com.android.browser"],
+      "build_modules": ["Browser2"],
+      "protected_dependencies": ["WebView", "PermissionController", "DownloadProvider"],
+      "reason": "The legacy AOSP browser UI is optional because MeoMeoBrowser owns the product browser role while WebView, downloads, permissions and Play Store remain protected. Its Browser2 override is isolated in MeoMeoBrowserLegacyOptionalAppOverrides.",
+      "restoration": "Changing MEOMEO_LIGHTWEIGHT_PROFILE to full is not sufficient while MeoMeoBrowser is shipped; remove or replace MeoMeoBrowserLegacyOptionalAppOverrides in the product and rebuild, or install a user browser."
+    }
+  ],
+  "launcher_policy": {
+    "default_grid": "Pinned MeoMeoHome tools plus launchable apps, with bundled Calendar/Camera/Contacts/Gallery hidden from the first view.",
+    "all_apps": "The switch exposes installed launchable apps; the launcher never uninstalls a user app.",
+    "icon_cache": {
+      "implementation": "Bounded LRU of Drawable.ConstantState",
+      "limit": 96,
+      "loading": "Lazy per visible GridView row; package-list refresh does not decode every icon"
+    },
+    "package_updates": "A non-exported package broadcast receiver coalesces added/changed/removed events into one refresh and invalidates only the changed package icon."
+  },
+  "runtime_policy": {
+    "background_processes": "Use normal Android LMK/idle policy; no periodic force-stop, task killer or hidden game process termination.",
+    "memory": "Do not set ro.config.low_ram=true for the 4 GiB gaming target without measured game-session evidence.",
+    "measurement_required": true
+  },
+  "evidence": [
+    {
+      "type": "aosp_primary",
+      "source": "https://android.googlesource.com/platform/build/+/refs/heads/android16-qpr1-release/core/main.mk",
+      "claim": "AOSP builds the product module list from the final product PRODUCT_PACKAGES value and expands required modules after that list is collected."
+    },
+    {
+      "type": "aosp_primary",
+      "source": "https://android.googlesource.com/platform/build/+/refs/tags/android-16.0.0_r4/core/product.mk",
+      "claim": "inherit-product records @inherit nodes and expands the inherited product values later, so a local filter-out in a child product file cannot be treated as a reliable removal of inherited package names."
+    },
+    {
+      "type": "aosp_primary",
+      "source": "https://android.googlesource.com/platform/build/+/refs/tags/android-16.0.0_r4/core/main.mk",
+      "claim": "The final product-installed-modules pass calls module-overrides before resolving required modules; a selected module with an explicit overrides list is the supported package-removal mechanism."
+    },
+    {
+      "type": "aosp_primary",
+      "source": "https://android.googlesource.com/platform/build/+/14aa63a52a3e05079b85c409ec1c1c98f0781458/target/product/core.mk",
+      "claim": "The AOSP core product list contains optional user-facing modules such as Calendar, Browser2, Contacts and Email alongside protected framework/provider modules."
+    },
+    {
+      "type": "aosp_public_test_key",
+      "source": "https://android.googlesource.com/platform/build/+/refs/tags/android-16.0.0_r4/target/product/security/platform.x509.pem",
+      "claim": "The pinned Android 16.0.0_r4 source publishes a development platform certificate whose SHA-256 digest is c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8. This is a candidate test key only; it is not evidence that the current guest image uses the same signing lineage."
+    },
+    {
+      "type": "local_readonly_inventory",
+      "source": "research/mumu-inspection/guest-readonly-state.json",
+      "claim": "The inspected MuMu-like guest kept Google Play services, GSF, Phonesky and a root-visible user build in one running guest; this is an observation of that selected guest, not a MeoMeo compatibility verdict."
+    },
+    {
+      "type": "local_readonly_inventory",
+      "source": "research/mumu-inspection/lienquan-apk-inventory.json",
+      "claim": "Liên Quân's inspected arm64 bundle is about 225 MiB across base, asset and arm64 APKs before runtime allocations, so app payload and renderer measurements must be separated from launcher memory."
+    }
+  ],
+  "acceptance": {
+    "required_before_after": [
+      "Record the same cold-boot path until MeoMeoHome is interactive: elapsed time, guest RSS/PSS and host CPU samples.",
+      "After a 60 second idle settle, record dumpsys meminfo for system_server, com.android.systemui, MeoMeoHome, com.google.android.gms and com.android.vending.",
+      "Launch the same Liên Quân build and record the same 60 second in-menu and 60 second match windows; record total guest memory and CPU without killing background processes.",
+      "Verify core_keep package names or their documented AOSP variants, Play Store launch, DocumentsUI file open, keyboard input and root broker status after the image build."
+    ],
+    "success_rule": "Report exact before/after values and package-presence checks. Do not call the image smaller or faster until the final built image and these measurements are available.",
+    "suggested_commands": [
+      "adb shell dumpsys meminfo",
+      "adb shell dumpsys meminfo com.google.android.gms",
+      "adb shell dumpsys meminfo com.android.vending",
+      "adb shell dumpsys cpuinfo -c 5",
+      "adb shell cat /proc/meminfo",
+      "adb shell /system/bin/meomeo-rootctl status"
+    ]
+  },
+  "restoration": {
+    "full_profile": "MEOMEO_LIGHTWEIGHT_PROFILE=full",
+    "note": "Full image restoration is a new deterministic build. The separate host runtime profile may restore only the packages recorded as changed in that instance's receipt; it never derives a restore list from the current package inventory."
+  }
+}

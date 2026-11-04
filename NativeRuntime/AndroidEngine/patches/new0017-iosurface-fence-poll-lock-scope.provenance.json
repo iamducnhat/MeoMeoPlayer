@@ -1,0 +1,32 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0017-iosurface-fence-poll-lock-scope.patch",
+  "generated_from_external_temp_copy": true,
+  "limitations": [
+    "The patch is intentionally prepared_not_applied pending parent review; no production engine build or runtime soak was run.",
+    "Source inspection supports a lock-contention mitigation; this does not prove absence of a hard deadlock or guarantee a frame rate.",
+    "No ColorBuffer lifecycle, CPU readback, software-rendering fallback, manifest, VM, or Linux changes are included."
+  ],
+  "patch_sha256": "f681ba4852276ef95c724aebf98f9da195a73e708a0b560468fc7ef98e698909",
+  "postimage_sha256": "f3bbda4ab7cd3cf25a18af01e469667ab913bb671c7c7ba56d56873a03dada28",
+  "preimage_sha256": "b51df60a5a9548b460b3ffdf27ae33d484594cda4f27e68911ac9a36a52b8b1c",
+  "qualified_mitigation": [
+    "Moves eglClientWaitSyncKHR outside m_mutex while preserving worker-thread EGL sync ownership.",
+    "Revalidates slot, generation, sequence, state, metadata slot, and EGL fence identity before completion handling.",
+    "Rechecks slot ownership before publish/recycle and resolves an outstanding stale completion request outside m_mutex."
+  ],
+  "scope_status": "prepared_not_applied",
+  "source_checkout": {
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "modified": false,
+    "path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/source/hardware/google/gfxstream",
+    "project": "hardware/google/gfxstream",
+    "target_hash_matches_preimage": true
+  },
+  "target": "hardware/google/gfxstream/host/meomeo_iosurface_capture.cpp",
+  "verification": {
+    "forward_apply_postimage_hash_match": "pass",
+    "forward_git_apply_check_whitespace_error": "pass",
+    "git_diff_check": "pass",
+    "reverse_git_apply_check": "pass"
+  }
+}

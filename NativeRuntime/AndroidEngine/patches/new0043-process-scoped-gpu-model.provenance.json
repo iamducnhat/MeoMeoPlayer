@@ -1,0 +1,125 @@
+{
+  "artifact": "NativeRuntime/AndroidEngine/patches/new0043-process-scoped-gpu-model.patch",
+  "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+  "candidate": "GPU0043",
+  "candidate_only": {
+    "canonical_source_modified": false,
+    "canonical_source_patch_applied": false,
+    "gui_capture": false,
+    "host_gpu_acceleration_changed": false,
+    "installed": false,
+    "native_engine_build": false,
+    "native_library_built": false,
+    "runtime_launched": false,
+    "runtime_marker_written": false,
+    "software_rendering_fallback": false,
+    "vm_or_adb_used": false
+  },
+  "created_at": "2026-10-25T07:40:33Z",
+  "files": [
+    {
+      "path": "host/include/gfxstream/host/guest_gpu_identity.h",
+      "postimage_sha256": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+      "postimage_size_bytes": 12488,
+      "preimage_present": true,
+      "preimage_sha256": "e52e8440fbc14665c425d8a55ce633b730fc279fb4e08df2e0dbd11a43d19ba1"
+    },
+    {
+      "path": "host/render_control.cpp",
+      "postimage_sha256": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59",
+      "postimage_size_bytes": 62794,
+      "preimage_present": true,
+      "preimage_sha256": "9139a61595c47c4e14a9ac777643620fdca3f2190f2d781aad8ed6f801e3b528"
+    }
+  ],
+  "limitations": [
+    "The patch changes only the gfxstream host GL_RENDERER/GL_VENDOR query boundary; it does not emulate a complete GPU device model.",
+    "GL_VERSION, GL_EXTENSIONS, limits, formats, feature flags, Vulkan physical-device properties, ANGLE Metal, and Host GPU acceleration remain untouched.",
+    "The legacy guest HostConnection path remains Automatic-only until bounded process metadata is verified there.",
+    "The scoped header is a review copy for the candidate probe and does not replace the existing GPU0041 header.",
+    "No native engine build, install, VM boot, ADB run, GUI capture, or production marker was performed."
+  ],
+  "native_identity_lineage": {
+    "identity_header_repo_path": "NativeRuntime/AndroidEngine/include/gpu0043/gfxstream/host/guest_gpu_identity.h",
+    "identity_header_sha256": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+    "invalid_or_unknown": "Automatic",
+    "latch": "first GL_RENDERER or GL_VENDOR query per render-control TLS connection",
+    "legacy_metadata_path": "Automatic until process metadata is verified",
+    "max_target_package_list_bytes": 4096,
+    "max_target_packages": 32,
+    "overrides": [
+      "GL_RENDERER",
+      "GL_VENDOR"
+    ],
+    "patch_sha256": "e79ab19a87fedf154c8b132be5e3aab21b2adbed6bef6a8a9d86518fdec11e5c",
+    "postimage_sha256": {
+      "host/include/gfxstream/host/guest_gpu_identity.h": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+      "host/render_control.cpp": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59"
+    },
+    "puid_fence": "nonzero and not UINT64_MAX; PUID is never treated as a PID or package map",
+    "renderer_environment": "MEOMEOPLAYER_GUEST_GPU_RENDERER",
+    "scope": "android-package-list",
+    "scope_environment": "MEOMEOPLAYER_GUEST_GPU_IDENTITY_SCOPE",
+    "scope_value": "android-package-list",
+    "selection": "exact validated Android base package after optional single :service normalization",
+    "target_order": "strict lexicographic",
+    "target_packages_environment": "MEOMEOPLAYER_GUEST_GPU_TARGET_PACKAGES",
+    "target_separator": ":",
+    "vendor_environment": "MEOMEOPLAYER_GUEST_GPU_VENDOR"
+  },
+  "patch_sha256": "e79ab19a87fedf154c8b132be5e3aab21b2adbed6bef6a8a9d86518fdec11e5c",
+  "probe": {
+    "output_policy": "test executable is external and not checked in",
+    "scoped_include_root": "NativeRuntime/AndroidEngine/include/gpu0043",
+    "source": "NativeRuntime/AndroidEngine/probes/gpu0043-process-scope/externaltests/gpu_identity_scope_test.cpp",
+    "source_sha256": "3384bce67c4d999c96add4a1f3b6367f6f4ecad2abb4683c6f52d43522a5e447",
+    "stub_header": "NativeRuntime/AndroidEngine/probes/gpu0043-process-scope/externaltests/stubs/gfxstream/system/System.h",
+    "stub_header_role": "test-only offline replacement for gfxstream::base::getEnvironmentVariable; never product source",
+    "stub_header_sha256": "c469b4c4d9c0c9b1f80efd8fa77da5f80f876e42d94c7f2aed668df611a3b8fd"
+  },
+  "runtime_acceptance": {
+    "automatic_vs_targeted_ab_observed": false,
+    "claim": "No runtime acceptance is claimed from this source package.",
+    "guest_gl_readback_observed": false,
+    "guest_process_metadata_observed": false,
+    "production_promotion": false
+  },
+  "schema": "meomeoplayer.android-engine.gpu0043-process-scoped-identity.v1",
+  "scope_status": "prepared_not_applied",
+  "source": {
+    "baseline": "GPU0042 reviewed gfxstream source commit",
+    "baseline_commit": "04d0287b04f72d908c621a919fa2ea5c563b1a66",
+    "changed_files": [
+      "host/include/gfxstream/host/guest_gpu_identity.h",
+      "host/render_control.cpp"
+    ],
+    "patch_application": "external candidate overlay only; canonical source is unchanged"
+  },
+  "status": "prepared_not_applied",
+  "target_project": "hardware/google/gfxstream",
+  "verification": {
+    "native_link": "not_run",
+    "native_translation_unit_compile": "not_run",
+    "patch_dry_run": {
+      "command": "patch --dry-run -p1 < gpu0043-process-scope.patch",
+      "fixture": "GPU0043 QA pinned baseline fixture",
+      "result": "passed"
+    },
+    "patch_postimage_equivalence": {
+      "method": "apply patch to temporary pinned baseline and compare both postimage SHA-256 values",
+      "postimages": {
+        "host/include/gfxstream/host/guest_gpu_identity.h": "5a511d076ddddef1f5ed98bfe11490dc8f28daa8d863a972d2e295be900d36ff",
+        "host/render_control.cpp": "ce0fe8b1801d68ee210806f449857d5cdd9450ee86fe5c95fb2eb2623f4e3a59"
+      },
+      "result": "passed"
+    },
+    "probe_compile": {
+      "command": "xcrun clang++ -std=c++17 -Wall -Wextra -Werror -pedantic -I NativeRuntime/AndroidEngine/probes/gpu0043-process-scope/externaltests/stubs -I NativeRuntime/AndroidEngine/include/gpu0043 NativeRuntime/AndroidEngine/probes/gpu0043-process-scope/externaltests/gpu_identity_scope_test.cpp -o <external-test-output>",
+      "result": "passed",
+      "stdout": "GPU_IDENTITY_SCOPE_PASS",
+      "toolchain": "xcrun clang++ with local macOS SDK"
+    },
+    "runtime_gl_readback": "not_run",
+    "source_whitespace": "passed in the pinned candidate source and focused probe"
+  }
+}

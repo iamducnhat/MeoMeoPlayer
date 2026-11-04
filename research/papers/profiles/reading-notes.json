@@ -1,0 +1,38 @@
+{
+  "research_date": "2026-10-15",
+  "papers": [
+    {
+      "id": "petsas-eurosec-2014",
+      "title": "Rage Against the Virtual Machine: Hindering Dynamic Analysis of Android Malware",
+      "authors": ["Thanasis Petsas", "Giannis Voyatzis", "Elias Athanasopoulos", "Michalis Polychronakis", "Sotiris Ioannidis"],
+      "year": 2014,
+      "venue": "ACM EuroSec 2014",
+      "publication_type": "peer-reviewed workshop paper",
+      "doi": "10.1145/2592791.2592796",
+      "landing_url": "https://doi.org/10.1145/2592791.2592796",
+      "pdf_url": "https://www.cs.vu.nl/~ias360/papers/eurosec14.pdf",
+      "local_copy": "research/papers/profiles/petsas-2014-rage-against-vm.pdf",
+      "sections_read": ["1 introduction", "2 taxonomy", "3 implementation", "4 evaluation and tables", "5 countermeasures", "6 related work", "7 conclusion"],
+      "reading_depth": "Full local six-page paper read; evaluation table visually inspected.",
+      "findings_vi": "Thông tin thiết bị gồm thuộc tính tĩnh, cảm biến/hành vi động và khác biệt runtime. Một tên model không đại diện toàn bộ môi trường mà app quan sát.",
+      "limits_vi": "Emulator/malware-analysis systems năm 2014; nhiều ví dụ phụ thuộc QEMU binary translation cũ. Không phải dữ liệu Play Integrity 2026 hoặc Liên Quân VN.",
+      "design_implication_vi": "Profile cần nhất quán giữa API, màn hình và thiết bị ảo; hỗ trợ mô phỏng đúng chức năng không đồng nghĩa server công nhận thiết bị thật."
+    },
+    {
+      "id": "garfinkel-hotos-2007",
+      "title": "Compatibility is Not Transparency: VMM Detection Myths and Realities",
+      "authors": ["Tal Garfinkel", "Keith Adams", "Andrew Warfield", "Jason Franklin"],
+      "year": 2007,
+      "venue": "USENIX HotOS XI",
+      "publication_type": "peer-reviewed workshop position paper",
+      "landing_url": "https://www.usenix.org/legacy/events/hotos07/tech/full_papers/garfinkel/garfinkel.pdf",
+      "pdf_url": "https://www.usenix.org/legacy/events/hotos07/tech/full_papers/garfinkel/garfinkel.pdf",
+      "local_copy": "research/papers/profiles/garfinkel-2007-compatibility-not-transparency.pdf",
+      "sections_read": ["1 introduction", "2 logical/resource/timing discrepancies", "3 tradeoffs", "4 conclusion"],
+      "reading_depth": "Full local paper read including tradeoffs; first page visually inspected.",
+      "findings_vi": "Tác giả phân biệt chạy tương thích với không thể phân biệt VM/thiết bị thật, và phân tích chi phí của việc cố đạt transparency tuyệt đối.",
+      "limits_vi": "Lập luận/position paper với ví dụ VMM x86 năm 2007. Không phải định lý cấm mọi hình thức virtualization, cũng không mô tả Google Play Integrity hiện tại.",
+      "design_implication_vi": "Đặc tả rõ server và loại tín hiệu muốn được chấp nhận; không dùng mục tiêu không thể bị mọi detector phân biệt làm lời hứa sản phẩm."
+    }
+  ]
+}

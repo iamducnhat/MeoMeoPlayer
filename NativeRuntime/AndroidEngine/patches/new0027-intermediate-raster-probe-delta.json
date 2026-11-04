@@ -1,0 +1,96 @@
+{
+  "schema": "meomeoplayer.android-engine.intermediate-raster-probe-0027-delta.v1",
+  "release_id": "meomeo-final44-gpu0027-intermediate-raster-probe-candidate-20261022",
+  "status": "candidate_only_not_installed",
+  "base_release_id": "meomeo-final44-gpu0026-raster-contract-candidate-20261022",
+  "base_manifest_sha256": "8d1a83bb52f06b29bffc61f57b1a6c813271802626e2d510ba38e69e4e3708df",
+  "base_host_provenance_sha256": "f3cb9b751e10afa1263ba47349a4f213239a615532cf036bcab9bbe39531f9f9",
+  "base_guest_provenance_sha256": "b5bbc56b51cefa4da1ca4dd500e59caa114d7f13fcdc1bd43fe0a63bfc6790f9",
+  "candidate_host_provenance": {
+    "preserved": true,
+    "path": "provenance/host/managed-host-provenance.json",
+    "sha256": "f3cb9b751e10afa1263ba47349a4f213239a615532cf036bcab9bbe39531f9f9"
+  },
+  "candidate_receipt": {
+    "external_build_receipt_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/source-recovery-20261022/NativeRuntime/AndroidEngine/patches/new0027-intermediate-raster-probe-build-receipt.json",
+    "external_build_receipt_sha256": "b6bdfe85a47d613eadd02fa7549655f2b4790fdfdb5c58c581dc32d81a8ae660",
+    "path": "provenance/host/new0027-intermediate-raster-probe-build-receipt.json",
+    "sha256": "b6bdfe85a47d613eadd02fa7549655f2b4790fdfdb5c58c581dc32d81a8ae660",
+    "size": 7409
+  },
+  "artifacts": [
+    {
+      "component": "gfxstream_gles_v2_translator_intermediate_pixel_probe_0027",
+      "base_sha256": "43b2d37c48d15fb223747b8a27c448e0de31e0f96608c0334bd834520d64ecda",
+      "derived_sha256": "3141e39cba01b63bf8f5ebc5db203e844dc06fd205343525a4216202ed52088e",
+      "path": "emulator/lib64/libgfxstream_backend.dylib",
+      "receipt_path": "provenance/host/new0027-intermediate-raster-probe-build-receipt.json",
+      "receipt_sha256": "b6bdfe85a47d613eadd02fa7549655f2b4790fdfdb5c58c581dc32d81a8ae660",
+      "codesign": {
+        "identity": "adhoc",
+        "verification": "passed"
+      }
+    }
+  ],
+  "changed_paths": [
+    "emulator/lib64/libgfxstream_backend.dylib",
+    "provenance/host/new0027-intermediate-raster-probe-build-receipt.json",
+    "provenance/host/new0027-intermediate-raster-probe-delta.json",
+    "system.json"
+  ],
+  "clone": {
+    "method": "cp -al (hardlink clone; unchanged base package bytes preserved)",
+    "base_package_path": "/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0026-raster-contract-20261022/package-final44-gpu0026-raster-contract-20261022",
+    "base_manifest_sha256": "8d1a83bb52f06b29bffc61f57b1a6c813271802626e2d510ba38e69e4e3708df",
+    "base_guest_unchanged": true,
+    "canonical_package_mutated": false
+  },
+  "diagnostic_contract": {
+    "candidate_only": true,
+    "default_enabled": false,
+    "production_enabled": false,
+    "environment": [
+      "MEOMEOPLAYER_SHADER_TRACE=1",
+      "MEOMEOPLAYER_INTERMEDIATE_PIXEL_PROBE=1"
+    ],
+    "cpu_readback": true,
+    "cpu_readback_bounded": "8 bytes per exact blur draw only when explicitly enabled; no production display readback or per-frame CPU copy",
+    "production_cpu_copy": false,
+    "fences_or_finish": false,
+    "state_changes": false,
+    "software_fallback": false,
+    "host_gpu_required": true
+  },
+  "parent_layer": "derived_raster_contract_0026_layer",
+  "patch": {
+    "diagnostic_only": true,
+    "path": "NativeRuntime/AndroidEngine/patches/new0027-intermediate-raster-probe.patch",
+    "sha256": "01016d32d29b882b32dbed734bf838d601555b0bd331fc5f91bc8ef5b219a689"
+  },
+  "policy": {
+    "all_other_host_bytes_preserved": true,
+    "angle_glesv2_preserved": true,
+    "base_guest_preserved": true,
+    "canonical_receipts_mutated": false,
+    "canonical_system_mutated": false,
+    "diagnostics_opt_in_only": true,
+    "egl_preserved": true,
+    "host_gpu_required": true,
+    "installation_performed": false,
+    "production_rollout_accepted": false,
+    "runtime_launch": false,
+    "software_rendering_fallback": false
+  },
+  "preserved_artifacts": [
+    {
+      "component": "angle",
+      "path": "emulator/lib64/gles_angle/libGLESv2.dylib",
+      "sha256": "69ea8e4c6a87c93fde2dfb1b4021c69fa7f232313d83a10dc02022e6a3dd786a"
+    },
+    {
+      "component": "egl",
+      "path": "emulator/lib64/gles_angle/libEGL.dylib",
+      "sha256": "9e603a7a7c191ff31ae21d37cc79c96f4bf2904cc8b87f3dace694b18cf18bb8"
+    }
+  ]
+}

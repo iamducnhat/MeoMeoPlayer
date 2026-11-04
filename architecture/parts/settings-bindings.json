@@ -1,0 +1,2066 @@
+{
+  "bindings": [
+    {
+      "setting_id": "vm_active_instance_count",
+      "primary_structure_id": "S03",
+      "secondary_structure_ids": [
+        "S02",
+        "S04"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.vm_runtime.vm_active_instance_count",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giữ số VM đang chạy trong phiên. 1 là candidate cho máy 18 GB, không phải giới hạn an toàn cố định."
+    },
+    {
+      "setting_id": "vm_runtime_backend",
+      "primary_structure_id": "S04",
+      "secondary_structure_ids": [
+        "S02"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.vm_runtime.vm_runtime_backend",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn lớp chạy Android ARM64."
+    },
+    {
+      "setting_id": "vm_boot_mode",
+      "primary_structure_id": "S03",
+      "secondary_structure_ids": [
+        "S02",
+        "S04"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.vm_runtime.vm_boot_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn boot sạch hay khôi phục."
+    },
+    {
+      "setting_id": "vm_pause_resume",
+      "primary_structure_id": "S03",
+      "secondary_structure_ids": [
+        "S02",
+        "S04"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.vm_runtime.vm_pause_resume",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Tạm dừng và tiếp tục VM."
+    },
+    {
+      "setting_id": "vm_instance_isolation",
+      "primary_structure_id": "S03",
+      "secondary_structure_ids": [
+        "S02",
+        "S04"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.vm_runtime.vm_instance_isolation",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Tách dữ liệu, cổng và quyền giữa instance."
+    },
+    {
+      "setting_id": "vm_console_mode",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.vm_runtime.vm_console_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn UI chơi, chạy nền hoặc debug."
+    },
+    {
+      "setting_id": "host_vcpu_count",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04",
+        "S15"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.host_resources.host_vcpu_count",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cấp CPU cho guest."
+    },
+    {
+      "setting_id": "guest_memory_mib",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04",
+        "S15"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.host_resources.guest_memory_mib",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cấp RAM Android guest. Không khóa cứng mức tối đa trên host 18 GB."
+    },
+    {
+      "setting_id": "host_memory_budget_policy",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04",
+        "S15"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.host_resources.host_memory_budget_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Tính ngân sách theo RAM trống/workload."
+    },
+    {
+      "setting_id": "host_cpu_scheduler_policy",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04",
+        "S15"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.host_resources.host_cpu_scheduler_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cân bằng frame time, nhiệt và pin."
+    },
+    {
+      "setting_id": "guest_memory_ballooning",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04",
+        "S15"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.host_resources.guest_memory_ballooning",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Thu hồi/cấp RAM động."
+    },
+    {
+      "setting_id": "host_power_policy",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04",
+        "S15"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.host_resources.host_power_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Điều chỉnh ưu tiên hiệu năng/nhiệt."
+    },
+    {
+      "setting_id": "host_free_memory_guard",
+      "primary_structure_id": "S02",
+      "secondary_structure_ids": [
+        "S04",
+        "S15"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.host_resources.host_free_memory_guard",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ngăn mở thêm VM khi host thiếu RAM."
+    },
+    {
+      "setting_id": "android_api_level",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.android_image_model.android_api_level",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn API target image. API 35 là candidate chưa benchmark."
+    },
+    {
+      "setting_id": "system_image_source",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.android_image_model.system_image_source",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn image kiểm soát root hoặc có GMS. GMS và quyền phân phối là dependency riêng."
+    },
+    {
+      "setting_id": "guest_abi",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.android_image_model.guest_abi",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị ABI image thật."
+    },
+    {
+      "setting_id": "guest_page_size",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.android_image_model.guest_page_size",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị page size kernel/image."
+    },
+    {
+      "setting_id": "security_patch_level",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.android_image_model.security_patch_level",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị patch level của image."
+    },
+    {
+      "setting_id": "kernel_variant",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.android_image_model.kernel_variant",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn kernel/driver cần cho VM."
+    },
+    {
+      "setting_id": "root_image_flavor",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.android_image_model.root_image_flavor",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn userdebug/eng có đường root chủ đích."
+    },
+    {
+      "setting_id": "selinux_policy_source",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.android_image_model.selinux_policy_source",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Gắn policy cho memory service."
+    },
+    {
+      "setting_id": "verified_boot_state",
+      "primary_structure_id": "S06",
+      "secondary_structure_ids": [
+        "S05",
+        "S07"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.android_image_model.verified_boot_state",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị boot state thật."
+    },
+    {
+      "setting_id": "model_preset",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.device_model_profile.model_preset",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn tập thuộc tính model. Tên model chỉ là simulated profile."
+    },
+    {
+      "setting_id": "device_profile_origin",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.device_model_profile.device_profile_origin",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Cho biết profile mô phỏng hay image-derived."
+    },
+    {
+      "setting_id": "manufacturer_label",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.device_model_profile.manufacturer_label",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Nhãn manufacturer cho compatibility test."
+    },
+    {
+      "setting_id": "brand_label",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.device_model_profile.brand_label",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Nhãn brand nhất quán model."
+    },
+    {
+      "setting_id": "model_label",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.device_model_profile.model_label",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Nhãn model cho compatibility test."
+    },
+    {
+      "setting_id": "screen_profile",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.device_model_profile.screen_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn tỷ lệ màn hình/capability."
+    },
+    {
+      "setting_id": "device_nickname",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.device_model_profile.device_nickname",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Tên launcher/ADB list."
+    },
+    {
+      "setting_id": "profile_consistency_check",
+      "primary_structure_id": "S10",
+      "secondary_structure_ids": [
+        "S06"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.device_model_profile.profile_consistency_check",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cảnh báo model/display/capability mâu thuẫn."
+    },
+    {
+      "setting_id": "per_app_compatibility_profile",
+      "primary_structure_id": "S12",
+      "secondary_structure_ids": [
+        "S10",
+        "S22"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.device_model_profile.per_app_compatibility_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cho phép package dùng compatibility profile riêng khi cần, với fallback về model global. Local MuMu observation thấy static app-device-prop config và package mappings; precedence/active values chưa được xác minh và chưa thấy rule cho com.garena.game.kgvn."
+    },
+    {
+      "setting_id": "effective_app_device_profile",
+      "primary_structure_id": "S12",
+      "secondary_structure_ids": [
+        "S10",
+        "S21"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.device_model_profile.effective_app_device_profile",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị profile và giá trị device hiệu lực sau khi resolve package mapping. Chỉ là diagnostic provenance; không tự tạo OEM identity, attestation hoặc Play Integrity pass."
+    },
+    {
+      "setting_id": "identity_telephony_bundle",
+      "primary_structure_id": "S11",
+      "secondary_structure_ids": [
+        "S10",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.identity_telephony.identity_telephony_bundle",
+      "notes_vi": "IdentityBundleSpec input owned by S11; ProfileCompiler emits the readonly IdentityBundle graph plus bundle_id/instance_id/config_revision descriptor. Per-field manual/generated/external/null policies persist with provenance; serial/IMEI/IMEISV changes use explicit IdentityChangePlan + new identity epoch while stopped and require reboot, with no extra approval gate."
+    },
+    {
+      "setting_id": "external_identifier_status",
+      "primary_structure_id": "S12",
+      "secondary_structure_ids": [
+        "S11",
+        "S21"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.identity_telephony.external_identifier_status",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. SSAID, GSF Android ID, GAID, App Set ID and app SDK/FID remain provider/read-only observations with API32 caller scope and reset evidence; unavailable is a valid result and none is copied into hardware identity or Play Integrity state."
+    },
+    {
+      "setting_id": "root_mode",
+      "primary_structure_id": "S13",
+      "secondary_structure_ids": [
+        "S15"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.root_memory_access.root_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Bật root cho game session và memory service."
+    },
+    {
+      "setting_id": "adbd_privilege",
+      "primary_structure_id": "S13",
+      "secondary_structure_ids": [
+        "S15"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.root_memory_access.adbd_privilege",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cho phép ADB root trong userdebug/eng."
+    },
+    {
+      "setting_id": "su_interface",
+      "primary_structure_id": "S13",
+      "secondary_structure_ids": [
+        "S15"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.root_memory_access.su_interface",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cấp root cho service được chọn."
+    },
+    {
+      "setting_id": "selinux_enforcement",
+      "primary_structure_id": "S13",
+      "secondary_structure_ids": [
+        "S15"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.root_memory_access.selinux_enforcement",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giữ policy enforcing; permissive chỉ bring-up. Root vẫn bị SELinux; permissive không dành cho production."
+    },
+    {
+      "setting_id": "memory_service_enabled",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S13",
+        "S15"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.root_memory_access.memory_service_enabled",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Bật privileged service đọc process memory cùng session."
+    },
+    {
+      "setting_id": "memory_service_domain",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S13",
+        "S15"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.root_memory_access.memory_service_domain",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giới hạn service bằng domain riêng."
+    },
+    {
+      "setting_id": "memory_target_process_selection",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S20"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_target_process_selection",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn đúng process để tránh đọc nhầm."
+    },
+    {
+      "setting_id": "memory_read_method",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S13"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.root_memory_access.memory_read_method",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn API read phù hợp policy/kernel."
+    },
+    {
+      "setting_id": "memory_region_filter",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S20"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_region_filter",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giới hạn scan/dump theo maps/quyền read."
+    },
+    {
+      "setting_id": "memory_scan_budget",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_scan_budget",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Tổng dung lượng bytes được phép đọc trong mỗi lần scan; không phải kích thước một chunk."
+    },
+    {
+      "setting_id": "memory_scan_rate_limit",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_scan_rate_limit",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giảm tranh chấp memory bandwidth khi vừa scan vừa chơi. 8 MiB/s là mức khởi đầu bảo thủ, không phải cam kết hiệu năng."
+    },
+    {
+      "setting_id": "memory_scan_time_slice",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_scan_time_slice",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chia scan thành lượt ngắn thay vì burst 256 MiB."
+    },
+    {
+      "setting_id": "memory_scan_backpressure_policy",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_scan_backpressure_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ưu tiên frame/input của game khi scan chạm ngân sách thời gian."
+    },
+    {
+      "setting_id": "memory_chunk_size",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_chunk_size",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Điều chỉnh throughput/partial read."
+    },
+    {
+      "setting_id": "memory_partial_read_policy",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_partial_read_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ghi nhận vùng lỗi, không giả dữ liệu đầy đủ."
+    },
+    {
+      "setting_id": "memory_consistency_policy",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_consistency_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Phát hiện region đổi khi đọc. Double read chỉ là phát hiện race best-effort; không tạo snapshot nguyên tử cho object hoặc region thay đổi đồng thời."
+    },
+    {
+      "setting_id": "memory_watch_interval",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_watch_interval",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Theo dõi địa chỉ đã chọn."
+    },
+    {
+      "setting_id": "memory_watch_target_limit",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_watch_target_limit",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giới hạn target để tránh load vô hạn."
+    },
+    {
+      "setting_id": "memory_dump_format",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S15",
+        "S20"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_dump_format",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Xuất bytes kèm maps/PID/time/lỗi."
+    },
+    {
+      "setting_id": "memory_write_or_injection",
+      "primary_structure_id": "S14",
+      "secondary_structure_ids": [
+        "S13",
+        "S15"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.root_memory_access.memory_write_or_injection",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Memory tooling chỉ read-only. Không có write, code injection hoặc hook API."
+    },
+    {
+      "setting_id": "gms_distribution_mode",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.play_integrity_status.gms_distribution_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn image/GMS path cho Play Store/Integrity. Rooted debug image và licensed Play trust có thể xung đột; phải hiển thị status thật."
+    },
+    {
+      "setting_id": "play_integrity_probe",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.play_integrity_status.play_integrity_probe",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ghi nhận token/verdict qua flow hợp lệ."
+    },
+    {
+      "setting_id": "integrity_verdict_capture",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.integrity_verdict_capture",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị payload sau server/probe verify."
+    },
+    {
+      "setting_id": "device_recognition_verdict",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.device_recognition_verdict",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị label Google trả về. VIRTUAL có ngữ cảnh Google Play Games on PC; không tự bật cho emulator."
+    },
+    {
+      "setting_id": "app_recognition_verdict",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.app_recognition_verdict",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị app có được Play nhận diện."
+    },
+    {
+      "setting_id": "app_license_verdict",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.app_license_verdict",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị entitlement từ Google."
+    },
+    {
+      "setting_id": "play_protect_certification",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.play_protect_certification",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị certification quan sát được."
+    },
+    {
+      "setting_id": "hardware_key_attestation_status",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.hardware_key_attestation_status",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị chain/security level nếu query thật."
+    },
+    {
+      "setting_id": "widevine_security_level",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.widevine_security_level",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị DRM level nếu query/license trả về."
+    },
+    {
+      "setting_id": "garena_lienquan_acceptance",
+      "primary_structure_id": "S21",
+      "secondary_structure_ids": [
+        "S06",
+        "S10",
+        "S12"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.play_integrity_status.garena_lienquan_acceptance",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Ghi nhận kết quả publisher/session thực tế. Probe nội bộ không được gắn nhãn verdict của Garena."
+    },
+    {
+      "setting_id": "graphics_backend",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.graphics_rendering.graphics_backend",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn đường render guest-to-Mac. Gfxstream/ANGLE/MoltenVK là candidate paths, không ngụ ý tích hợp hoàn chỉnh."
+    },
+    {
+      "setting_id": "gles_api_level",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.graphics_rendering.gles_api_level",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn GLES capability khai báo."
+    },
+    {
+      "setting_id": "vulkan_path",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.graphics_rendering.vulkan_path",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn Vulkan transport nếu hỗ trợ."
+    },
+    {
+      "setting_id": "render_scale",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.graphics_rendering.render_scale",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Đổi render nội bộ với UI resolution."
+    },
+    {
+      "setting_id": "shader_cache_policy",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.graphics_rendering.shader_cache_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giảm compile stutter."
+    },
+    {
+      "setting_id": "frame_pacing_target",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.graphics_rendering.frame_pacing_target",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Yêu cầu pacing; không ép game quảng cáo FPS. Requested target khác FPS game thực tế."
+    },
+    {
+      "setting_id": "game_reported_fps_status",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.graphics_rendering.game_reported_fps_status",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị FPS game/overlay báo cáo."
+    },
+    {
+      "setting_id": "force_fps_unlock",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S04",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.graphics_rendering.force_fps_unlock",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chặn sửa APK/hook/force unlock."
+    },
+    {
+      "setting_id": "guest_resolution",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S01",
+        "S10"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.display_window.guest_resolution",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Độ phân giải chơi candidate."
+    },
+    {
+      "setting_id": "guest_dpi",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S01",
+        "S10"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.display_window.guest_dpi",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Mật độ UI/touch coordinates."
+    },
+    {
+      "setting_id": "guest_orientation",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S01",
+        "S10"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.display_window.guest_orientation",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Hướng chính cho Liên Quân."
+    },
+    {
+      "setting_id": "window_mode",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S01",
+        "S10"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.display_window.window_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cửa sổ hoặc full screen macOS."
+    },
+    {
+      "setting_id": "retina_scale",
+      "primary_structure_id": "S08",
+      "secondary_structure_ids": [
+        "S01",
+        "S10"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.display_window.retina_scale",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giữ pixel density trên Retina."
+    },
+    {
+      "setting_id": "mapping_profile",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.mapping_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Bộ mapping ban đầu."
+    },
+    {
+      "setting_id": "left_stick_mapping",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.left_stick_mapping",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Map WASD/left stick thành touch joystick. Preset reference là design-only; mapping asset chưa implement và cần hiệu chỉnh theo surface thực tế."
+    },
+    {
+      "setting_id": "right_stick_aim_mapping",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.right_stick_aim_mapping",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Map chuột/gamepad thành vùng aim. Preset reference là design-only; mapping asset chưa implement và cần hiệu chỉnh theo surface thực tế."
+    },
+    {
+      "setting_id": "press_release_semantics",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.press_release_semantics",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giữ event touch đúng khi nhấn/thả skill."
+    },
+    {
+      "setting_id": "cancel_aim_gesture",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.cancel_aim_gesture",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Hủy aim bằng thao tác chọn."
+    },
+    {
+      "setting_id": "multi_touch_slot_limit",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.multi_touch_slot_limit",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Nhiều ngón/joystick/skill."
+    },
+    {
+      "setting_id": "mouse_capture_mode",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.mouse_capture_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chuột aim tương đối/pass-through."
+    },
+    {
+      "setting_id": "gamepad_profile",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.gamepad_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Nhận controller host."
+    },
+    {
+      "setting_id": "input_latency_overlay",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.input_latency_overlay",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Timestamp/event latency."
+    },
+    {
+      "setting_id": "automation_macro_engine",
+      "primary_structure_id": "S09",
+      "secondary_structure_ids": [
+        "S01",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.controls_mapping.automation_macro_engine",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chặn bot combo/auto-aim/scripted play."
+    },
+    {
+      "setting_id": "data_disk_capacity",
+      "primary_structure_id": "S07",
+      "secondary_structure_ids": [
+        "S03",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.storage_snapshots.data_disk_capacity",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Dung lượng logical cho app/game."
+    },
+    {
+      "setting_id": "storage_backend",
+      "primary_structure_id": "S07",
+      "secondary_structure_ids": [
+        "S03",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.storage_snapshots.storage_backend",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Disk image/vị trí lưu."
+    },
+    {
+      "setting_id": "shared_folder_mode",
+      "primary_structure_id": "S07",
+      "secondary_structure_ids": [
+        "S03",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.storage_snapshots.shared_folder_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Trao đổi file Finder/Android."
+    },
+    {
+      "setting_id": "snapshot_mode",
+      "primary_structure_id": "S07",
+      "secondary_structure_ids": [
+        "S03",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.storage_snapshots.snapshot_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Quick boot/full state nếu hỗ trợ."
+    },
+    {
+      "setting_id": "clone_strategy",
+      "primary_structure_id": "S07",
+      "secondary_structure_ids": [
+        "S03",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.storage_snapshots.clone_strategy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Clone nhanh, tách write layer."
+    },
+    {
+      "setting_id": "backup_schedule",
+      "primary_structure_id": "S07",
+      "secondary_structure_ids": [
+        "S03",
+        "S24"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.storage_snapshots.backup_schedule",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Backup profile/data."
+    },
+    {
+      "setting_id": "fsync_policy",
+      "primary_structure_id": "S07",
+      "secondary_structure_ids": [
+        "S03",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.storage_snapshots.fsync_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Độ bền data/throughput."
+    },
+    {
+      "setting_id": "network_mode",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.networking.network_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Guest ra mạng qua virtual router."
+    },
+    {
+      "setting_id": "dns_mode",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.networking.dns_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn DNS."
+    },
+    {
+      "setting_id": "ipv6_mode",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.networking.ipv6_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Bật/tắt IPv6."
+    },
+    {
+      "setting_id": "network_throttle_profile",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.networking.network_throttle_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Mô phỏng băng thông test."
+    },
+    {
+      "setting_id": "network_latency_profile",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.networking.network_latency_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Mô phỏng latency."
+    },
+    {
+      "setting_id": "instance_interconnect",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.networking.instance_interconnect",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cô lập hoặc nối VM cho test."
+    },
+    {
+      "setting_id": "developer_http_proxy",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.networking.developer_http_proxy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Proxy traffic dev."
+    },
+    {
+      "setting_id": "proxy_ca_installation",
+      "primary_structure_id": "S16",
+      "secondary_structure_ids": [
+        "S11",
+        "S24"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.networking.proxy_ca_installation",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. CA sau thao tác dev rõ ràng."
+    },
+    {
+      "setting_id": "audio_output_route",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.audio_camera.audio_output_route",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Định tuyến audio guest."
+    },
+    {
+      "setting_id": "audio_input_route",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.audio_camera.audio_input_route",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Đưa mic host vào guest."
+    },
+    {
+      "setting_id": "audio_sample_rate",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.audio_camera.audio_sample_rate",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Sample rate guest/host."
+    },
+    {
+      "setting_id": "audio_latency_profile",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.audio_camera.audio_latency_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cân bằng delay/ổn định."
+    },
+    {
+      "setting_id": "guest_output_volume",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.audio_camera.guest_output_volume",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Âm lượng guest."
+    },
+    {
+      "setting_id": "host_input_gain",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.audio_camera.host_input_gain",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Gain mic host."
+    },
+    {
+      "setting_id": "camera_source",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.audio_camera.camera_source",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cấp camera host/test source."
+    },
+    {
+      "setting_id": "camera_resolution",
+      "primary_structure_id": "S17",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.audio_camera.camera_resolution",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Output camera guest."
+    },
+    {
+      "setting_id": "location_mode",
+      "primary_structure_id": "S18",
+      "secondary_structure_ids": [
+        "S05",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.sensors_location.location_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Nguồn location."
+    },
+    {
+      "setting_id": "fixed_location",
+      "primary_structure_id": "S18",
+      "secondary_structure_ids": [
+        "S05",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.sensors_location.fixed_location",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Vị trí test cụ thể."
+    },
+    {
+      "setting_id": "route_replay_source",
+      "primary_structure_id": "S18",
+      "secondary_structure_ids": [
+        "S05",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.sensors_location.route_replay_source",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Route đã chọn cho test."
+    },
+    {
+      "setting_id": "accelerometer_profile",
+      "primary_structure_id": "S18",
+      "secondary_structure_ids": [
+        "S05",
+        "S22"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.sensors_location.accelerometer_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Capability/value profile accelerometer."
+    },
+    {
+      "setting_id": "gyroscope_profile",
+      "primary_structure_id": "S18",
+      "secondary_structure_ids": [
+        "S05",
+        "S22"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.sensors_location.gyroscope_profile",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Capability/value profile gyro."
+    },
+    {
+      "setting_id": "sensor_event_rate",
+      "primary_structure_id": "S18",
+      "secondary_structure_ids": [
+        "S05",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.sensors_location.sensor_event_rate",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Tốc độ event sensor."
+    },
+    {
+      "setting_id": "manual_shake_action",
+      "primary_structure_id": "S18",
+      "secondary_structure_ids": [
+        "S05",
+        "S22"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.sensors_location.manual_shake_action",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Shake thủ công test app."
+    },
+    {
+      "setting_id": "guest_locale",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.ime_accessibility.guest_locale",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ngôn ngữ/locale Android."
+    },
+    {
+      "setting_id": "guest_timezone",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.ime_accessibility.guest_timezone",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giờ địa phương app."
+    },
+    {
+      "setting_id": "ime_mode",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.ime_accessibility.ime_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Đường nhập keyboard/text."
+    },
+    {
+      "setting_id": "vietnamese_input_method",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.ime_accessibility.vietnamese_input_method",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Text input tiếng Việt."
+    },
+    {
+      "setting_id": "clipboard_sharing",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.ime_accessibility.clipboard_sharing",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Trao đổi text Mac/guest."
+    },
+    {
+      "setting_id": "accessibility_services_mode",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.ime_accessibility.accessibility_services_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Service user cấp quyền."
+    },
+    {
+      "setting_id": "font_scale",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.ime_accessibility.font_scale",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Cỡ chữ UI."
+    },
+    {
+      "setting_id": "talkback_audio",
+      "primary_structure_id": "S19",
+      "secondary_structure_ids": [
+        "S01",
+        "S05"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.ime_accessibility.talkback_audio",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Hỗ trợ accessibility test."
+    },
+    {
+      "setting_id": "adb_enabled",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.adb_debug_logs.adb_enabled",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. ADB cho root/service/debug."
+    },
+    {
+      "setting_id": "adb_transport_auth",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.adb_debug_logs.adb_transport_auth",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giữ xác thực ADB."
+    },
+    {
+      "setting_id": "adb_root_status",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.adb_debug_logs.adb_root_status",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Kết quả adb root thật."
+    },
+    {
+      "setting_id": "logcat_buffer_size",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "service_restart",
+      "config_path": "configuration.adb_debug_logs.logcat_buffer_size",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giữ log crash/memory service."
+    },
+    {
+      "setting_id": "log_verbosity",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.adb_debug_logs.log_verbosity",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giảm noise/chẩn đoán."
+    },
+    {
+      "setting_id": "perfetto_trace_mode",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.adb_debug_logs.perfetto_trace_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Trace frame/input/CPU."
+    },
+    {
+      "setting_id": "bugreport_export",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.adb_debug_logs.bugreport_export",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Xuất log/bundle khi hỗ trợ."
+    },
+    {
+      "setting_id": "port_forwarding",
+      "primary_structure_id": "S20",
+      "secondary_structure_ids": [
+        "S02",
+        "S13"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.adb_debug_logs.port_forwarding",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Mở kênh service theo allowlist."
+    },
+    {
+      "setting_id": "host_file_access_scope",
+      "primary_structure_id": "S24",
+      "secondary_structure_ids": [
+        "S06",
+        "S13"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.security_isolation.host_file_access_scope",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chỉ cấp path user chọn."
+    },
+    {
+      "setting_id": "clipboard_isolation",
+      "primary_structure_id": "S24",
+      "secondary_structure_ids": [
+        "S06",
+        "S13"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.security_isolation.clipboard_isolation",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ngăn rò clipboard giữa VM."
+    },
+    {
+      "setting_id": "guest_shared_folder_mount",
+      "primary_structure_id": "S24",
+      "secondary_structure_ids": [
+        "S06",
+        "S13"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.security_isolation.guest_shared_folder_mount",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Kiểm soát mount host folder."
+    },
+    {
+      "setting_id": "guest_data_encryption",
+      "primary_structure_id": "S24",
+      "secondary_structure_ids": [
+        "S06",
+        "S13"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.security_isolation.guest_data_encryption",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Bảo vệ data guest."
+    },
+    {
+      "setting_id": "verified_boot_policy",
+      "primary_structure_id": "S24",
+      "secondary_structure_ids": [
+        "S06",
+        "S13"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.security_isolation.verified_boot_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Hiển thị rõ dev boot state."
+    },
+    {
+      "setting_id": "privileged_service_capabilities",
+      "primary_structure_id": "S24",
+      "secondary_structure_ids": [
+        "S06",
+        "S13"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.security_isolation.privileged_service_capabilities",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giới hạn service theo read-only scope."
+    },
+    {
+      "setting_id": "host_app_sandbox_mode",
+      "primary_structure_id": "S24",
+      "secondary_structure_ids": [
+        "S06",
+        "S13"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.security_isolation.host_app_sandbox_mode",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Kiểm soát entitlement/file access."
+    },
+    {
+      "setting_id": "game_profile_name",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.game_profile_name",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Tên profile launcher."
+    },
+    {
+      "setting_id": "game_package_target",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.game_package_target",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Chọn package cho process/log tools. Không hardcode package khi chưa quan sát install."
+    },
+    {
+      "setting_id": "game_orientation_lock",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.game_orientation_lock",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Layout chơi Liên Quân."
+    },
+    {
+      "setting_id": "fps_overlay",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.fps_overlay",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Hiển thị FPS render/pacing."
+    },
+    {
+      "setting_id": "frame_time_capture",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.frame_time_capture",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ghi frame time/stutter."
+    },
+    {
+      "setting_id": "input_event_trace",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.input_event_trace",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ghi event/timestamp."
+    },
+    {
+      "setting_id": "network_stats_overlay",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.network_stats_overlay",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Hiển thị RTT/loss/throughput."
+    },
+    {
+      "setting_id": "screen_recording",
+      "primary_structure_id": "S22",
+      "secondary_structure_ids": [
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.game_profiles_diagnostics.screen_recording",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Ghi session khi user bật."
+    },
+    {
+      "setting_id": "update_channel",
+      "primary_structure_id": "S23",
+      "secondary_structure_ids": [
+        "S06",
+        "S07",
+        "S03"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.updates_rollback.update_channel",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Nguồn update runtime."
+    },
+    {
+      "setting_id": "runtime_update_policy",
+      "primary_structure_id": "S23",
+      "secondary_structure_ids": [
+        "S06",
+        "S07",
+        "S03"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.updates_rollback.runtime_update_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Báo thay đổi runtime."
+    },
+    {
+      "setting_id": "image_update_policy",
+      "primary_structure_id": "S23",
+      "secondary_structure_ids": [
+        "S06",
+        "S07",
+        "S03"
+      ],
+      "apply_phase": "image_rebuild",
+      "config_path": "configuration.updates_rollback.image_update_policy",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Kiểm soát Android image/patch."
+    },
+    {
+      "setting_id": "rollback_slot",
+      "primary_structure_id": "S23",
+      "secondary_structure_ids": [
+        "S06",
+        "S07",
+        "S03"
+      ],
+      "apply_phase": "restart",
+      "config_path": "configuration.updates_rollback.rollback_slot",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Giữ image/runtime cuối chạy được."
+    },
+    {
+      "setting_id": "compatibility_profile_version",
+      "primary_structure_id": "S23",
+      "secondary_structure_ids": [
+        "S06",
+        "S07",
+        "S03"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.updates_rollback.compatibility_profile_version",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Gắn version test với image/runtime/settings."
+    },
+    {
+      "setting_id": "post_update_smoke_test",
+      "primary_structure_id": "S23",
+      "secondary_structure_ids": [
+        "S06",
+        "S07",
+        "S03"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.updates_rollback.post_update_smoke_test",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Test boot/root/memory/graphics/input."
+    },
+    {
+      "setting_id": "virtualization_entitlement_status",
+      "primary_structure_id": "S01",
+      "secondary_structure_ids": [
+        "S24",
+        "S02",
+        "S17",
+        "S09"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.mac_integration.virtualization_entitlement_status",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị entitlement thật."
+    },
+    {
+      "setting_id": "host_input_permission",
+      "primary_structure_id": "S01",
+      "secondary_structure_ids": [
+        "S24",
+        "S02",
+        "S17",
+        "S09"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.mac_integration.host_input_permission",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị quyền mouse/global hotkey."
+    },
+    {
+      "setting_id": "camera_mic_permission_status",
+      "primary_structure_id": "S01",
+      "secondary_structure_ids": [
+        "S24",
+        "S02",
+        "S17",
+        "S09"
+      ],
+      "apply_phase": "readonly",
+      "config_path": "telemetry.mac_integration.camera_mic_permission_status",
+      "notes_vi": "Telemetry-only; owner reports observed or derived provenance. Hiển thị quyền media host."
+    },
+    {
+      "setting_id": "mac_notifications",
+      "primary_structure_id": "S01",
+      "secondary_structure_ids": [
+        "S24",
+        "S02",
+        "S17",
+        "S09"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.mac_integration.mac_notifications",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Thông báo crash/update/status."
+    },
+    {
+      "setting_id": "drag_drop_files",
+      "primary_structure_id": "S01",
+      "secondary_structure_ids": [
+        "S24",
+        "S02",
+        "S17",
+        "S09"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.mac_integration.drag_drop_files",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Kéo file qua shared-folder policy."
+    },
+    {
+      "setting_id": "native_hotkey_scope",
+      "primary_structure_id": "S01",
+      "secondary_structure_ids": [
+        "S24",
+        "S02",
+        "S17",
+        "S09"
+      ],
+      "apply_phase": "runtime",
+      "config_path": "configuration.mac_integration.native_hotkey_scope",
+      "notes_vi": "Design-only control; ProfileCompiler resolves dependencies. Hotkey trong app hay toàn Mac."
+    }
+  ],
+  "source_catalog": {
+    "settings_catalog_path": "research/lienquan-settings-catalog.json",
+    "sources": {
+      "mumu_multi": {
+        "url": "https://www.mumuplayer.com/help/mac/multi-instance.html",
+        "kind": "vendor_official"
+      },
+      "mumu_developer": {
+        "url": "https://www.mumuplayer.com/help/mac/developer-support-function.html",
+        "kind": "vendor_official"
+      },
+      "mumu_mapping": {
+        "url": "https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html",
+        "kind": "vendor_official"
+      },
+      "mumu_graphics": {
+        "url": "https://www.mumuplayer.com/help/mac/graphics-enhancement.html",
+        "kind": "vendor_official"
+      },
+      "mumu_files": {
+        "url": "https://www.mumuplayer.com/help/mac/transfer-files.html",
+        "kind": "vendor_official"
+      },
+      "mumu_storage": {
+        "url": "https://www.mumuplayer.com/help/mac/customize-your-device-storage-directory.html",
+        "kind": "vendor_official"
+      },
+      "mumu_audio": {
+        "url": "https://www.mumuplayer.com/help/mac/adjust-volume.html",
+        "kind": "vendor_official"
+      },
+      "mumu_gestures": {
+        "url": "https://www.mumuplayer.com/help/mac/use-gesture-navigation.html",
+        "kind": "vendor_official"
+      },
+      "mumu_ca": {
+        "url": "https://www.mumuplayer.com/help/mac/certificates-and-packet-capture.html",
+        "kind": "vendor_official"
+      },
+      "mumu_game_install": {
+        "url": "https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html",
+        "kind": "vendor_official"
+      },
+      "mumu_abi": {
+        "url": "https://www.mumuplayer.com/help/mac/install-32-bit-apps.html",
+        "kind": "vendor_official"
+      },
+      "android_avd": {
+        "url": "https://developer.android.com/studio/run/managing-avds",
+        "kind": "platform_official"
+      },
+      "android_acceleration": {
+        "url": "https://developer.android.com/studio/run/emulator-acceleration",
+        "kind": "platform_official"
+      },
+      "android_emulator_cli": {
+        "url": "https://developer.android.com/studio/run/emulator-commandline",
+        "kind": "platform_official"
+      },
+      "android_snapshots": {
+        "url": "https://developer.android.com/studio/run/emulator-snapshots",
+        "kind": "platform_official"
+      },
+      "android_page_sizes": {
+        "url": "https://developer.android.com/guide/practices/page-sizes",
+        "kind": "platform_official"
+      },
+      "android_abis": {
+        "url": "https://developer.android.com/ndk/guides/abis",
+        "kind": "platform_official"
+      },
+      "aosp_build": {
+        "url": "https://source.android.com/docs/setup/build",
+        "kind": "platform_official"
+      },
+      "aosp_compatibility": {
+        "url": "https://source.android.com/docs/compatibility/overview",
+        "kind": "platform_official"
+      },
+      "aosp_selinux": {
+        "url": "https://source.android.com/docs/security/features/selinux",
+        "kind": "platform_official"
+      },
+      "aosp_selinux_validate": {
+        "url": "https://source.android.com/docs/security/features/selinux/validate",
+        "kind": "platform_official"
+      },
+      "aosp_verified_boot": {
+        "url": "https://source.android.com/docs/security/features/verifiedboot",
+        "kind": "platform_official"
+      },
+      "android_permissions": {
+        "url": "https://developer.android.com/guide/topics/permissions/overview",
+        "kind": "platform_official"
+      },
+      "android_adb": {
+        "url": "https://developer.android.com/tools/adb",
+        "kind": "platform_official"
+      },
+      "android_logcat": {
+        "url": "https://developer.android.com/tools/logcat",
+        "kind": "platform_official"
+      },
+      "android_networking": {
+        "url": "https://developer.android.com/studio/run/emulator-networking-address",
+        "kind": "platform_official"
+      },
+      "android_proxy": {
+        "url": "https://developer.android.com/studio/run/emulator-networking-proxy",
+        "kind": "platform_official"
+      },
+      "android_input": {
+        "url": "https://developer.android.com/develop/ui/views/touch-and-input/gestures",
+        "kind": "platform_official"
+      },
+      "android_game_controller": {
+        "url": "https://developer.android.com/develop/ui/views/touch-and-input/game-controllers",
+        "kind": "platform_official"
+      },
+      "android_sensors": {
+        "url": "https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview",
+        "kind": "platform_official"
+      },
+      "android_location": {
+        "url": "https://developer.android.com/develop/sensors-and-location/location",
+        "kind": "platform_official"
+      },
+      "android_camera": {
+        "url": "https://developer.android.com/media/camera/camerax",
+        "kind": "platform_official"
+      },
+      "android_audio": {
+        "url": "https://developer.android.com/media/platform",
+        "kind": "platform_official"
+      },
+      "android_ime": {
+        "url": "https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input",
+        "kind": "platform_official"
+      },
+      "android_accessibility": {
+        "url": "https://developer.android.com/guide/topics/ui/accessibility",
+        "kind": "platform_official"
+      },
+      "android_storage": {
+        "url": "https://developer.android.com/training/data-storage",
+        "kind": "platform_official"
+      },
+      "android_backup": {
+        "url": "https://developer.android.com/identity/data/autobackup",
+        "kind": "platform_official"
+      },
+      "play_integrity_overview": {
+        "url": "https://developer.android.com/google/play/integrity/overview",
+        "kind": "platform_official"
+      },
+      "play_integrity_verdicts": {
+        "url": "https://developer.android.com/google/play/integrity/verdicts",
+        "kind": "platform_official"
+      },
+      "play_protect_certification": {
+        "url": "https://support.google.com/googleplay/answer/7165974?hl=en",
+        "kind": "platform_official"
+      },
+      "android_key_attestation": {
+        "url": "https://developer.android.com/privacy-and-security/security-key-attestation",
+        "kind": "platform_official"
+      },
+      "widevine": {
+        "url": "https://developers.google.com/widevine/access",
+        "kind": "platform_official"
+      },
+      "apple_virtualization": {
+        "url": "https://developer.apple.com/documentation/virtualization",
+        "kind": "platform_official"
+      },
+      "apple_hypervisor": {
+        "url": "https://developer.apple.com/documentation/hypervisor",
+        "kind": "platform_official"
+      },
+      "apple_metal": {
+        "url": "https://developer.apple.com/metal/",
+        "kind": "platform_official"
+      },
+      "apple_avfoundation": {
+        "url": "https://developer.apple.com/documentation/avfoundation",
+        "kind": "platform_official"
+      },
+      "apple_coreaudio": {
+        "url": "https://developer.apple.com/documentation/coreaudio",
+        "kind": "platform_official"
+      },
+      "apple_gamecontroller": {
+        "url": "https://developer.apple.com/documentation/gamecontroller",
+        "kind": "platform_official"
+      },
+      "apple_sandbox": {
+        "url": "https://developer.apple.com/documentation/security/app_sandbox",
+        "kind": "platform_official"
+      },
+      "linux_process_vm_readv": {
+        "url": "https://man7.org/linux/man-pages/man2/process_vm_readv.2.html",
+        "kind": "upstream_manual"
+      },
+      "linux_proc_mem": {
+        "url": "https://man7.org/linux/man-pages/man5/proc_pid_mem.5.html",
+        "kind": "upstream_manual"
+      },
+      "android_telephony_manager": {
+        "url": "https://developer.android.com/reference/android/telephony/TelephonyManager",
+        "kind": "platform_official"
+      },
+      "android_subscription_manager": {
+        "url": "https://developer.android.com/reference/android/telephony/SubscriptionManager",
+        "kind": "platform_official"
+      },
+      "android_subscription_info": {
+        "url": "https://developer.android.com/reference/android/telephony/SubscriptionInfo",
+        "kind": "platform_official"
+      },
+      "android_user_data_ids": {
+        "url": "https://developer.android.com/identity/user-data-ids",
+        "kind": "platform_official"
+      },
+      "android_app_set_id": {
+        "url": "https://developer.android.com/identity/app-set-id",
+        "kind": "platform_official"
+      },
+      "android_android_id": {
+        "url": "https://developer.android.com/reference/android/provider/Settings.Secure#ANDROID_ID",
+        "kind": "platform_official"
+      },
+      "android_bluetooth_mac": {
+        "url": "https://developer.android.com/reference/android/bluetooth/BluetoothDevice#getAddress()",
+        "kind": "platform_official"
+      },
+      "android_wifi_mac_randomization": {
+        "url": "https://source.android.com/docs/core/connect/wifi-mac-randomization-behavior",
+        "kind": "platform_official"
+      },
+      "gsma_imei_database": {
+        "url": "https://www.gsma.com/get-involved/working-groups/terminal-steering-group/imei-database/",
+        "kind": "industry_official"
+      }
+    },
+    "structure_owner_ids": {
+      "S01": "mac_shell",
+      "S02": "control_plane",
+      "S03": "instance_lifecycle",
+      "S04": "hvf_runtime",
+      "S05": "guest_platform",
+      "S06": "image_boot_chain",
+      "S07": "storage_snapshot",
+      "S08": "graphics_display",
+      "S09": "input_mapping",
+      "S10": "device_profile",
+      "S11": "identity_telephony",
+      "S12": "app_identity",
+      "S13": "root_control",
+      "S14": "process_memory",
+      "S15": "host_vmi",
+      "S16": "network_connectivity",
+      "S17": "audio_camera",
+      "S18": "sensors_location",
+      "S19": "locale_accessibility",
+      "S20": "adb_diagnostics",
+      "S21": "google_integration",
+      "S22": "game_compatibility",
+      "S23": "updates_distribution",
+      "S24": "host_isolation"
+    }
+  },
+  "design_only": true
+}
