@@ -38,9 +38,8 @@ are historical checkpoints.
   A separate actual product-handler cold restart retained its owned APK,
   Downloads marker and Global setting; both Stops had verified durability
   receipts. Stopped AVD allocation was 1,536,098,304 bytes, excluding shared
-  system/engine and unique-extent claims. This is not Play Integrity, account
-  login or production migration acceptance. The installed Google package
-  remains intact pending its protected-upgrade gate.
+  system/engine and unique-extent claims. Play Integrity and account login
+  remain untested. Canonical adoption has its own bounded verification below.
 - Notification follow-up: at the normal 1280×720 / DPI 240 profile, the QS
   dump reports min=max=height=672, outer shade fully expanded, `mQsExpanded`
   true but QS fraction zero. The finite-QS zero-range promotion is a concrete
@@ -70,6 +69,38 @@ are historical checkpoints.
   output-limit failure. A rebuilt full Swift suite subsequently passed 942
   tests with 46 explicit skips and no failures; the bounded host UI policy
   check passed for 37 host Swift files.
+- Clean host `f7b359c` / build `2026110602` is installed in `/Applications`.
+  Private prerelease `v0.1.0-alpha.4` is published with one app + AOSP DMG,
+  source companions, checksums and validation. All ten asset digests matched;
+  the primary DMG was also streamed back from GitHub and matched in full.
+  Google images/APKs and userdata remain local. Five exact QA/staging roots
+  were retired after handle/mount checks; logs, source and backups were kept.
+- The protected source-data upgrade clone passed against the exact compact
+  Google package, with all 19 active Google APKs unchanged and source hashes
+  preserved. A fresh candidate-bound mixed-input review was accepted after
+  actual tap/drag/wheel callbacks and clean Mac-A-to-`a` readback passed before
+  and after cold restart. The compact Google image is now installed and the
+  canonical upgrade transaction is committed. Its post-adoption boot verified
+  Android 16, five EROFS mounts, ANGLE Metal, ADB UID 0, enabled root broker and
+  all 19 unchanged active Google APKs. ADB returned to source UID 2000 before
+  verified graceful stop/exit 0. Catalog/cache hashes and current image/input
+  binding passed. The installer-created old package, rollback instance and
+  full stopped backups are retained. Account and game-session behavior were
+  not tested. The QA report's incorrect aggregate count has a separate
+  SHA-bound correction derived from its verified per-package records.
+- Compact Google input QA observed actual tap, drag, wheel and numeric
+  keyboard callbacks. Bulk text remains a separate open defect: short-ASCII
+  stream text and authenticated unary text (default and explicit keypress)
+  returned without changing the focused probe's text. The Unicode clipboard
+  route delivered Ctrl-V key events but no text change. Preserve these failed
+  readbacks; a keyboard-topology qualification does not establish bulk-text
+  or clipboard acceptance. No comparison establishes whether this predates
+  the compact image.
+- Five additional stopped, failed input-QA stores were retired after exact
+  process/open-handle checks; 116 safe evidence files were copied and
+  hash-verified first. Their totals were 4,520,719,760 logical bytes and
+  4,241,305,600 summed allocated bytes. These are file-level measurements,
+  without a unique-APFS-extent claim. Newer QA and canonical data were kept.
 - Original project code uses MIT, MeoMeoPlayer is free, and the repository stays
   private. Five README languages were reviewed with Humanizer. Public source
   export and full VoiceOver/Full Keyboard Access acceptance are not claimed.

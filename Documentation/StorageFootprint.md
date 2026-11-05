@@ -94,6 +94,17 @@ The five compact raw partition images total 1,020,433,408 bytes (973.161 MiB).
 The composite includes its partition container and reserved capacity, so its
 length differs from the raw partition sum.
 
+The compact installed-files inventory still has substantial functional payload:
+WebView is 207,953,424 bytes, Settings 81,941,633 and ThemePicker 49,239,596.
+These APK lengths provide a useful next-audit boundary; they are not removable
+savings. WebView supports the browser and embedded web content, while Settings
+and ThemePicker retain system configuration, wallpaper and dynamic-color flows.
+The remaining EmergencyInfo, Dialer, Messaging and print-service candidate
+closures total 40,380,834 logical installed bytes before packing. Each removal
+would need its own capability and compatibility checks. DeviceDiagnostics and
+Traceur are already removed, so their earlier audit estimates cannot be counted
+again. Locale/resource pruning has no measured build result yet.
+
 The factory userdata seed remains sparse in Linux: 200,704 allocated bytes
 for its 576,716,800-byte logical length. A plain transfer materialized those
 holes on the Mac. The export workflow therefore preserves sparse allocation
@@ -166,16 +177,74 @@ unchanged host engine is the same 747,318,443 bytes. Google payload adds real
 size: the AOSP payload's 973 MiB figure must not be presented as the size of the
 Google-enabled image. This package remains outside Git and release assets.
 
-A read-only inventory of the currently installed private Google package
+A read-only inventory of the pre-upgrade private Google package
 `gpu0046-empty-invalidation-20261029` found 4,784,273,630 logical bytes across
 326 regular files. The new local compact package has 3,094,485,858 logical
 bytes across 333 files, about 35.3% less. These are whole shared-package file
 lengths, including the unchanged host engine and the factory seed; they exclude
-per-instance userdata. The old installed package remains intact until a
-separate protected upgrade passes. This is not a claim about Google account
-migration or net unique SSD allocation.
+per-instance userdata. The old package is retained as an installer-created
+rollback sibling after the protected upgrade recorded below. Google account
+migration and net unique SSD allocation were not measured.
 
 The exact private Google package also passed a separate native lifecycle run:
 900.218 seconds of Home/Settings workload, root UID 0, ANGLE Metal, frame
 progress, no new monitored ANR and verified normal shutdown. This does not
 establish account migration, Play Integrity or sustained game performance.
+
+## Installed app and private prerelease
+
+Build `2026110602`, from clean host revision `f7b359c`, is installed in
+`/Applications/MeoMeoPlayer.app`. Its bundled AOSP system matches the compact
+package byte for byte; signature and self-contained RuntimeBridge validation
+passed. Host app installation and the subsequent local Google image upgrade
+are separate operations.
+
+[Version 0.1.0-alpha.4](https://github.com/iamducnhat/MeoMeoPlayer/releases/tag/v0.1.0-alpha.4)
+is a private prerelease containing one macOS app + AOSP DMG, source companions,
+checksums and validation metadata. The DMG is 1,129,653,760 bytes, SHA-256
+`e9b3b5d67d830b59cafa8c61fdb1b30feff67293cb8f73ab1b78647c03fed8eb`.
+All ten release asset digests matched the local files. The primary DMG was
+also streamed back from GitHub and matched in full, without keeping a second
+download. The original project code is MIT licensed and free; upstream
+components retain their licenses. Google APKs, local Google images and
+userdata are excluded from the release.
+
+The 900-second / 180-sample mounted-DMG smoke used host candidate `0bb1f54`.
+The final host adds bounded property queries; it passed a rebuilt 942-test
+Swift suite with 46 explicit skips and no failures. Its three public ADB
+status APIs were also exercised on an actual private Android guest. Final
+mount, signature, RuntimeBridge and full embedded-package comparison checks
+passed. The 900-second runtime test was not repeated on the final host, and
+these checks do not close the recorded notification or extreme-DPI defects.
+
+A separate protected upgrade clone booted the compact Google image while
+preserving the source. All three Google packages retained the same 19 active
+APK paths, versions, hashes and verified base signatures. Source data and its
+full stopped backup remained intact.
+
+The canonical local Google package was then installed with a newly accepted,
+candidate-bound `explicit_mixed_input_v1` review and adopted through the staged
+upgrade transaction. Its isolated input run observed 11 guest touch devices,
+REL_WHEEL, actual player tap/drag/scroll callbacks and a clean Mac-A key that
+produced KEYCODE_A down/up, a TextWatcher event and exact private-file content
+`a`. The key check passed again after cold restart; both stops were verified.
+This keyboard qualification excludes the separately failed bulk-text tests:
+ASCII stream text, unary text and clipboard Ctrl-V did not change the probe's
+field. Those failures remain open in the work queue.
+
+Post-adoption verification on the canonical instance observed a new Android
+16/API 36 boot, all five EROFS mounts, ANGLE Metal on M3 Pro, actual ADB UID 0
+and the enabled managed root broker. All three Google packages retained the
+same 19 active APK paths, versions and hashes. Previously verified base
+signatures were reused only after those exact byte comparisons. The temporary
+ADB root probe returned to the source shell UID 2000 before a verified graceful
+stop with exit status 0. The catalog, version cache and installed image/input
+binding passed their final checks. The old package, rollback instance and full
+stopped backups remain available. This verifies the bounded upgrade and boot;
+Google account login, game data behavior and Play Integrity remain untested.
+
+The retained QA report has an aggregate-count metadata error: it looked up
+`apk_paths` while its verified per-package records use `active_apk_paths`.
+The original report is unchanged, with a separate SHA-bound correction showing
+7 Store + 11 Play services + 1 GSF APKs. All 19 path/hash assertions executed.
+Earlier QA process-capture and privilege-probe failures were also preserved.
