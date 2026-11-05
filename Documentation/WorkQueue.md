@@ -27,11 +27,20 @@ are historical checkpoints.
   DPI/font probes; actual 1280×720 at DPI 640/font 200% still has Home, Root and
   QS visual failures. Notification permission/posting passed but no visible
   notification card was observed through the tested shade routes. These
-  remain open UI defects. Compact-image cold restart is being checked.
+  remain open UI defects. Compact AOSP cold-restart markers survived, but
+  the older QA child lost exact Start-intent correlation; its retained timeout
+  is not a clean current-handler acceptance. Stopped AVD allocation was
+  922,087,424 bytes, excluding shared system/engine and unique-extent claims.
 - The local compact Google package passed cross-UID root and a subsequent
   Store unauthenticated landing in the same boot/session. Its separate
-  900-second native lifecycle check is in progress. This is not Play Integrity,
-  account-login or migration acceptance. The installed Google package is intact.
+  native lifecycle check passed 900.218 seconds of Home/Settings workload,
+  UID 0, ANGLE Metal, frame progress, no new target ANR and normal shutdown.
+  A separate actual product-handler cold restart retained its owned APK,
+  Downloads marker and Global setting; both Stops had verified durability
+  receipts. Stopped AVD allocation was 1,536,098,304 bytes, excluding shared
+  system/engine and unique-extent claims. This is not Play Integrity, account
+  login or production migration acceptance. The installed Google package
+  remains intact pending its protected-upgrade gate.
 - Notification follow-up: at the normal 1280×720 / DPI 240 profile, the QS
   dump reports min=max=height=672, outer shade fully expanded, `mQsExpanded`
   true but QS fraction zero. The finite-QS zero-range promotion is a concrete
@@ -52,6 +61,15 @@ are historical checkpoints.
   was fixed with SwiftUI editing focus and retested successfully: pointer
   selection, arrows, Shift range, Command-A and Space toggle. Native toolbar
   search and overflow were observed at the minimum-width tiled window.
+- Boot/root polling now requests its named properties; runtime observation
+  filters a fixed whitelist in the guest before transfer. Missing versus empty
+  fallback behavior and the public full-table limit remain unchanged. The
+  focused 28-test suite passed, including real shell filtering of an oversized
+  fixture and error propagation. A sampled real table was only 23,072 bytes,
+  so this is bounded-query work, not a confirmed cause/fix for an earlier QA
+  output-limit failure. A rebuilt full Swift suite subsequently passed 942
+  tests with 46 explicit skips and no failures; the bounded host UI policy
+  check passed for 37 host Swift files.
 - Original project code uses MIT, MeoMeoPlayer is free, and the repository stays
   private. Five README languages were reviewed with Humanizer. Public source
   export and full VoiceOver/Full Keyboard Access acceptance are not claimed.

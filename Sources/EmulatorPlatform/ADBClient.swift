@@ -482,22 +482,42 @@ public actor ADBClient {
 
     public func rootStatus() async throws -> ADBRootStatus {
         let identity = try await shell(["id"], maxOutputBytes: 64 * 1024)
-        let properties = try await getProperties()
+        // Root status needs only these two flags. Avoid transferring the whole
+        // property table on every root transition poll.
+        var properties: [String: String] = [:]
+        if let value = try await getProperty("service.adb.root") {
+            properties["service.adb.root"] = value
+        }
+        if let value = try await getProperty("ro.debuggable") {
+            properties["ro.debuggable"] = value
+        }
         let boot = try? await bootID()
         return makeRootStatus(identity: identity, properties: properties, bootID: boot)
     }
 
     public func observation() async throws -> RuntimeObservation {
-        let properties = try await getProperties()
+        // Keep RuntimeObservation's legacy missing-versus-empty fallback
+        // behavior while returning only the fields it actually publishes.
+        // Filtering happens in the guest so a large unrelated property table
+        // does not cross ADB's bounded output channel.
+        let properties = try await getProperties(matching: [
+            "ro.product.model",
+            "ro.build.version.release",
+            "ro.build.version.sdk",
+            "persist.radio.imei",
+            "ro.ril.oem.imei",
+            "ro.hardware.egl",
+            "ro.hardware.vulkan",
+        ])
         let identity = try await shell(["id"], maxOutputBytes: 64 * 1024)
         let boot = try? await bootID()
-        let root = makeRootStatus(identity: identity, properties: properties, bootID: boot)
+        let rootUID = parseIdentity(identity).uid.map(String.init) ?? ""
         var result = RuntimeObservation()
-        result.bootID = root.bootID ?? ""
+        result.bootID = boot ?? ""
         result.model = properties["ro.product.model"] ?? ""
         result.androidVersion = properties["ro.build.version.release"] ?? ""
         result.sdkVersion = properties["ro.build.version.sdk"] ?? ""
-        result.rootUID = root.uid.map(String.init) ?? ""
+        result.rootUID = rootUID
         result.imei = properties["persist.radio.imei"] ?? properties["ro.ril.oem.imei"] ?? ""
         result.renderer = properties["ro.hardware.egl"] ?? properties["ro.hardware.vulkan"] ?? ""
         result.screenSize = (try? await shell(["wm", "size"], maxOutputBytes: 16 * 1024))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -505,13 +525,14 @@ public actor ADBClient {
     }
 
     public func isBooted() async throws -> Bool {
-        let properties = try await getProperties()
         // A stopped boot animation is not a boot-complete fence. Some guests
         // stop bootanim while framework/package initialization is still in
         // progress, so callers must wait for the explicit Android completion
         // property before touching services that depend on late-start init.
-        return properties["sys.boot_completed"] == "1"
-            || properties["dev.bootcomplete"] == "1"
+        if try await getProperty("sys.boot_completed") == "1" {
+            return true
+        }
+        return try await getProperty("dev.bootcomplete") == "1"
     }
 
     public func getProperty(_ name: String) async throws -> String? {
@@ -526,6 +547,33 @@ public actor ADBClient {
 
     public func getProperties() async throws -> [String: String] {
         parseGetProp(try await shell(["getprop"], maxOutputBytes: 512 * 1024))
+    }
+
+    /// Read a fixed, caller-selected subset of Android properties while
+    /// preserving the full-list parser's distinction between absent and
+    /// present-but-empty values. The list is filtered in the guest before it
+    /// crosses ADB; `getprop` failures and grep errors remain command errors.
+    private func getProperties(matching names: [String]) async throws -> [String: String] {
+        guard !names.isEmpty else { return [:] }
+        for name in names {
+            try validateArgument(name, named: "property")
+        }
+        let alternatives = names
+            .map(NSRegularExpression.escapedPattern(for:))
+            .joined(separator: "|")
+        let pattern = "^\\[(\(alternatives))\\]: \\["
+        // ADBClient intentionally rejects newlines in command arguments, so
+        // keep the guest-side pipeline on one shell line.
+        let script = [
+            "property_output=\"$(getprop)\";",
+            "property_status=$?;",
+            "if [ \"$property_status\" -ne 0 ]; then exit \"$property_status\"; fi;",
+            "printf '%s\\n' \"$property_output\" | grep -E '\(pattern)';",
+            "filter_status=$?;",
+            "if [ \"$filter_status\" -gt 1 ]; then exit \"$filter_status\"; fi;",
+            "exit 0",
+        ].joined(separator: " ")
+        return parseGetProp(try await shell(["sh", "-c", script], maxOutputBytes: 64 * 1024))
     }
 
     public func bootID() async throws -> String {

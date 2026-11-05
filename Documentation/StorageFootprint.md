@@ -127,8 +127,25 @@ but NotificationManager contained the fixture while the tested shade routes
 opened full Quick Settings and no card was observed. Separately, actual
 1280×720 / DPI 640 / font 200% captures show Home dock/name collisions, oversized
 Root content and Quick Settings overlaps. Keep these failures separate from
-the service and automated-probe results. Compact-image cold-restart durability
-is recorded after its own check; baseline runtime results cannot substitute.
+the service and automated-probe results.
+
+The compact AOSP guest subsequently retained an owned Downloads marker, a
+unique Global setting and Browser APK identity across a changed boot ID. Its
+stopped AVD reported 922,087,424 allocated bytes (879.37 MiB) and 972,992,337
+logical bytes. The child used for this check predated the new shutdown receipt
+barrier. Its Start waiter lost the expected lifecycle UUID and timed out;
+independent session, process and changed-boot readback established the restart,
+but exact Start-intent correlation remains unverified. An earlier font-scale
+marker failed because startup intentionally reapplied the profile value; that
+failed receipt is retained rather than treated as lost userdata.
+
+The separate private Google guest retained its owned APK, Downloads marker
+and Global setting across cold restart. Both Stops used the current product
+IPC handler and returned verified graceful-shutdown receipts. Its stopped AVD
+reported 1,536,098,304 allocated bytes and 1,593,749,046 logical bytes. Store
+returned to its unauthenticated landing after root and after cold restart.
+These per-instance measurements exclude the shared OS and engine; summed
+`st_blocks` does not measure unique APFS ownership or a whole 1 GB device.
 
 ## Stopped-device clone measurement
 
@@ -157,3 +174,8 @@ lengths, including the unchanged host engine and the factory seed; they exclude
 per-instance userdata. The old installed package remains intact until a
 separate protected upgrade passes. This is not a claim about Google account
 migration or net unique SSD allocation.
+
+The exact private Google package also passed a separate native lifecycle run:
+900.218 seconds of Home/Settings workload, root UID 0, ANGLE Metal, frame
+progress, no new monitored ANR and verified normal shutdown. This does not
+establish account migration, Play Integrity or sustained game performance.

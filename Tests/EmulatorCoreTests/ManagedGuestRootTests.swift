@@ -45,6 +45,34 @@ private actor SequencedADBFixtureRunner: ADBProcessRunner {
     }
 }
 
+private actor BootStatusADBFixtureRunner: ADBProcessRunner {
+    private let properties: [String: String]
+    private var recordedArguments: [[String]] = []
+
+    init(properties: [String: String]) {
+        self.properties = properties
+    }
+
+    func run(executable: URL, arguments: [String]) async throws -> ADBProcessResult {
+        recordedArguments.append(arguments)
+        switch arguments.last {
+        case "'getprop' 'sys.boot_completed'":
+            return ADBProcessResult(exitCode: 0, stdout: Data((properties["sys.boot_completed"] ?? "").utf8))
+        case "'getprop' 'dev.bootcomplete'":
+            return ADBProcessResult(exitCode: 0, stdout: Data((properties["dev.bootcomplete"] ?? "").utf8))
+        case "'getprop'":
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: Data(repeating: 0x78, count: 512 * 1024 + 1)
+            )
+        default:
+            return ADBProcessResult(exitCode: 0)
+        }
+    }
+
+    func calls() -> [[String]] { recordedArguments }
+}
+
 final class ManagedGuestRootTests: XCTestCase {
     private static let validStatus = #"{"daemon":"meomeorootd","enabled":true,"root_only":true,"root_visible":true,"granted_uids":[]}"#
 
@@ -179,12 +207,9 @@ final class ManagedGuestRootTests: XCTestCase {
     }
 
     func testIsBootedRequiresExplicitCompletionProperty() async throws {
-        let earlyStoppedRunner = SequencedADBFixtureRunner(results: [
-            ADBProcessResult(exitCode: 0, stdout: Data("""
-                [init.svc.bootanim]: [stopped]
-                [sys.boot_completed]: [0]
-                [dev.bootcomplete]: [0]
-                """.utf8))
+        let earlyStoppedRunner = BootStatusADBFixtureRunner(properties: [
+            "sys.boot_completed": "0",
+            "dev.bootcomplete": "0",
         ])
         let earlyStoppedClient = ADBClient(
             adb: URL(fileURLWithPath: "/fixture-not-executed/adb"),
@@ -192,11 +217,9 @@ final class ManagedGuestRootTests: XCTestCase {
             runner: earlyStoppedRunner,
             serverPort: 5049
         )
-        let completedRunner = SequencedADBFixtureRunner(results: [
-            ADBProcessResult(exitCode: 0, stdout: Data("""
-                [init.svc.bootanim]: [stopped]
-                [sys.boot_completed]: [1]
-                """.utf8))
+        let completedRunner = BootStatusADBFixtureRunner(properties: [
+            "sys.boot_completed": "1",
+            "dev.bootcomplete": "1",
         ])
         let completedClient = ADBClient(
             adb: URL(fileURLWithPath: "/fixture-not-executed/adb"),
@@ -208,6 +231,35 @@ final class ManagedGuestRootTests: XCTestCase {
         XCTAssertFalse(earlyStoppedBooted)
         let completedBooted = try await completedClient.isBooted()
         XCTAssertTrue(completedBooted)
+
+        let earlyCalls = await earlyStoppedRunner.calls()
+        XCTAssertEqual(earlyCalls.compactMap { $0.last }, [
+            "'getprop' 'sys.boot_completed'",
+            "'getprop' 'dev.bootcomplete'",
+        ])
+        let completedCalls = await completedRunner.calls()
+        XCTAssertEqual(completedCalls.compactMap { $0.last }, ["'getprop' 'sys.boot_completed'"])
+    }
+
+    func testIsBootedUsesLegacyFallbackAfterPrimaryPropertyIsNotComplete() async throws {
+        let runner = BootStatusADBFixtureRunner(properties: [
+            "sys.boot_completed": "0",
+            "dev.bootcomplete": "1",
+        ])
+        let client = ADBClient(
+            adb: URL(fileURLWithPath: "/fixture-not-executed/adb"),
+            serial: "emulator-5598",
+            runner: runner,
+            serverPort: 5049
+        )
+
+        let booted = try await client.isBooted()
+        XCTAssertTrue(booted)
+        let calls = await runner.calls()
+        XCTAssertEqual(calls.compactMap { $0.last }, [
+            "'getprop' 'sys.boot_completed'",
+            "'getprop' 'dev.bootcomplete'",
+        ])
     }
 
     func testManagedRootReadyRetriesSocketNotReadyThenReturnsValidatedStatus() async throws {

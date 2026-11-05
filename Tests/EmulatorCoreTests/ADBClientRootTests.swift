@@ -7,19 +7,16 @@ private actor RootTransitionFixtureRunner: ADBProcessRunner {
     private let rootRequest: ADBProcessResult
     private var identities: [String]
     private var bootIDs: [String]
-    private let properties: String
     private var recordedArguments: [[String]] = []
 
     init(
         rootRequest: ADBProcessResult,
         identities: [String],
-        bootIDs: [String] = ["boot-fixture"],
-        properties: String = "[service.adb.root]: [1]\n"
+        bootIDs: [String] = ["boot-fixture"]
     ) {
         self.rootRequest = rootRequest
         self.identities = identities
         self.bootIDs = bootIDs
-        self.properties = properties
     }
 
     func run(executable: URL, arguments: [String]) async throws -> ADBProcessResult {
@@ -34,8 +31,17 @@ private actor RootTransitionFixtureRunner: ADBProcessRunner {
         case "'id'":
             let identity = identities.isEmpty ? "uid=2000(shell) gid=2000(shell) groups=2000\n" : identities.removeFirst()
             return ADBProcessResult(exitCode: 0, stdout: Data(identity.utf8))
+        case "'getprop' 'service.adb.root'":
+            return ADBProcessResult(exitCode: 0, stdout: Data("1\n".utf8))
+        case "'getprop' 'ro.debuggable'":
+            return ADBProcessResult(exitCode: 0, stdout: Data("1\n".utf8))
         case "'getprop'":
-            return ADBProcessResult(exitCode: 0, stdout: Data(properties.utf8))
+            // Any unrelated property table is intentionally larger than
+            // rootStatus/getProperties' public 512 KiB output bound.
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: Data(repeating: 0x78, count: 512 * 1024 + 1)
+            )
         case "'cat' '/proc/sys/kernel/random/boot_id'":
             let bootID = bootIDs.isEmpty ? "boot-fixture" : bootIDs.removeFirst()
             return ADBProcessResult(exitCode: 0, stdout: Data(bootID.utf8))
@@ -141,6 +147,41 @@ final class ADBClientRootTests: XCTestCase {
             XCTAssertEqual(error, .sessionChanged)
         } catch {
             XCTFail("Unexpected root transition error: \(error)")
+        }
+    }
+
+    func testRootStatusQueriesOnlyTheTwoRootProperties() async throws {
+        let runner = RootTransitionFixtureRunner(
+            rootRequest: ADBProcessResult(exitCode: 0),
+            identities: [rootIdentity]
+        )
+        let status = try await client(runner: runner).rootStatus()
+
+        XCTAssertEqual(status.uid, 0)
+        XCTAssertTrue(status.isRoot)
+        XCTAssertEqual(status.adbdIsRoot, true)
+        XCTAssertEqual(status.roDebuggable, true)
+        XCTAssertEqual(status.bootID, "boot-fixture")
+
+        let calls = await runner.calls()
+        XCTAssertTrue(calls.contains { $0.last == "'getprop' 'service.adb.root'" })
+        XCTAssertTrue(calls.contains { $0.last == "'getprop' 'ro.debuggable'" })
+        XCTAssertFalse(calls.contains { $0.last == "'getprop'" })
+    }
+
+    func testPublicGetPropertiesStillRejectsAnOversizedFullTable() async throws {
+        let runner = RootTransitionFixtureRunner(
+            rootRequest: ADBProcessResult(exitCode: 0),
+            identities: []
+        )
+
+        do {
+            _ = try await client(runner: runner).getProperties()
+            XCTFail("The public full-table query must retain its 512 KiB bound.")
+        } catch let error as ADBClientError {
+            XCTAssertEqual(error, .outputLimitExceeded)
+        } catch {
+            XCTFail("Unexpected getProperties error: \(error)")
         }
     }
 
