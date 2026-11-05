@@ -426,6 +426,10 @@ public final class AndroidRuntime: ObservableObject {
     private static let emulatorGracefulShutdownTimeout: TimeInterval = 20
     private static let processTerminationGrace: TimeInterval = 4
     private static let processReapTimeout: TimeInterval = 3
+    /// Guest package metadata and filesystem flushes have their own deadline.
+    /// A failed barrier is diagnostic only: the host must still be able to
+    /// stop a hung or partially booted emulator.
+    private static let guestDurabilityBarrierTimeout = AndroidGuestDurabilityBarrier.hostTimeout
     /// Process discovery is deliberately bounded. A truncated `ps` result is
     /// unusable for ownership decisions, so callers fail closed when this
     /// cap is reached instead of treating a partial scan as empty.
@@ -485,6 +489,9 @@ public final class AndroidRuntime: ObservableObject {
     /// the live session. The mode comes from RunningProcess' lifecycle path,
     /// never from the numeric exit status.
     public private(set) var lastProcessTerminationObservations: [UUID: RuntimeProcessTerminationObservation] = [:]
+    /// Latest persisted guest durability evidence, bounded to one record per
+    /// device. A pending/unverified receipt intentionally blocks safe cloning.
+    public private(set) var guestDurabilityReceipts: [UUID: AndroidGuestDurabilityReceipt] = [:]
     /// The complete raw evidence remains in `emulator.log`; this bounded
     /// message lets a host observer explain a renderer startup teardown even
     /// when the process stayed alive long enough to outlive `start()`.
@@ -2327,6 +2334,7 @@ public final class AndroidRuntime: ObservableObject {
             throw OrbitError.message("The prepared Android engine does not match the requested session engine")
         }
         prepared.engineIdentity = effectiveEngineIdentity
+        prepared.guestConfigurationFingerprint = try AndroidGuestDurabilityReceipt.configurationFingerprint(of: instance.configuration)
         preparedDevices[instance.id] = prepared
 
         // A stopped PreparedDevice retains its configuration but releases its
@@ -2368,6 +2376,19 @@ public final class AndroidRuntime: ObservableObject {
         preparedDevices[instance.id] = prepared
 
         let sessionEpoch = UUID()
+        let pendingDurabilityReceipt = AndroidGuestDurabilityReceipt(
+            deviceID: instance.id,
+            sessionEpoch: sessionEpoch,
+            status: .pending,
+            diagnostic: "Android has not yet completed a verified guest shutdown for this session.",
+            avdName: prepared.avdName,
+            runtimeDirectory: prepared.runtimeDirectory,
+            configurationFingerprint: prepared.guestConfigurationFingerprint
+        )
+        // Replace a previous verified stop record before any new QEMU process
+        // can touch the persistent disks. A crash during this run therefore
+        // leaves a fail-closed pending receipt for clone operations.
+        try writeGuestDurabilityReceipt(pendingDurabilityReceipt, runtimeDirectory: prepared.runtimeDirectory)
         let arguments = try emulatorArguments(instance: instance, prepared: prepared)
         var launchEnvironment = try launchEnvironment(for: prepared, sdk: sdk)
         launchEnvironment["MEOMEOPLAYER_INSTANCE_ID"] = instance.id.uuidString
@@ -2387,7 +2408,19 @@ public final class AndroidRuntime: ObservableObject {
                 "MEOMEOPLAYER_IOSURFACE_SERVICE"
             ]?.isEmpty == false
         )
-        try await startADBServer(sdk: sdk, port: ports.adbServer, environment: launchEnvironment)
+        do {
+            try await startADBServer(sdk: sdk, port: ports.adbServer, environment: launchEnvironment)
+        } catch {
+            markGuestDurabilityUnverified(
+                deviceID: instance.id,
+                sessionEpoch: sessionEpoch,
+                runtimeDirectory: prepared.runtimeDirectory,
+                avdName: prepared.avdName,
+                configurationFingerprint: prepared.guestConfigurationFingerprint,
+                diagnostic: "The private ADB server did not start; guest durability was not verified."
+            )
+            throw error
+        }
         let process: RunningProcess
         do {
             process = try ProcessRunner.launch(
@@ -2398,6 +2431,14 @@ public final class AndroidRuntime: ObservableObject {
             )
         } catch {
             await stopADBServer(sdk: sdk, port: ports.adbServer, environment: launchEnvironment)
+            markGuestDurabilityUnverified(
+                deviceID: instance.id,
+                sessionEpoch: sessionEpoch,
+                runtimeDirectory: prepared.runtimeDirectory,
+                avdName: prepared.avdName,
+                configurationFingerprint: prepared.guestConfigurationFingerprint,
+                diagnostic: "The Android emulator process did not launch; guest durability was not verified."
+            )
             throw error
         }
 
@@ -2408,6 +2449,14 @@ public final class AndroidRuntime: ObservableObject {
             let result = await process.result()
             writeLog(result, to: prepared.logURL)
             await stopADBServer(sdk: sdk, port: ports.adbServer, environment: launchEnvironment)
+            markGuestDurabilityUnverified(
+                deviceID: instance.id,
+                sessionEpoch: sessionEpoch,
+                runtimeDirectory: prepared.runtimeDirectory,
+                avdName: prepared.avdName,
+                configurationFingerprint: prepared.guestConfigurationFingerprint,
+                diagnostic: "The emulator exited during launch with status \(result.status); guest durability was not verified."
+            )
             if let message = AndroidRuntimeStoragePolicy.startupFailureMessage(from: result.text) {
                 throw OrbitError.message(message)
             }
@@ -2728,6 +2777,31 @@ public final class AndroidRuntime: ObservableObject {
             guard await ownsProcessAsync(record) else {
                 throw OrbitError.message("Refusing to stop a process that does not match MeoMeoPlayer's recorded AVD")
             }
+            let pendingReceipt = AndroidGuestDurabilityReceipt(
+                deviceID: session.deviceID,
+                sessionEpoch: session.epoch,
+                status: .pending,
+                diagnostic: "Android shutdown is in progress; guest durability has not been verified yet.",
+                avdName: record.avdName,
+                runtimeDirectory: record.runtimeDirectory,
+                configurationFingerprint: record.guestConfigurationFingerprint
+            )
+            let pendingReceiptError: String?
+            do {
+                try writeGuestDurabilityReceipt(pendingReceipt, runtimeDirectory: record.runtimeDirectory)
+                pendingReceiptError = nil
+            } catch {
+                guestDurabilityReceipts[session.deviceID] = AndroidGuestDurabilityReceipt(
+                    deviceID: session.deviceID,
+                    sessionEpoch: session.epoch,
+                    status: .unverified,
+                    diagnostic: "Could not persist the pending guest durability receipt: \(String(error.localizedDescription.prefix(300)))",
+                    avdName: record.avdName,
+                    runtimeDirectory: record.runtimeDirectory,
+                    configurationFingerprint: record.guestConfigurationFingerprint
+                )
+                pendingReceiptError = String(error.localizedDescription.prefix(300))
+            }
 
             let environment = orphanEnvironment(record: record, sdk: sdk)
             if let namespace = record.privateValidationTemporaryDirectory {
@@ -2742,6 +2816,21 @@ public final class AndroidRuntime: ObservableObject {
                 guard ownsSessionLifecycleOperation(session) else {
                     throw OrbitError.message("The runtime session changed during netsimd capture")
                 }
+            }
+            let durability = await runGuestDurabilityBarrier(
+                session: session,
+                sdk: sdk,
+                prepared: nil,
+                adoptedRecord: record
+            )
+            guard ownsSessionLifecycleOperation(session) else {
+                throw OrbitError.message("The runtime session changed during the guest durability barrier")
+            }
+            var exitedWithoutEscalation = true
+            var terminationMode: ProcessTerminationMode = .graceful
+            var stopDiagnostic: String? = pendingReceiptError.map { "Could not persist the pending guest durability receipt: \($0)" }
+            if let diagnostic = durability.diagnostic {
+                stopDiagnostic = [stopDiagnostic, diagnostic].compactMap { $0 }.joined(separator: " ")
             }
             _ = try? await ProcessRunner.run(
                 executable: sdk.adb,
@@ -2760,6 +2849,8 @@ public final class AndroidRuntime: ObservableObject {
                 record.session.processID,
                 timeout: gracefulShutdownTimeout
             )) {
+                exitedWithoutEscalation = false
+                terminationMode = .sigtermEscalated
                 guard ownsSessionLifecycleOperation(session) else {
                     throw OrbitError.message("The runtime session changed during graceful shutdown")
                 }
@@ -2785,6 +2876,7 @@ public final class AndroidRuntime: ObservableObject {
                 throw OrbitError.message("The runtime session changed during process termination")
             }
             if processIsAlive(record.session.processID) {
+                terminationMode = .sigkillEscalated
                 guard await ownsProcessAsync(record),
                       ownsSessionLifecycleOperation(session) else {
                     throw OrbitError.message("The recorded emulator process changed during termination; refusing to kill it")
@@ -2810,6 +2902,32 @@ public final class AndroidRuntime: ObservableObject {
             guard ownsSessionLifecycleOperation(session) else {
                 throw OrbitError.message("The runtime session changed during netsimd cleanup")
             }
+            let completeGuestBinding = hasCompleteGuestDurabilityBinding(
+                avdName: record.avdName,
+                expectedAVDName: expectedAVDName(for: session.deviceID),
+                runtimeDirectory: record.runtimeDirectory,
+                configurationFingerprint: record.guestConfigurationFingerprint,
+                expectedRuntimeDirectory: paths(for: session.deviceID).runtimeDirectory
+            )
+            let adoptedStopVerified = durability.bootID != nil && durability.diagnostic == nil &&
+                exitedWithoutEscalation && pendingReceiptError == nil && completeGuestBinding
+            let adoptedStopDiagnostic = adoptedStopVerified ? nil :
+                (stopDiagnostic ?? (!completeGuestBinding
+                    ? "The adopted session did not contain a complete AVD, runtime, and configuration binding for guest durability."
+                    : "The emulator required host termination escalation."))
+            let adoptedReceipt = AndroidGuestDurabilityReceipt(
+                deviceID: session.deviceID,
+                sessionEpoch: session.epoch,
+                status: adoptedStopVerified ? .verified : .unverified,
+                guestBootID: durability.bootID,
+                updatedAt: Date(),
+                diagnostic: adoptedStopDiagnostic,
+                processTerminationMode: terminationMode,
+                avdName: record.avdName,
+                runtimeDirectory: record.runtimeDirectory,
+                configurationFingerprint: record.guestConfigurationFingerprint
+            )
+            recordGuestDurabilityReceipt(adoptedReceipt, runtimeDirectory: record.runtimeDirectory)
             // Remove the ownership record before shutting down only the ADB
             // server that this record allocated. Never fall back to 5037.
             _ = removeSessionMetadataIfMatches(session: session)
@@ -2828,6 +2946,32 @@ public final class AndroidRuntime: ObservableObject {
         }
         defer { endSessionLifecycleOperation(operation, session: session) }
 
+        let pendingReceipt = AndroidGuestDurabilityReceipt(
+            deviceID: session.deviceID,
+            sessionEpoch: session.epoch,
+            status: .pending,
+            diagnostic: "Android shutdown is in progress; guest durability has not been verified yet.",
+            avdName: prepared.avdName,
+            runtimeDirectory: prepared.runtimeDirectory,
+            configurationFingerprint: prepared.guestConfigurationFingerprint
+        )
+        let pendingReceiptError: String?
+        do {
+            try writeGuestDurabilityReceipt(pendingReceipt, runtimeDirectory: prepared.runtimeDirectory)
+            pendingReceiptError = nil
+        } catch {
+            guestDurabilityReceipts[session.deviceID] = AndroidGuestDurabilityReceipt(
+                deviceID: session.deviceID,
+                sessionEpoch: session.epoch,
+                status: .unverified,
+                diagnostic: "Could not persist the pending guest durability receipt: \(String(error.localizedDescription.prefix(300)))",
+                avdName: prepared.avdName,
+                runtimeDirectory: prepared.runtimeDirectory,
+                configurationFingerprint: prepared.guestConfigurationFingerprint
+            )
+            pendingReceiptError = String(error.localizedDescription.prefix(300))
+        }
+
         // Capture the exact netsimd record before asking QEMU to stop. The
         // child can outlive QEMU, so the namespace/ini/PID fence must be
         // observed while the launch is still intact.
@@ -2838,6 +2982,20 @@ public final class AndroidRuntime: ObservableObject {
         )
         guard ownsSessionLifecycleOperation(session, process: process) else {
             throw OrbitError.message("The runtime session changed during netsimd capture")
+        }
+
+        let durability = await runGuestDurabilityBarrier(
+            session: session,
+            sdk: sdk,
+            prepared: prepared,
+            adoptedRecord: nil
+        )
+        guard ownsSessionLifecycleOperation(session, process: process) else {
+            throw OrbitError.message("The runtime session changed during the guest durability barrier")
+        }
+        var stopDiagnostic = pendingReceiptError.map { "Could not persist the pending guest durability receipt: \($0)" }
+        if let diagnostic = durability.diagnostic {
+            stopDiagnostic = [stopDiagnostic, diagnostic].compactMap { $0 }.joined(separator: " ")
         }
 
         // Ask the emulator through its own ADB console first, then terminate
@@ -2869,6 +3027,38 @@ public final class AndroidRuntime: ObservableObject {
             result: result
         )
         writeLog(result, to: prepared.logURL)
+        let termination = process.terminationObservation
+        let gracefulTerminationVerified = termination?.mode == .graceful &&
+            termination?.reason == .exit &&
+            termination?.waitedForExit == true &&
+            termination?.status == 0
+        let completeGuestBinding = hasCompleteGuestDurabilityBinding(
+            avdName: prepared.avdName,
+            expectedAVDName: expectedAVDName(for: session.deviceID),
+            runtimeDirectory: prepared.runtimeDirectory,
+            configurationFingerprint: prepared.guestConfigurationFingerprint,
+            expectedRuntimeDirectory: paths(for: session.deviceID).runtimeDirectory
+        )
+        let activeStopVerified = durability.bootID != nil && durability.diagnostic == nil &&
+            gracefulTerminationVerified && pendingReceiptError == nil && completeGuestBinding
+        let activeStopDiagnostic = activeStopVerified ? nil :
+            (stopDiagnostic ?? (!completeGuestBinding
+                ? "The runtime did not contain a complete AVD, runtime, and configuration binding for guest durability."
+                : "The emulator did not exit cleanly without host termination escalation."))
+        let activeReceipt = AndroidGuestDurabilityReceipt(
+            deviceID: session.deviceID,
+            sessionEpoch: session.epoch,
+            status: activeStopVerified ? .verified : .unverified,
+            guestBootID: durability.bootID,
+            updatedAt: Date(),
+            diagnostic: activeStopDiagnostic,
+            processTerminationMode: termination?.mode,
+            processExitStatus: termination?.status,
+            avdName: prepared.avdName,
+            runtimeDirectory: prepared.runtimeDirectory,
+            configurationFingerprint: prepared.guestConfigurationFingerprint
+        )
+        recordGuestDurabilityReceipt(activeReceipt, runtimeDirectory: prepared.runtimeDirectory)
         await cleanupOwnedNetsimDaemon(for: session)
         guard ownsSessionLifecycleOperation(session, process: process) else {
             throw OrbitError.message("The runtime session changed during netsimd cleanup")
@@ -2884,6 +3074,143 @@ public final class AndroidRuntime: ObservableObject {
             sdk: sdk,
             port: prepared.adbServerPort,
             environment: environment(for: prepared, sdk: sdk)
+        )
+    }
+
+    private func runGuestDurabilityBarrier(
+        session: RuntimeSession,
+        sdk: SDKInstallation,
+        prepared: PreparedDevice?,
+        adoptedRecord: PersistedSession?
+    ) async -> (bootID: String?, diagnostic: String?) {
+        let result: ProcessResult
+        do {
+            if prepared != nil {
+                result = try await adb(
+                    session: session,
+                    sdk: sdk,
+                    arguments: ["shell", "sh", "-c", AndroidGuestDurabilityBarrier.shellScript],
+                    timeout: Self.guestDurabilityBarrierTimeout
+                )
+            } else if let record = adoptedRecord,
+                      record.session == session,
+                      record.adbServerPort > 5037 {
+                result = try await ProcessRunner.run(
+                    executable: sdk.adb,
+                    arguments: [
+                        "-H", "127.0.0.1", "-P", String(record.adbServerPort),
+                        "-s", session.adbSerial,
+                        "shell", "sh", "-c", AndroidGuestDurabilityBarrier.shellScript
+                    ],
+                    environment: orphanEnvironment(record: record, sdk: sdk),
+                    timeout: Self.guestDurabilityBarrierTimeout,
+                    outputLimit: 16 * 1024
+                )
+            } else {
+                return (nil, "No session-bound private ADB transport was available for the guest durability barrier.")
+            }
+        } catch {
+            return (nil, "Guest durability barrier could not complete: \(String(error.localizedDescription.prefix(400)))")
+        }
+
+        guard let bootID = AndroidGuestDurabilityBarrier.verifiedBootID(from: result) else {
+            return (nil, AndroidGuestDurabilityBarrier.failureDiagnostic(for: result))
+        }
+        return (bootID, nil)
+    }
+
+    private func writeGuestDurabilityReceipt(
+        _ receipt: AndroidGuestDurabilityReceipt,
+        runtimeDirectory: URL
+    ) throws {
+        let expectedRuntimeDirectory = baseDirectory
+            .appendingPathComponent("instances", isDirectory: true)
+            .appendingPathComponent(receipt.deviceID.uuidString, isDirectory: true)
+            .appendingPathComponent("runtime", isDirectory: true)
+            .standardizedFileURL
+        let directory = runtimeDirectory.standardizedFileURL
+        guard directory.path == expectedRuntimeDirectory.path,
+              !isSymlink(directory),
+              Self.isOwnedDirectory(directory) else {
+            throw OrbitError.message("Guest durability receipt path is not the device's private runtime directory")
+        }
+        let url = directory.appendingPathComponent(AndroidGuestDurabilityReceipt.filename, isDirectory: false)
+        guard !isSymlink(url) else {
+            throw OrbitError.message("Guest durability receipt path is a symbolic link")
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        do {
+            try encoder.encode(receipt).write(to: url, options: [.atomic])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            guestDurabilityReceipts[receipt.deviceID] = receipt
+        } catch {
+            throw OrbitError.message("Could not persist guest durability evidence: \(error.localizedDescription)")
+        }
+    }
+
+    private func hasCompleteGuestDurabilityBinding(
+        avdName: String,
+        expectedAVDName: String,
+        runtimeDirectory: URL,
+        configurationFingerprint: String?,
+        expectedRuntimeDirectory: URL
+    ) -> Bool {
+        guard avdName == expectedAVDName,
+              runtimeDirectory.standardizedFileURL.path == expectedRuntimeDirectory.standardizedFileURL.path,
+              !isSymlink(runtimeDirectory),
+              let configurationFingerprint,
+              configurationFingerprint.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil else {
+            return false
+        }
+        return true
+    }
+
+    private func recordGuestDurabilityReceipt(
+        _ receipt: AndroidGuestDurabilityReceipt,
+        runtimeDirectory: URL
+    ) {
+        do {
+            try writeGuestDurabilityReceipt(receipt, runtimeDirectory: runtimeDirectory)
+        } catch {
+            let failed = AndroidGuestDurabilityReceipt(
+                deviceID: receipt.deviceID,
+                sessionEpoch: receipt.sessionEpoch,
+                status: .unverified,
+                guestBootID: receipt.guestBootID,
+                updatedAt: Date(),
+                diagnostic: "\(receipt.diagnostic ?? "Guest durability receipt could not be persisted.") \(String(error.localizedDescription.prefix(300)))",
+                processTerminationMode: receipt.processTerminationMode,
+                processExitStatus: receipt.processExitStatus,
+                inheritedFromDeviceID: receipt.inheritedFromDeviceID,
+                inheritedFromSessionEpoch: receipt.inheritedFromSessionEpoch,
+                avdName: receipt.avdName,
+                runtimeDirectory: receipt.runtimeDirectory,
+                configurationFingerprint: receipt.configurationFingerprint
+            )
+            guestDurabilityReceipts[receipt.deviceID] = failed
+        }
+    }
+
+    private func markGuestDurabilityUnverified(
+        deviceID: UUID,
+        sessionEpoch: UUID,
+        runtimeDirectory: URL,
+        avdName: String,
+        configurationFingerprint: String?,
+        diagnostic: String
+    ) {
+        recordGuestDurabilityReceipt(
+            AndroidGuestDurabilityReceipt(
+                deviceID: deviceID,
+                sessionEpoch: sessionEpoch,
+                status: .unverified,
+                diagnostic: String(diagnostic.prefix(500)),
+                avdName: avdName,
+                runtimeDirectory: runtimeDirectory,
+                configurationFingerprint: configurationFingerprint
+            ),
+            runtimeDirectory: runtimeDirectory
         )
     }
 
@@ -3021,6 +3348,7 @@ public final class AndroidRuntime: ObservableObject {
         var processOwnership: ProcessOwnershipSignature?
         var engineIdentity: AndroidRuntimeEngineIdentity?
         var distributionIdentity: AndroidRuntimeDistributionIdentity?
+        var guestConfigurationFingerprint: String?
         var launchLease: AVDLaunchLease?
         let privateValidationTemporaryDirectory: URL
         let logURL: URL
@@ -3060,7 +3388,8 @@ public final class AndroidRuntime: ObservableObject {
             appliedConfigURL: URL,
             snapshotLoadBlocked: Bool,
             gpuProfileFingerprint: String,
-            gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus
+            gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus,
+            guestConfigurationFingerprint: String? = nil
         ) {
             self.deviceID = deviceID
             self.avdName = avdName
@@ -3085,6 +3414,7 @@ public final class AndroidRuntime: ObservableObject {
             self.snapshotLoadBlocked = snapshotLoadBlocked
             self.gpuProfileFingerprint = gpuProfileFingerprint
             self.gpuIdentityStatus = gpuIdentityStatus
+            self.guestConfigurationFingerprint = guestConfigurationFingerprint
         }
 
         deinit {
@@ -3228,6 +3558,9 @@ public final class AndroidRuntime: ObservableObject {
         var sdkRoot: URL? = nil
         var adbPath: URL? = nil
         var distributionIdentity: AndroidRuntimeDistributionIdentity? = nil
+        /// Fingerprint of the saved device settings used for this AVD session.
+        /// Missing on legacy session records so adopted stops fail closed.
+        var guestConfigurationFingerprint: String? = nil
         /// Requested GPU identity state captured for diagnostics. It is
         /// optional so session records written before scoped identity remain
         /// readable, and it never asserts native activation by itself.
@@ -3260,6 +3593,7 @@ public final class AndroidRuntime: ObservableObject {
             case sdkRoot = "sdk_root"
             case adbPath = "adb_path"
             case distributionIdentity = "distribution_identity"
+            case guestConfigurationFingerprint = "guest_configuration_fingerprint"
             case gpuIdentityStatus = "gpu_identity_status"
             case privateValidationTemporaryDirectory = "private_validation_temporary_directory"
             case processUID = "process_uid"
@@ -3289,6 +3623,7 @@ public final class AndroidRuntime: ObservableObject {
             sdkRoot: URL? = nil,
             adbPath: URL? = nil,
             distributionIdentity: AndroidRuntimeDistributionIdentity? = nil,
+            guestConfigurationFingerprint: String? = nil,
             gpuIdentityStatus: GuestGPUProfile.IdentityActivationStatus? = nil,
             privateValidationTemporaryDirectory: URL? = nil,
             processUID: Int32? = nil,
@@ -3310,6 +3645,7 @@ public final class AndroidRuntime: ObservableObject {
             self.sdkRoot = sdkRoot
             self.adbPath = adbPath
             self.distributionIdentity = distributionIdentity
+            self.guestConfigurationFingerprint = guestConfigurationFingerprint
             self.gpuIdentityStatus = gpuIdentityStatus
             self.privateValidationTemporaryDirectory = privateValidationTemporaryDirectory
             self.processUID = processUID
@@ -3334,6 +3670,7 @@ public final class AndroidRuntime: ObservableObject {
             sdkRoot = try container.decodeIfPresent(URL.self, forKey: .sdkRoot)
             adbPath = try container.decodeIfPresent(URL.self, forKey: .adbPath)
             distributionIdentity = try container.decodeIfPresent(AndroidRuntimeDistributionIdentity.self, forKey: .distributionIdentity)
+            guestConfigurationFingerprint = try container.decodeIfPresent(String.self, forKey: .guestConfigurationFingerprint)
             gpuIdentityStatus = try container.decodeIfPresent(GuestGPUProfile.IdentityActivationStatus.self, forKey: .gpuIdentityStatus)
             privateValidationTemporaryDirectory = try container.decodeIfPresent(URL.self, forKey: .privateValidationTemporaryDirectory)
             processUID = try container.decodeIfPresent(Int32.self, forKey: .processUID)
@@ -3372,6 +3709,7 @@ public final class AndroidRuntime: ObservableObject {
             try container.encodeIfPresent(sdkRoot, forKey: .sdkRoot)
             try container.encodeIfPresent(adbPath, forKey: .adbPath)
             try container.encodeIfPresent(distributionIdentity, forKey: .distributionIdentity)
+            try container.encodeIfPresent(guestConfigurationFingerprint, forKey: .guestConfigurationFingerprint)
             try container.encodeIfPresent(gpuIdentityStatus, forKey: .gpuIdentityStatus)
             try container.encodeIfPresent(privateValidationTemporaryDirectory, forKey: .privateValidationTemporaryDirectory)
             try container.encodeIfPresent(processUID, forKey: .processUID)
@@ -4123,6 +4461,7 @@ public final class AndroidRuntime: ObservableObject {
             sdkRoot: hasExplicitBinding ? prepared.sdk.root : nil,
             adbPath: hasExplicitBinding ? prepared.sdk.adb : nil,
             distributionIdentity: prepared.distributionIdentity,
+            guestConfigurationFingerprint: prepared.guestConfigurationFingerprint,
             gpuIdentityStatus: prepared.gpuIdentityStatus,
             privateValidationTemporaryDirectory: prepared.privateValidationTemporaryDirectory,
             processUID: ownership.uid,

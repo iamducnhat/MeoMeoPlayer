@@ -27,15 +27,15 @@ Key mapping and macros are implemented. Testing remains incomplete for some cont
 | Category | MeoMeoPlayer | MuMuPlayer for Mac | BlueStacks Air |
 | --- | --- | --- | --- |
 | Platform | Apple Silicon, macOS 27+ | Apple Silicon | Apple Silicon |
-| Multiple devices | Independent devices and data | Instance management and cloning | Instance management and cloning |
+| Multiple devices | Instance management and stopped-device cloning with apps and data | Instance management and cloning | Instance management and cloning |
 | Keyboard and mouse | Editor and separate profiles; some advanced controls remain under test | Custom mappings and game schemes | Preset and custom controls |
 | CPU, RAM, resolution, DPI | Per-device settings | Supported | Supported |
 | Google Play in the download | No; the distributed image is AOSP | Included | Included |
-| Price | Commercial pricing has not been announced | Subscription after a 7-day trial; pricing shown at purchase | Free |
+| Price | Free | Subscription after a 7-day trial; pricing shown at purchase | Free |
 
 Vendor information checked on November 4, 2026: [MuMu for Mac](https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html), [MuMu settings and multiple instances](https://www.mumuplayer.com/help/mac/multi-instance.html), [MuMu mappings](https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html), [MuMu membership](https://www.mumuplayer.com/help/mac/free-trial-and-membership.html), [BlueStacks Air](https://www.bluestacks.com/mac), [BlueStacks Air multiple instances](https://support.bluestacks.com/hc/en-us/articles/34711762593037-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-Air), [Google Play on BlueStacks Air](https://www.bluestacks.com/blog/bluestacks-exclusives/bsair-reddit-discussions-about-android-on-mac-en.html).
 
-MeoMeoPlayer has no published price list, Pro tier or subscription in the product. The repository is private. Third-party component terms are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MeoMeoPlayer is free to use. Original project code is licensed under [MIT](LICENSE). The GitHub repository is private, so its source is not publicly accessible yet. Third-party component terms are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Measured performance
 
@@ -50,8 +50,6 @@ These runs used an Apple M3 Pro with Host GPU / ANGLE Metal. They used different
 | Vinhomes Resident with GPU0046 | Approximately 20 minutes and 4 relaunch cycles; the graphics fault addressed by the fix did not recur. Testing stopped at the login screen |
 
 The normal display path uses MMAP and copies pixels on the CPU. IOSurface remains experimental. There is no verified result for 240 FPS in games, native-equivalent latency or lower total RAM use than other emulators.
-
-Reports: [GPU0045](Documentation/GPU0045-20261026-QA.md), [GPU0046](Documentation/GPU0046-Vinhomes-Resident-QA.md), [Android V27 results](Documentation/WorkQueue.md).
 
 ## Install and use
 
@@ -69,7 +67,7 @@ The alpha uses an ad-hoc signature and is not notarized. The distribution contai
 - At DPI 640, the notification shelf can overlap the Quick Settings footer. Some Recent Apps thumbnails retain a misaligned strip after density changes.
 - Resize responsiveness, input latency, controllers and IME need further testing on real hardware. App compatibility depends on the app and image.
 
-The [work queue](Documentation/WorkQueue.md) records issues and test results. The [macOS UI contribution guide](Documentation/macOS-27-UI-Guidelines.md) governs host changes. [Android distribution](Documentation/Releases/Android-Distribution.md) describes the Android release and its source materials.
+The [macOS UI contribution guide](Documentation/macOS-27-UI-Guidelines.md) governs host changes. [Android distribution](Documentation/Releases/Android-Distribution.md) describes the Android release and its source materials.
 
 ## README translations
 

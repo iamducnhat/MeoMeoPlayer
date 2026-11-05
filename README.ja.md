@@ -27,15 +27,15 @@ MeoMeoPlayerは、Apple Silicon搭載Mac向けのAndroid 16 ARM64エミュレー
 | 項目 | MeoMeoPlayer | MuMuPlayer for Mac | BlueStacks Air |
 | --- | --- | --- | --- |
 | 対応環境 | Apple Silicon、macOS 27以降 | Apple Silicon | Apple Silicon |
-| 複数デバイス | 独立したデバイスとデータ | インスタンス管理と複製 | インスタンス管理と複製 |
+| 複数デバイス | インスタンス管理と、停止中デバイスのアプリ・データを含む複製 | インスタンス管理と複製 | インスタンス管理と複製 |
 | キーボードとマウス | エディターと個別プロファイル。一部の高度な操作はテスト中 | カスタム割り当てとゲーム別スキーム | プリセットとカスタム操作 |
 | CPU、RAM、解像度、DPI | デバイスごとに設定可能 | 対応 | 対応 |
 | ダウンロード版にGoogle Playを同梱 | なし。配布イメージはAOSP | 同梱 | 同梱 |
-| 価格 | 製品の価格は未発表 | 7日間のトライアル後はサブスクリプション。購入時に価格を表示 | 無料 |
+| 価格 | 無料 | 7日間のトライアル後はサブスクリプション。購入時に価格を表示 | 無料 |
 
 各社の情報は2026年11月4日に確認しました：[MuMu for Mac](https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html)、[MuMuの設定と複数インスタンス](https://www.mumuplayer.com/help/mac/multi-instance.html)、[MuMuのキー割り当て](https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html)、[MuMuのメンバーシップ](https://www.mumuplayer.com/help/mac/free-trial-and-membership.html)、[BlueStacks Air](https://www.bluestacks.com/mac)、[BlueStacks Airの複数インスタンス](https://support.bluestacks.com/hc/en-us/articles/34711762593037-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-Air)、[BlueStacks AirのGoogle Play](https://www.bluestacks.com/blog/bluestacks-exclusives/bsair-reddit-discussions-about-android-on-mac-en.html)。
 
-MeoMeoPlayerには、公開済みの価格表、Proプラン、サブスクリプションはありません。リポジトリは非公開です。サードパーティーコンポーネントの利用条件は[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)に記載しています。
+MeoMeoPlayerは無料で利用できます。プロジェクト独自のコードには[MITライセンス](LICENSE)が適用されます。GitHubリポジトリは非公開のため、ソースコードはまだ一般公開されていません。サードパーティーコンポーネントの利用条件は[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)に記載しています。
 
 ## 実測パフォーマンス
 
@@ -50,8 +50,6 @@ MeoMeoPlayerには、公開済みの価格表、Proプラン、サブスクリ�
 | GPU0046でのVinhomes Resident | 約20分、再起動4サイクル。修正対象のグラフィックス障害は再発しませんでした。ログイン画面で試験を終了 |
 
 通常の画面転送経路はMMAPを使い、CPU上でピクセルをコピーします。IOSurfaceは実験段階です。ゲームでの240 FPS、ネイティブ同等の遅延、他のエミュレーターより少ない総RAM使用量を裏付ける測定結果はありません。
-
-レポート：[GPU0045](Documentation/GPU0045-20261026-QA.md)、[GPU0046](Documentation/GPU0046-Vinhomes-Resident-QA.md)、[Android V27の結果](Documentation/WorkQueue.md)。
 
 ## インストールと使い方
 
@@ -69,7 +67,7 @@ MeoMeoPlayerには、公開済みの価格表、Proプラン、サブスクリ�
 - DPI 640では、通知シェルフがQuick Settingsのフッターに重なることがあります。密度を変更した後、一部の最近使ったアプリのサムネイルに位置ずれした帯が残ります。
 - ウィンドウのリサイズ応答、入力遅延、コントローラー、IMEは、実機での追加テストが必要です。アプリの互換性はアプリとイメージによって異なります。
 
-[作業キュー](Documentation/WorkQueue.md)に問題とテスト結果を記録しています。ホスト側の変更には[macOS UIコントリビューションガイド](Documentation/macOS-27-UI-Guidelines.md)が適用されます。[Androidの配布について](Documentation/Releases/Android-Distribution.md)では、Androidリリースとソース資料を説明しています。
+[ホスト側の変更にはmacOS UIコントリビューションガイド](Documentation/macOS-27-UI-Guidelines.md)が適用されます。[Androidの配布について](Documentation/Releases/Android-Distribution.md)では、Androidリリースとソース資料を説明しています。
 
 ## READMEの翻訳
 

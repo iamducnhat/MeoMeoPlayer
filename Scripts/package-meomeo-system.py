@@ -6,6 +6,8 @@ The package produced by this script is the input consumed by
 built artifacts only after checking their provenance:
 
 * the Apple Silicon host engine prepared by ``prepare-android-engine.py``;
+  or a complete previously validated managed package whose host layer is
+  reused without changing its bytes or provenance;
 * the Linux AOSP ``meomeo_arm64`` product and its emulator-format images.
 
 The script never downloads AOSP, boots a VM, edits an SDK image, installs a
@@ -18,9 +20,11 @@ directory.
 from __future__ import annotations
 
 import argparse
+import copy
 import ctypes
 import datetime as dt
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -10304,6 +10308,130 @@ def make_release_id(value: str | None) -> str:
     return f"{stamp}-{uuid.uuid4().hex[:12]}"
 
 
+def load_managed_package_validator() -> Any:
+    """Load the full managed-package validator used by guest composition."""
+
+    validator_path = Path(__file__).resolve().with_name(
+        "validate-managed-guest-upgrade-clone.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "meomeo_managed_package_validator", validator_path
+    )
+    if spec is None or spec.loader is None:
+        fail(f"could not load managed package validator: {validator_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception as error:
+        sys.modules.pop(spec.name, None)
+        fail(f"could not initialize managed package validator: {error}")
+    return module
+
+
+def non_guest_inventory(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return package inventory entries owned by the reusable host layer."""
+
+    guest_prefixes = ("system-images/", "provenance/guest/")
+    return [
+        dict(entry)
+        for entry in entries
+        if isinstance(entry.get("path"), str)
+        and not entry["path"].startswith(guest_prefixes)
+    ]
+
+
+def managed_host_snapshot(info: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "path": info["path"],
+        "manifest_sha256": info["manifest_sha256"],
+        "non_guest_inventory": non_guest_inventory(info["inventory"]),
+    }
+
+
+def validate_managed_host_system(path: Path) -> tuple[Any, dict[str, Any]]:
+    """Require a complete, validated managed package as the reusable host."""
+
+    validator = load_managed_package_validator()
+    try:
+        info = validator.validate_package(path, "managed host system")
+    except Exception as error:
+        fail(f"host system failed managed-package validation: {error}")
+    expected = {
+        "product": PRODUCT,
+        "product_id": PRODUCT_ID,
+        "variant": VARIANT,
+        "abi": ABI,
+        "api_level": API_LEVEL,
+    }
+    for field, value in expected.items():
+        if info["identity"].get(field) != value:
+            fail(
+                f"host system {field} must be {value!r}; "
+                f"got {info['identity'].get(field)!r}"
+            )
+    adb = regular_file(path / "platform-tools" / "adb", "host system platform-tools/adb")
+    if not os.access(adb, os.X_OK):
+        fail("host system platform-tools/adb is not executable")
+    return validator, info
+
+
+def validate_guest_host_family(
+    host_info: dict[str, Any], guest_fields: dict[str, str]
+) -> None:
+    """Keep the fresh guest on the validated host package's Android lineage."""
+
+    host_guest = host_info["guest_provenance"]
+    for field in ("source_tag", "manifest_commit", "goldfish_commit"):
+        host_value = host_guest.get(field)
+        guest_value = guest_fields.get(field)
+        if not isinstance(host_value, str) or not isinstance(guest_value, str):
+            fail(f"host/guest family is missing {field}")
+        if host_value != guest_value:
+            fail(
+                f"host/guest Android family mismatch for {field}: "
+                f"{host_value!r} != {guest_value!r}"
+            )
+
+
+def copy_managed_host_layer(
+    source_root: Path,
+    destination_root: Path,
+    copy_mode: str,
+    copy_report: dict[str, Any],
+) -> None:
+    """Copy all validated non-guest package entries without rewriting them."""
+
+    source_root = directory(source_root, "managed host system")
+    if destination_root.is_symlink() or not destination_root.is_dir():
+        fail("managed host destination must be an existing staging directory")
+    guest_prefixes = ("system-images/", "provenance/guest/")
+
+    def copy_entry_without_guest(source: Path) -> None:
+        relative = source.relative_to(source_root).as_posix()
+        if relative == "system.json" or relative.startswith(guest_prefixes):
+            return
+        destination = destination_root / relative
+        if source.is_symlink() or not source.is_dir():
+            copy_entry(
+                source,
+                destination,
+                source_root,
+                "managed host system",
+                copy_mode,
+                copy_report,
+            )
+            return
+        mode = stat.S_IMODE(source.stat().st_mode) & 0o777 or 0o755
+        destination.mkdir(mode=mode, parents=True, exist_ok=False)
+        for child in sorted(source.iterdir(), key=lambda item: item.name):
+            copy_entry_without_guest(child)
+        os.chmod(destination, mode)
+
+    for child in sorted(source_root.iterdir(), key=lambda item: item.name):
+        copy_entry_without_guest(child)
+
+
 def package(args: argparse.Namespace) -> Path:
     release_id = make_release_id(args.release_id)
     copy_mode = validate_copy_mode(getattr(args, "copy_mode", COPY_MODE_BYTE_COPY))
@@ -10316,10 +10444,39 @@ def package(args: argparse.Namespace) -> Path:
     staging: Path | None = None
     copy_report = new_copy_strategy_report(copy_mode)
     try:
-        engine_receipt_path = absolute(args.engine_receipt, "Android engine receipt")
         guest_product = directory(absolute(args.guest_product_out, "guest product output"), "guest product output")
-        platform_tools = directory(absolute(args.platform_tools, "platform-tools"), "platform-tools")
-        host_receipt = validate_host_receipt(engine_receipt_path)
+        engine_receipt_path: Path | None = None
+        host_receipt: dict[str, Any] | None = None
+        host_package_path: Path | None = None
+        host_validator: Any | None = None
+        host_package_info: dict[str, Any] | None = None
+        host_package_before: dict[str, Any] | None = None
+        if getattr(args, "host_system", None) is not None:
+            if getattr(args, "platform_tools", None) is not None:
+                fail("--platform-tools is supplied by --host-system and cannot be passed separately")
+            host_package_path = directory(
+                absolute(args.host_system, "managed host system"),
+                "managed host system",
+            )
+            if is_within(output, host_package_path) or is_within(host_package_path, output):
+                fail(f"package output overlaps managed host system: {output} / {host_package_path}")
+            if is_within(output, guest_product) or is_within(guest_product, output):
+                fail(f"package output overlaps guest product output: {output} / {guest_product}")
+            if is_within(host_package_path, guest_product) or is_within(guest_product, host_package_path):
+                fail(f"managed host system overlaps guest product output: {host_package_path} / {guest_product}")
+            host_validator, host_package_info = validate_managed_host_system(host_package_path)
+            host_package_before = managed_host_snapshot(host_package_info)
+            platform_tools = directory(host_package_path / "platform-tools", "host platform-tools")
+        else:
+            receipt_value = getattr(args, "engine_receipt", None)
+            if receipt_value is None:
+                fail("either --engine-receipt or --host-system is required")
+            tools_value = getattr(args, "platform_tools", None)
+            if tools_value is None:
+                fail("--platform-tools is required with --engine-receipt")
+            engine_receipt_path = absolute(receipt_value, "Android engine receipt")
+            platform_tools = directory(absolute(tools_value, "platform-tools"), "platform-tools")
+            host_receipt = validate_host_receipt(engine_receipt_path)
         google_source = absolute(args.google_bundle, "Google bundle") if args.google_bundle else None
         if google_source is None and not args.development_without_google and not args.aosp_only:
             fail("normal MeoMeo Android packages require --google-bundle from the same Linux guest build; use --aosp-only for an explicit Google-free release or --development-without-google only for engineering")
@@ -10334,6 +10491,8 @@ def package(args: argparse.Namespace) -> Path:
             google["source_sha256"] if google is not None else None,
             aosp_only=args.aosp_only,
         )
+        if host_package_info is not None:
+            validate_guest_host_family(host_package_info, guest_fields)
         wallpaper_proof_recorded = "wallpaper_resources" in guest_fields
         lock_path, source_hash_path, artifact_hash_path, artifact_hashes, app_resources_path, wallpaper_resources_path = require_guest_supporting_provenance(
             guest_product,
@@ -11164,28 +11323,42 @@ def package(args: argparse.Namespace) -> Path:
         (staging / ".meomeoplayer-package-staging").write_text("owned-by=MeoMeoPlayer\n", encoding="utf-8")
         os.chmod(staging / ".meomeoplayer-package-staging", 0o600)
 
-        # Copy the full source-built host archive.  Its internal relative
-        # symlinks are preserved; no host binary is selected from the SDK.
-        copy_tree_contents(
-            Path(host_receipt["_archive_root_path"]),
-            staging,
-            "source-built host engine archive",
-            copy_mode,
-            copy_report,
-        )
-        for reserved in ("system.json", "platform-tools", "system-images", "provenance", "google-bundle"):
-            if lexists(staging / reserved):
-                fail(f"source-built host archive contains reserved managed-system path: {reserved}")
+        if host_package_path is not None:
+            # Reuse only the complete host layer of an already validated
+            # managed package. Guest images and provenance are rebuilt below;
+            # every host file, including provenance/host, is copied unchanged.
+            copy_managed_host_layer(
+                host_package_path,
+                staging,
+                copy_mode,
+                copy_report,
+            )
+            if lexists(staging / "google-bundle"):
+                fail("managed host system contains a reserved google-bundle path")
+        else:
+            # Copy the full source-built host archive. Its internal relative
+            # symlinks are preserved; no host binary is selected from the SDK.
+            assert host_receipt is not None
+            copy_tree_contents(
+                Path(host_receipt["_archive_root_path"]),
+                staging,
+                "source-built host engine archive",
+                copy_mode,
+                copy_report,
+            )
+            for reserved in ("system.json", "platform-tools", "system-images", "provenance", "google-bundle"):
+                if lexists(staging / reserved):
+                    fail(f"source-built host archive contains reserved managed-system path: {reserved}")
 
-        # The managed loader requires the adb executable and all of its
-        # sibling files to come from one tool directory.
-        copy_tree_contents(
-            platform_tools,
-            staging / "platform-tools",
-            "platform-tools",
-            copy_mode,
-            copy_report,
-        )
+            # The managed loader requires the adb executable and all of its
+            # sibling files to come from one tool directory.
+            copy_tree_contents(
+                platform_tools,
+                staging / "platform-tools",
+                "platform-tools",
+                copy_mode,
+                copy_report,
+            )
         adb = staging / "platform-tools" / "adb"
         regular_file(adb, "packaged adb")
         if not os.access(adb, os.X_OK):
@@ -11286,11 +11459,15 @@ def package(args: argparse.Namespace) -> Path:
             (artifact_hash_path, guest_artifact_dest, "guest artifact hashes"),
             (app_resources_path, guest_app_resources_dest, "guest APK resource proof"),
             (safety_center_receipt_path, guest_safety_center_dest, "Safety Center patch receipt"),
-            (Path(host_receipt["_source_path"]), host_source_dest, "host source provenance"),
-            (Path(host_receipt["_pinned_path"]), host_pinned_dest, "host pinned manifest"),
-            (Path(host_receipt["_build_path"]), host_build_dest, "host build provenance"),
-            (engine_receipt_path, host_receipt_dest, "host engine receipt"),
         ]
+        if host_package_info is None:
+            assert host_receipt is not None and engine_receipt_path is not None
+            provenance_copies.extend([
+                (Path(host_receipt["_source_path"]), host_source_dest, "host source provenance"),
+                (Path(host_receipt["_pinned_path"]), host_pinned_dest, "host pinned manifest"),
+                (Path(host_receipt["_build_path"]), host_build_dest, "host build provenance"),
+                (engine_receipt_path, host_receipt_dest, "host engine receipt"),
+            ])
         if aosp_only_audit_path is not None:
             provenance_copies.insert(
                 5,
@@ -11849,55 +12026,141 @@ def package(args: argparse.Namespace) -> Path:
             ),
             quickstep_landscape_recents_diagnostics_source_hashes=quickstep_landscape_recents_diagnostics_source_hashes,
         )
-        staged_engine = staging / "emulator" / "emulator"
-        write_host_wrapper(
-            host_wrapper_dest,
-            "provenance/host/engine-source-provenance.json",
-            copied_hashes[host_source_dest],
-            "provenance/host/engine-pinned-manifest.xml",
-            copied_hashes[host_pinned_dest],
-            "provenance/host/engine-build-provenance.json",
-            copied_hashes[host_build_dest],
-            "provenance/host/engine-receipt.json",
-            sha256_file(staged_engine),
-            host_receipt["zip_sha256"].lower(),
-        )
+        if host_package_info is None:
+            assert host_receipt is not None
+            staged_engine = staging / "emulator" / "emulator"
+            write_host_wrapper(
+                host_wrapper_dest,
+                "provenance/host/engine-source-provenance.json",
+                copied_hashes[host_source_dest],
+                "provenance/host/engine-pinned-manifest.xml",
+                copied_hashes[host_pinned_dest],
+                "provenance/host/engine-build-provenance.json",
+                copied_hashes[host_build_dest],
+                "provenance/host/engine-receipt.json",
+                sha256_file(staged_engine),
+                host_receipt["zip_sha256"].lower(),
+            )
 
         # This private marker exists only while the staging tree is owned by
         # this invocation.  It must not become an undocumented package file.
         (staging / ".meomeoplayer-package-staging").unlink()
         inventory_entries = inventory(staging)
-        manifest = {
-            "schema": SYSTEM_SCHEMA,
-            "release_id": release_id,
-            "display_name": DISPLAY_NAME,
-            "package_id": PACKAGE_ID,
-            "product": PRODUCT,
-            "product_id": PRODUCT_ID,
-            "variant": VARIANT,
-            "abi": ABI,
-            "api_level": API_LEVEL,
-            "guest_source_provenance": {
-                "path": "provenance/guest/managed-guest-provenance.json",
-                "sha256": sha256_file(guest_wrapper_dest),
-            },
-            "host_source_provenance": {
-                "path": "provenance/host/managed-host-provenance.json",
-                "sha256": sha256_file(host_wrapper_dest),
-            },
-            "copy_strategy": copy_report,
-            "files": inventory_entries,
-        }
+        if host_package_info is not None:
+            assert host_package_before is not None and host_validator is not None
+            if non_guest_inventory(inventory_entries) != host_package_before["non_guest_inventory"]:
+                fail("staged host-layer inventory differs from the validated host system")
+            try:
+                host_after = host_validator.validate_package(
+                    host_package_path,
+                    "managed host system after staging",
+                )
+            except Exception as error:
+                fail(f"managed host system failed revalidation after staging: {error}")
+            if managed_host_snapshot(host_after) != host_package_before:
+                fail("managed host system changed while packaging the fresh guest")
+
+            manifest = copy.deepcopy(host_package_info["manifest"])
+            manifest.update({
+                "schema": SYSTEM_SCHEMA,
+                "release_id": release_id,
+                "display_name": DISPLAY_NAME,
+                "package_id": PACKAGE_ID,
+                "product": PRODUCT,
+                "product_id": PRODUCT_ID,
+                "variant": VARIANT,
+                "abi": ABI,
+                "api_level": API_LEVEL,
+                "guest_source_provenance": {
+                    "path": "provenance/guest/managed-guest-provenance.json",
+                    "sha256": sha256_file(guest_wrapper_dest),
+                },
+                # Preserve this binding and its host provenance file verbatim.
+                "host_source_provenance": copy.deepcopy(
+                    host_package_info["manifest"]["host_source_provenance"]
+                ),
+                "copy_strategy": copy_report,
+                "files": inventory_entries,
+            })
+        else:
+            assert host_wrapper_dest.is_file()
+            manifest = {
+                "schema": SYSTEM_SCHEMA,
+                "release_id": release_id,
+                "display_name": DISPLAY_NAME,
+                "package_id": PACKAGE_ID,
+                "product": PRODUCT,
+                "product_id": PRODUCT_ID,
+                "variant": VARIANT,
+                "abi": ABI,
+                "api_level": API_LEVEL,
+                "guest_source_provenance": {
+                    "path": "provenance/guest/managed-guest-provenance.json",
+                    "sha256": sha256_file(guest_wrapper_dest),
+                },
+                "host_source_provenance": {
+                    "path": "provenance/host/managed-host-provenance.json",
+                    "sha256": sha256_file(host_wrapper_dest),
+                },
+                "copy_strategy": copy_report,
+                "files": inventory_entries,
+            }
         write_json_atomic(staging / "system.json", manifest)
         os.chmod(staging, 0o700)
+        if host_package_info is not None:
+            assert host_validator is not None
+            try:
+                host_validator.validate_package(staging, "fresh managed package staging")
+            except Exception as error:
+                fail(f"fresh managed package failed final validation: {error}")
         # The lock prevents another invocation targeting the same basename;
         # the final existence check protects the create-only contract before
         # publishing the fully checked tree.
         if lexists(output):
             fail(f"package output appeared during build; refusing to replace it: {output}")
+        staging_stat = staging.lstat()
+        staging_identity = (staging_stat.st_dev, staging_stat.st_ino)
+        staged_manifest_sha256 = sha256_file(staging / "system.json")
         os.replace(staging, output)
         staging = None
         os.chmod(output, 0o700)
+        if host_package_info is not None:
+            assert host_validator is not None
+
+            def remove_own_published_output() -> str:
+                """Remove a failed publication only while it is still our tree."""
+                try:
+                    current = output.lstat()
+                except FileNotFoundError:
+                    return "the invalid published output was already removed"
+                if (
+                    not stat.S_ISDIR(current.st_mode)
+                    or (current.st_dev, current.st_ino) != staging_identity
+                ):
+                    return (
+                        "the output path no longer identifies this invocation's "
+                        "published directory, so it was preserved"
+                    )
+                shutil.rmtree(output)
+                return "the invalid published output was removed"
+
+            try:
+                published = host_validator.validate_package(output, "published managed package")
+            except Exception as error:
+                cleanup = remove_own_published_output()
+                fail(
+                    "published managed package failed validation: "
+                    f"{error}; {cleanup}"
+                )
+            if (
+                published["manifest_sha256"] != staged_manifest_sha256
+                or sha256_file(output / "system.json") != staged_manifest_sha256
+            ):
+                cleanup = remove_own_published_output()
+                fail(
+                    "published managed package manifest changed during atomic "
+                    f"publish; {cleanup}"
+                )
         return output
     finally:
         if staging is not None and staging.exists():
@@ -11914,7 +12177,13 @@ def package(args: argparse.Namespace) -> Path:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine-receipt", required=True, type=Path, help="verified prepare-android-engine receipt")
+    host_source = parser.add_mutually_exclusive_group(required=True)
+    host_source.add_argument("--engine-receipt", type=Path, help="verified prepare-android-engine receipt")
+    host_source.add_argument(
+        "--host-system",
+        type=Path,
+        help="complete validated managed system whose host layer will be reused unchanged",
+    )
     parser.add_argument("--guest-product-out", required=True, type=Path, help="Linux AOSP meomeo_arm64 product output")
     parser.add_argument("--guest-provenance", type=Path, help="guest provenance (default: product-out/meomeoplayer-provenance.txt)")
     parser.add_argument("--guest-manifest", type=Path, help="locked repo manifest (default: product-out/meomeoplayer-manifest.lock.xml)")
@@ -11931,7 +12200,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--guest-emulator-inputs", type=Path, help="canonical emulator/arm64-v8a hash inventory (default: product-out/meomeoplayer-emulator-inputs.sha256)")
     parser.add_argument("--guest-app-resources", type=Path, help="compiled Home/Root APK resource proof (default: product-out/meomeoplayer-app-resources.json)")
     parser.add_argument("--guest-wallpaper-resources", type=Path, help="compiled framework default-wallpaper resource proof (default: product-out/meomeoplayer-wallpaper-resources.json when recorded by the guest build)")
-    parser.add_argument("--platform-tools", required=True, type=Path, help="one complete platform-tools directory containing adb")
+    parser.add_argument(
+        "--platform-tools",
+        type=Path,
+        help="one complete platform-tools directory containing adb (required with --engine-receipt; included in --host-system)",
+    )
     parser.add_argument("--emulator-format-root", type=Path, help="optional prevalidated emulator-format image root")
     parser.add_argument("--google-bundle", type=Path, help="Google build input; required for a normal package, must be prebaked by the same Linux guest build and is recorded by hash only")
     parser.add_argument("--development-without-google", action="store_true", help="explicit engineering export only; produces NOT_PROVIDED Google provenance and is not an installable MeoMeo Android system")

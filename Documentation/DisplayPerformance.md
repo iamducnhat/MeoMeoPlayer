@@ -371,18 +371,21 @@ was backed up but was not boot-tested in this checkpoint.
 No Liên Quân/game workload, physical-240-FPS test, Play Integrity acceptance,
 or forced host sleep/wake test was performed. Package presence does not prove
 account sign-in or service acceptance. The reports preserve the exact session
-and comparison context:
+and comparison context. They are kept outside the source checkout. Resolve
+these paths relative to the private performance-evidence root:
 
-- [baseline-04 final analysis](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/baseline-04/measurement-01/final-analysis.json)
-- [candidate-11 final analysis](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-11/measurement-01/final-analysis.json)
-- [formal paired comparison](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-11/formal-ab-comparison.json)
-- [comparison context and environment record](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-11/comparison-context.json)
-- [active presentation review](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-11/active-presentation-review.json)
-- [canonical normal-start verification](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/canonical-normal-native-verification.json)
-- [canonical code identity](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/canonical-code-identity.json)
-- [cold backup verification](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/canonical-before-native-production-receipt.json)
-- [native correctness verification](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-11/measurement-01/native-held-01/iosurface-correctness-verification.json)
-- [candidate-09 startup exclusion](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-09/startup-exclusion.json), [candidate-10 disk-capacity exclusion](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/reports/candidate-10/startup-exclusion.json), and [disposable-overlay cleanup receipt](/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/PerformanceValidation/20261020/iosurface-transport/retired-private-test-disks-20261020T1642.json)
+- `20261020/iosurface-transport/reports/baseline-04/measurement-01/final-analysis.json`
+- `20261020/iosurface-transport/reports/candidate-11/measurement-01/final-analysis.json`
+- `20261020/iosurface-transport/reports/candidate-11/formal-ab-comparison.json`
+- `20261020/iosurface-transport/reports/candidate-11/comparison-context.json`
+- `20261020/iosurface-transport/reports/candidate-11/active-presentation-review.json`
+- `20261020/iosurface-transport/canonical-normal-native-verification.json`
+- `20261020/iosurface-transport/canonical-code-identity.json`
+- `20261020/iosurface-transport/canonical-before-native-production-receipt.json`
+- `20261020/iosurface-transport/reports/candidate-11/measurement-01/native-held-01/iosurface-correctness-verification.json`
+- `20261020/iosurface-transport/reports/candidate-09/startup-exclusion.json`
+- `20261020/iosurface-transport/reports/candidate-10/startup-exclusion.json`
+- `20261020/iosurface-transport/retired-private-test-disks-20261020T1642.json`
 # Host046 / Home0919 bounded workloads — 25 October 2026
 
 The fresh disposable `35DFB36D-40D6-498A-BA16-C2CFC6D0AA85` session ran

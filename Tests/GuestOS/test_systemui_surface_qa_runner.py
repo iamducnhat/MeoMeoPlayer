@@ -2333,5 +2333,33 @@ class SystemUISurfaceQARunnerTests(unittest.TestCase):
         ))
 
 
+class ProcessStartSignatureTests(unittest.TestCase):
+    def binding(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            process_id=7, process_executable_path=pathlib.Path("/tmp/qemu"),
+            avd_name="owned-qa", grpc_port=8554,
+            process_start_signature="Fri Nov 6 01:08:43 2026",
+        )
+
+    def verify(self, observed_start, command=None):
+        command = command or "/tmp/qemu -avd owned-qa -grpc 8554 -grpc-use-token"
+        with mock.patch.object(MODULE.os, "kill"), mock.patch.object(
+            MODULE, "process_output", side_effect=[command, observed_start]
+        ):
+            return MODULE.verify_process(self.binding())
+
+    def test_bsd_single_digit_day_padding_matches_runtime_timestamp(self):
+        self.assertIn("owned-qa", self.verify("Fri Nov  6 01:08:43 2026"))
+
+    def test_changed_start_second_still_refuses_process(self):
+        with self.assertRaises(MODULE.FenceError):
+            self.verify("Fri Nov  6 01:08:44 2026")
+
+    def test_normalized_timestamp_does_not_relax_avd_fence(self):
+        with self.assertRaises(MODULE.FenceError):
+            self.verify("Fri Nov  6 01:08:43 2026", "/tmp/qemu -avd other -grpc 8554 -grpc-use-token")
+
+
 if __name__ == "__main__":
     unittest.main()

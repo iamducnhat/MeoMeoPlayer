@@ -31,7 +31,22 @@ struct OrbitApp: App {
                 }
             }
             .onAppear { delegate.bind(model: model) }
-        }.defaultSize(width: 1160, height: 800).windowToolbarStyle(.unified)
+            .alert(
+                model.destructiveRequest?.title ?? "",
+                isPresented: Binding(
+                    get: { model.destructiveRequest != nil },
+                    set: { if !$0 { model.destructiveRequest = nil } }
+                ),
+                presenting: model.destructiveRequest
+            ) { request in
+                Button(request.actionLabel, role: .destructive) {
+                    model.performDestructiveRequest(request)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { request in
+                Text(request.message)
+            }
+        }.defaultSize(width: role.isManager ? 860 : 1160, height: role.isManager ? 560 : 800).windowToolbarStyle(.unified)
             .windowResizability(.contentMinSize)
             .commands { OrbitCommands(model: model) }
         WindowGroup("Device Settings", id: "device-settings", for: UUID.self) { $id in
@@ -122,6 +137,10 @@ final class OrbitAppDelegate: NSObject, NSApplicationDelegate {
         // their emulator processes, so quitting the manager must leave those
         // children (and their Dock items) running.
         if model?.role.isManager == true {
+            if model?.cloningDeviceIDs.isEmpty == false {
+                model?.error = "Wait for Android cloning to finish before quitting MeoMeoPlayer."
+                return .terminateCancel
+            }
             return .terminateNow
         }
         guard !quitting, let model, model.runningCount > 0 else { return .terminateNow }
@@ -170,7 +189,7 @@ struct OrbitCommands: Commands {
         }
         CommandMenu("Device") {
             if let device = commandDevice {
-                Button("Start Device") { model.start(device.id) }.keyboardShortcut("r").disabled(model.phase(device.id).isActive || !model.managedSystemReady)
+                Button("Start Device") { model.start(device.id) }.keyboardShortcut("r").disabled(model.phase(device.id).isActive || !model.managedSystemReady || model.cloningDeviceIDs.contains(device.id))
                 Button("Stop Device") { model.stop(device.id) }.keyboardShortcut(".").disabled(!model.phase(device.id).isActive)
                 Button(model.phase(device.id) == .paused ? "Resume Device" : "Pause Device") {
                     model.phase(device.id) == .paused ? model.resume(device.id) : model.pause(device.id)
@@ -204,6 +223,21 @@ struct OrbitCommands: Commands {
                 }
                 Button("Developer Tools…") { openWindow(id: "developer", value: device.id) }.keyboardShortcut("d", modifiers: [.command, .option])
                 Button("Install APK…") { model.installAPK(device.id) }.keyboardShortcut("i", modifiers: [.command, .shift]).disabled(model.phase(device.id) != .running)
+                if model.role.isManager {
+                    Divider()
+                    Button("Rename Device…") { model.requestRename(device.id) }
+                        .disabled(model.cloningDeviceIDs.contains(device.id))
+                    Button("Clone Instance…") { model.requestClone(device.id) }
+                        .keyboardShortcut("d", modifiers: [.command, .shift])
+                        .disabled(model.phase(device.id).isActive || model.cloningDeviceIDs.contains(device.id))
+                    Button("New from These Settings") { model.duplicateSettings(device.id) }
+                    Button(device.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
+                        model.setFavorite(device.id, !device.isFavorite)
+                    }
+                    Divider()
+                    Button("Delete Device…", role: .destructive) { model.confirmDelete(device.id) }
+                        .disabled(model.phase(device.id).isActive || model.cloningDeviceIDs.contains(device.id))
+                }
             }
         }
         CommandGroup(replacing: .help) {

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
@@ -25,18 +26,60 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.module = load_module()
-        cls.plan = cls.module.build_plan(ROOT)
+        cls._membership_directory = tempfile.TemporaryDirectory()
+        cls.membership_path = cls._write_synthetic_membership(
+            Path(cls._membership_directory.name)
+        )
+        cls.plan = cls.module.build_plan(ROOT, cls.membership_path)
 
-    def test_plan_is_bound_to_current_b629_app_membership(self) -> None:
+    @staticmethod
+    def _write_synthetic_membership(directory: Path) -> Path:
+        versions = (
+            ("home", "dev.meomeoplayer.home", "0.9.5", 2026102209, "a"),
+            ("root", "dev.meomeoplayer.root", "0.5.8", 2026102207, "b"),
+        )
+        apps = []
+        for _, package, version_name, version_code, digest_char in versions:
+            apps.append(
+                {
+                    "expected_package": package,
+                    "expected_version_name": version_name,
+                    "expected_version_code": version_code,
+                    "aapt_dump_badging": {
+                        "package": package,
+                        "version_name": version_name,
+                        "version_code": version_code,
+                    },
+                    "sha256": digest_char * 64,
+                    "path_in_image": (
+                        f"system/app/{package.rsplit('.', 1)[-1]}/"
+                        f"{package.rsplit('.', 1)[-1]}.apk"
+                    ),
+                }
+            )
+        receipt = {
+            "test_fixture": "synthetic membership; not evidence about a shipped image",
+            "schema": "meomeoplayer.b629-image-membership-readonly.v1",
+            "all_sha256_match": True,
+            "all_zip_valid": True,
+            "all_actual_identity_matches": True,
+            "source_image_sha256_from_receipt": "c" * 64,
+            "apps": apps,
+        }
+        path = directory / "synthetic-image-membership.json"
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        return path
+
+    def test_plan_is_bound_to_explicit_synthetic_membership(self) -> None:
         self.assertEqual(
             self.plan["schema"], "meomeoplayer.guest-visual-matrix-plan.v3"
         )
-        self.assertIn(
+        self.assertEqual(
             self.plan["release"]["release_label"],
-            {"b629 / Home094 / Root058", "b629 / Home095 / Root058"},
+            "b629 / Home095 / Root058",
         )
         self.assertEqual(self.plan["release"]["home"]["package"], "dev.meomeoplayer.home")
-        self.assertIn(self.plan["release"]["home"]["version_name"], {"0.9.4", "0.9.5"})
+        self.assertEqual(self.plan["release"]["home"]["version_name"], "0.9.5")
         self.assertEqual(self.plan["release"]["root"]["package"], "dev.meomeoplayer.root")
         self.assertEqual(self.plan["release"]["root"]["version_name"], "0.5.8")
         encoded = json.dumps(self.plan)
@@ -254,7 +297,14 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
 
     def test_cli_is_offline_json_and_does_not_need_runtime_tools(self) -> None:
         result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--root", str(ROOT)],
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(ROOT),
+                "--membership",
+                str(self.membership_path),
+            ],
             check=False,
             capture_output=True,
             text=True,
@@ -264,6 +314,10 @@ class GuestVisualMatrixPlanTests(unittest.TestCase):
         self.assertTrue(output["offline_only"])
         self.assertEqual(output["schema"], self.module.PLAN_SCHEMA)
         self.assertNotIn("adb connect", result.stdout.lower())
+
+    def test_default_requires_an_explicit_membership_or_runtime_receipt(self) -> None:
+        with self.assertRaisesRegex(self.module.MatrixPlanError, "explicit"):
+            self.module.build_plan(ROOT)
 
 
 if __name__ == "__main__":

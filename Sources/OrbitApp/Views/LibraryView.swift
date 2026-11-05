@@ -3,64 +3,77 @@ import SwiftUI
 import EmulatorCore
 import EmulatorPlatform
 
-private enum LibrarySelection: Hashable {
-    case overview
-    case device(UUID)
+private enum LibrarySelection: String, Hashable {
+    case devices
+    case favorites
+    case recents
     case activity
+
+    var title: String {
+        switch self {
+        case .devices: "All Devices"
+        case .favorites: "Favorites"
+        case .recents: "Recents"
+        case .activity: "Activity"
+        }
+    }
+}
+
+private enum LibraryPresentation: String, Hashable {
+    case grid
+    case list
+
+    var iconName: String {
+        switch self {
+        case .grid: "squares-four"
+        case .list: "text-align-left"
+        }
+    }
 }
 
 private enum LibraryMetrics {
-    static let contentPadding: CGFloat = 28
-    static let cardRadius: CGFloat = 14
-    static let controlRadius: CGFloat = 10
-    static let sectionSpacing: CGFloat = 24
-}
-
-private func configuredMemoryLabel(_ memoryMB: Int) -> String {
-    let gigabytes = Double(memoryMB) / 1024.0
-    let formatter = NumberFormatter()
-    formatter.locale = .current
-    formatter.numberStyle = .decimal
-    formatter.minimumFractionDigits = gigabytes.rounded() == gigabytes ? 0 : 1
-    formatter.maximumFractionDigits = 1
-    return "\(formatter.string(from: NSNumber(value: gigabytes)) ?? String(gigabytes)) GB"
+    static let contentPadding: CGFloat = 24
 }
 
 struct LibraryView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.openWindow) private var openWindow
-    @SceneStorage("library.route") private var storedRoute = "overview"
+    @SceneStorage("library.route") private var storedRoute = "devices"
     @SceneStorage("library.deviceID") private var storedDeviceID = ""
+    @SceneStorage("library.favoritesOnly") private var favoritesOnly = false
+    @SceneStorage("library.presentation") private var storedPresentation = "grid"
+    @State private var selectedDeviceIDs: Set<UUID> = []
+    @State private var sortOrder: [KeyPathComparator<DeviceInstance>] = [KeyPathComparator(\.name)]
     @State private var restoredSceneSelection = false
 
-    private var selection: Binding<LibrarySelection?> {
+    private var navigationSelection: Binding<LibrarySelection?> {
         Binding(
-            get: {
-                if model.showActivity { return .activity }
-                if let id = model.selectedID { return .device(id) }
-                return .overview
-            },
+            get: { currentCollection },
             set: { value in
-                switch value {
-                case .overview:
-                    model.showActivity = false
-                    model.selectedID = nil
-                    storedRoute = "overview"
-                    storedDeviceID = ""
-                case .device(let id):
-                    guard model.device(id) != nil else { return }
-                    model.selectedID = id
-                    model.showActivity = false
-                    storedRoute = "device"
-                    storedDeviceID = id.uuidString
-                case .activity:
-                    model.showActivity = true
-                    storedRoute = "activity"
-                case nil:
-                    break
-                }
+                guard let value else { return }
+                selectCollection(value)
             }
         )
+    }
+
+    private var currentCollection: LibrarySelection {
+        if model.showActivity { return .activity }
+        return switch storedRoute {
+        case LibrarySelection.favorites.rawValue: .favorites
+        case LibrarySelection.recents.rawValue: .recents
+        default: .devices
+        }
+    }
+
+    private var presentationBinding: Binding<String> {
+        Binding(
+            get: { LibraryPresentation(rawValue: storedPresentation)?.rawValue ?? LibraryPresentation.grid.rawValue },
+            set: { storedPresentation = LibraryPresentation(rawValue: $0)?.rawValue ?? LibraryPresentation.grid.rawValue }
+        )
+    }
+
+    private var focusedDeviceID: UUID? {
+        guard !model.showActivity, selectedDeviceIDs.count == 1 else { return nil }
+        return selectedDeviceIDs.first
     }
 
     var body: some View {
@@ -69,119 +82,113 @@ struct LibraryView: View {
         } detail: {
             detail
         }
-        .navigationTitle(navigationTitle)
+        .navigationTitle(currentCollection.title)
         .toolbar { toolbarContent }
-        .searchable(text: $model.search, placement: .sidebar, prompt: "Search devices")
-        .sheet(isPresented: $model.showNewDevice) { NewDeviceView() }
-        .onAppear { restoreSceneSelectionIfNeeded() }
-        .onChange(of: model.search) { _, newValue in
-            guard !newValue.isEmpty, let selectedID = model.selectedID else { return }
-            guard !model.filteredDevices.contains(where: { $0.id == selectedID }) else { return }
-            model.selectedID = nil
-            model.showActivity = false
-            storedRoute = "overview"
-            storedDeviceID = ""
+        .searchable(text: $model.search, placement: .toolbar, prompt: "Search devices")
+        .sheet(isPresented: $model.showNewDevice) {
+            NewDeviceView()
+                .presentationSizing(.form)
         }
-        .onChange(of: model.selectedID) { _, newValue in
-            guard restoredSceneSelection, !model.showActivity else { return }
-            guard let newValue else {
-                storedRoute = "overview"
-                storedDeviceID = ""
-                return
+        .sheet(item: $model.libraryRequest) { request in
+            libraryRequestSheet(request)
+                .presentationSizing(.form)
+        }
+        .onAppear(perform: restoreSceneSelectionIfNeeded)
+        .onChange(of: selectedDeviceIDs) { _, ids in
+            synchronizeFocusedDevice(ids)
+        }
+        .onChange(of: model.selectedID) { _, id in
+            guard let id, model.device(id) != nil else { return }
+            if selectedDeviceIDs != [id] { selectedDeviceIDs = [id] }
+        }
+        .onChange(of: model.devices.map(\.id)) { _, currentIDs in
+            let validIDs = Set(currentIDs)
+            let retained = selectedDeviceIDs.intersection(validIDs)
+            if retained != selectedDeviceIDs {
+                if let focusedID = model.selectedID, validIDs.contains(focusedID) {
+                    selectedDeviceIDs = [focusedID]
+                } else {
+                    selectedDeviceIDs = retained
+                }
             }
-            storedRoute = "device"
-            storedDeviceID = newValue.uuidString
+            pruneSelectionToVisibleDevices()
+        }
+        .onChange(of: model.devices) { _, _ in pruneSelectionToVisibleDevices() }
+        .onChange(of: model.search) { _, _ in
+            pruneSelectionToVisibleDevices()
+        }
+        .onChange(of: favoritesOnly) { _, _ in
+            pruneSelectionToVisibleDevices()
         }
         .onChange(of: model.showActivity) { _, isActivity in
             guard restoredSceneSelection else { return }
-            storedRoute = isActivity ? "activity" : (model.selectedID == nil ? "overview" : "device")
+            if isActivity {
+                storedRoute = LibrarySelection.activity.rawValue
+                model.selectedID = nil
+            } else if storedRoute == LibrarySelection.activity.rawValue {
+                storedRoute = LibrarySelection.devices.rawValue
+                favoritesOnly = false
+            } else {
+                synchronizeFocusedDevice(selectedDeviceIDs)
+            }
         }
-        .focusedSceneValue(\.orbitDeviceID, model.selectedID)
-        .frame(minWidth: 940, minHeight: 640)
+        .focusedSceneValue(\.orbitDeviceID, focusedDeviceID)
+        .frame(minWidth: 760, minHeight: 500)
     }
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
-            List(selection: selection) {
-                Section("Library") {
-                    SidebarRow(title: "All Devices", icon: "squares-four", isSelected: model.selectedID == nil && !model.showActivity)
-                        .tag(LibrarySelection.overview)
-                    SidebarRow(title: "Activity", icon: "clock-counter-clockwise", isSelected: model.showActivity)
-                        .tag(LibrarySelection.activity)
+        List(selection: navigationSelection) {
+            Section("Library") {
+                Label {
+                    Text("All Devices")
+                } icon: {
+                    MeoIcon("devices", size: 16)
                 }
+                .tag(LibrarySelection.devices)
 
-                Section("Devices") {
-                    if model.filteredDevices.isEmpty, !model.search.isEmpty {
-                        HStack(spacing: 8) {
-                            MeoIcon("magnifying-glass", size: 15)
-                                .foregroundStyle(.secondary)
-                            Text("No matching devices")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 6)
-                        .disabled(true)
-                    } else {
-                        ForEach(model.filteredDevices) { device in
-                            SidebarDeviceRow(device: device, phase: model.phase(device.id))
-                                .tag(LibrarySelection.device(device.id))
-                                .contextMenu { DeviceMenuItems(id: device.id) }
-                        }
-                    }
+                // The pinned Phosphor set has no star asset. Keep this native
+                // collection label honest instead of using a mismatched glyph.
+                Text("Favorites")
+                    .tag(LibrarySelection.favorites)
+
+                Label {
+                    Text("Recents")
+                } icon: {
+                    MeoIcon("clock-counter-clockwise", size: 16)
                 }
+                    .tag(LibrarySelection.recents)
+
+                Label {
+                    Text("Activity")
+                } icon: {
+                    MeoIcon("waveform", size: 16)
+                }
+                .tag(LibrarySelection.activity)
             }
-            .listStyle(.sidebar)
-
-            Divider()
-            HStack(spacing: 10) {
-                Button {
-                    model.showNewDevice = true
-                } label: {
-                    MeoIcon("plus", size: 15)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("New Device")
-                .help("New Device (⌘N)")
-
-                Spacer(minLength: 0)
-                if model.runningCount > 0 {
-                    Text("\(model.runningCount) running")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("\(model.devices.count) device\(model.devices.count == 1 ? "" : "s")")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
         }
-        .navigationSplitViewColumnWidth(min: 210, ideal: 238, max: 310)
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
     }
 
+    @ViewBuilder
     private var detail: some View {
         VStack(spacing: 0) {
             if let error = model.error {
                 ErrorBanner(message: error, dismiss: { model.error = nil })
                     .padding([.horizontal, .top])
             }
-            Group {
-                if model.showActivity {
-                    ActivityView()
-                } else if let id = model.selectedID,
-                          model.device(id) != nil,
-                          model.search.isEmpty || model.filteredDevices.contains(where: { $0.id == id }) {
-                    // Selection changes can reuse the surrounding detail
-                    // branch in NavigationSplitView. Give the detail subtree
-                    // an identity tied to the device UUID so nested SwiftUI
-                    // state cannot carry the previous device's profile or
-                    // runtime facts into a newly selected instance.
-                    DeviceDetailView(id: id)
-                        .id(id)
-                } else {
-                    LibraryOverviewView()
-                }
+
+            if model.showActivity {
+                ActivityView()
+            } else {
+                LibraryOverviewView(
+                    selectedDeviceIDs: $selectedDeviceIDs,
+                    favoritesOnly: $favoritesOnly,
+                    sortOrder: $sortOrder,
+                    recentOnly: currentCollection == .recents,
+                    presentation: presentationBinding,
+                    onShowAllDevices: { selectCollection(.devices) }
+                )
             }
         }
     }
@@ -189,685 +196,1126 @@ struct LibraryView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if model.showActivity || model.selectedID == nil {
-                Button {
-                    model.showNewDevice = true
-                } label: {
-                    MeoLabel("New Device", icon: "plus")
+            Button {
+                model.showNewDevice = true
+            } label: {
+                MeoLabel("New Device", icon: "plus")
+            }
+            .help("Create a new Android device (⌘N)")
+        }
+
+        if !model.showActivity, !selectedDeviceIDs.isEmpty {
+            ToolbarItemGroup(placement: .automatic) {
+                primarySelectionAction
+
+                if !stopTargets.isEmpty {
+                    Button {
+                        stopSelectedDevices()
+                    } label: {
+                        MeoLabel(stopTargets.count == 1 ? "Stop" : "Stop \(stopTargets.count)", icon: "stop-fill")
+                    }
+                    .disabled(stopTargets.contains(where: { model.phase($0.id) == .stopping }))
+                    .help("Stop selected devices")
                 }
-                .help("New Device (⌘N)")
+
+                if selectedDeviceIDs.count == 1, let id = selectedDeviceIDs.first {
+                    Button {
+                        model.openDeviceSettings(id)
+                    } label: {
+                        MeoLabel("Device Settings", icon: "sliders-horizontal")
+                    }
+                    .help("Configure this Android device")
+                }
+
+                Menu {
+                    selectionActions
+                } label: {
+                    MeoLabel("More", icon: "dots-three-circle")
+                }
+                .help("More actions for the selected devices")
             }
         }
 
-        ToolbarItemGroup(placement: .automatic) {
-            if !model.showActivity, let device = model.selectedDevice {
-                Button {
-                    model.openDeviceSettings(device.id)
-                } label: {
-                    MeoLabel("Device Settings", icon: "sliders-horizontal")
+        if !model.showActivity {
+            ToolbarItem(placement: .automatic) {
+                Picker("Library View", selection: presentationBinding) {
+                    ForEach([LibraryPresentation.grid, .list], id: \.self) { presentation in
+                        MeoIcon(presentation.iconName, size: 16)
+                            .accessibilityLabel(presentation == .grid ? "Grid" : "List")
+                            .tag(presentation.rawValue)
+                    }
                 }
-                .help("Device Settings")
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Library view")
+                .help("Show devices as a grid or list")
+            }
 
+            ToolbarItem(placement: .automatic) {
                 Menu {
-                    DeviceMenuItems(id: device.id)
+                    Picker("Sort by Name", selection: Binding(
+                        get: { sortOrder.first?.order ?? .forward },
+                        set: { sortOrder = [KeyPathComparator(\DeviceInstance.name, order: $0)] }
+                    )) {
+                        Text("A to Z").tag(SortOrder.forward)
+                        Text("Z to A").tag(SortOrder.reverse)
+                    }
                 } label: {
-                    MeoLabel("Actions", icon: "dots-three-circle")
+                    MeoLabel("Sort", icon: "sliders-horizontal")
                 }
-                .help("Device Actions")
-
-                if model.phase(device.id).isActive {
-                    Button {
-                        model.stop(device.id)
-                    } label: {
-                        MeoLabel("Stop", icon: "stop-fill")
-                    }
-                    .disabled(model.phase(device.id) == .stopping)
-                    .help("Stop Device")
-
-                    Button {
-                        model.openInstance(device.id)
-                    } label: {
-                        MeoLabel("Open Player", icon: "arrow-square-out")
-                    }
-                    .help("Open Player")
-                }
+                .help("Sort devices by name")
             }
         }
     }
 
-    private var navigationTitle: String {
-        if model.showActivity { return "Activity" }
-        if let device = model.selectedDevice { return device.name }
-        return "All Devices"
+    @ViewBuilder
+    private var primarySelectionAction: some View {
+        let chosen = selectedDevices
+        if chosen.isEmpty {
+            EmptyView()
+        } else if chosen.count == 1, let device = chosen.first, model.phase(device.id).isActive {
+            Button {
+                model.openInstance(device.id)
+            } label: {
+                MeoLabel("Open Player", icon: "arrow-square-out")
+            }
+            .buttonStyle(.borderedProminent)
+            .help("Open the Android player")
+        } else if chosen.count > 1, startTargets.isEmpty, !openTargets.isEmpty {
+            Button {
+                openSelectedPlayers()
+            } label: {
+                MeoLabel("Open Players", icon: "arrow-square-out")
+            }
+            .buttonStyle(.borderedProminent)
+            .help("Open the selected Android players")
+        } else {
+            Button {
+                startSelectedDevices()
+            } label: {
+                let title = chosen.count > 1 ? "Start \(startTargets.count)" : (model.phase(chosen[0].id) == .failed ? "Try Again" : "Start")
+                MeoLabel(title, icon: chosen.count == 1 && model.phase(chosen[0].id) == .failed ? "arrow-clockwise" : "play-fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!model.managedSystemReady || startTargets.isEmpty)
+            .help("Start selected Android devices")
+        }
+    }
+
+    @ViewBuilder
+    private var selectionActions: some View {
+        if selectedDeviceIDs.count == 1, let id = selectedDeviceIDs.first {
+            DeviceMenuItems(id: id)
+        } else {
+            if selectedDevices.contains(where: { !$0.isFavorite }) {
+                Button {
+                    setSelectedFavorites(true)
+                } label: {
+                    Text("Add to Favorites")
+                }
+            }
+            if selectedDevices.contains(where: \.isFavorite) {
+                Button {
+                    setSelectedFavorites(false)
+                } label: {
+                    Text("Remove from Favorites")
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                model.confirmDelete(ids: deletableTargets.map(\.id))
+            } label: {
+                MeoLabel("Delete \(selectedDeviceIDs.count) Devices…", icon: "trash")
+            }
+            .disabled(deletableTargets.count != selectedDeviceIDs.count || deletableTargets.isEmpty)
+        }
+    }
+
+    private var selectedDevices: [DeviceInstance] {
+        model.devices.filter { selectedDeviceIDs.contains($0.id) }
+    }
+
+    private var startTargets: [DeviceInstance] {
+        selectedDevices.filter {
+            !model.phase($0.id).isActive && !model.cloningDeviceIDs.contains($0.id)
+        }
+    }
+
+    private var stopTargets: [DeviceInstance] {
+        selectedDevices.filter {
+            model.phase($0.id).isActive && model.phase($0.id) != .stopping && !model.cloningDeviceIDs.contains($0.id)
+        }
+    }
+
+    private var openTargets: [DeviceInstance] {
+        selectedDevices.filter {
+            model.phase($0.id).isActive && !model.cloningDeviceIDs.contains($0.id)
+        }
+    }
+
+    private var deletableTargets: [DeviceInstance] {
+        selectedDevices.filter {
+            !model.phase($0.id).isActive && !model.cloningDeviceIDs.contains($0.id)
+        }
+    }
+
+    private func startSelectedDevices() {
+        for device in startTargets { model.start(device.id) }
+    }
+
+    private func stopSelectedDevices() {
+        for device in stopTargets { model.stop(device.id) }
+    }
+
+    private func openSelectedPlayers() {
+        for device in openTargets { model.openInstance(device.id) }
+    }
+
+    private func setSelectedFavorites(_ value: Bool) {
+        for device in selectedDevices where device.isFavorite != value {
+            model.setFavorite(device.id, value)
+        }
+    }
+
+    @ViewBuilder
+    private func libraryRequestSheet(_ request: DeviceLibraryRequest) -> some View {
+        switch request {
+        case .rename(let id):
+            RenameDeviceView(id: id)
+        case .clone(let id):
+            CloneDeviceView(id: id) { clonedID in
+                selectedDeviceIDs = [clonedID]
+                model.showActivity = false
+            }
+        }
+    }
+
+    private func synchronizeFocusedDevice(_ ids: Set<UUID>) {
+        let valid = ids.intersection(Set(model.devices.map(\.id)))
+        if valid != ids {
+            selectedDeviceIDs = valid
+            return
+        }
+        if let id = valid.first, valid.count == 1 {
+            model.selectedID = id
+            model.showActivity = false
+            storedDeviceID = id.uuidString
+            if storedRoute == LibrarySelection.activity.rawValue {
+                storedRoute = LibrarySelection.devices.rawValue
+            }
+        } else {
+            model.selectedID = nil
+            storedDeviceID = ""
+        }
+    }
+
+    private func pruneSelectionToVisibleDevices() {
+        let visibleIDs = Set(visibleDevices.map(\.id))
+        let retained = selectedDeviceIDs.intersection(visibleIDs)
+        if retained != selectedDeviceIDs { selectedDeviceIDs = retained }
+    }
+
+    private var visibleDevices: [DeviceInstance] {
+        let filtered = model.filteredDevices.filter { !favoritesOnly || $0.isFavorite }
+        return storedRoute == LibrarySelection.recents.rawValue
+            ? filtered.filter { $0.lastOpenedAt != nil }
+            : filtered
     }
 
     private func restoreSceneSelectionIfNeeded() {
         guard !restoredSceneSelection else { return }
         restoredSceneSelection = true
-        switch storedRoute {
-        case "activity":
+        if storedRoute == LibrarySelection.activity.rawValue {
             model.showActivity = true
-        case "device":
-            if let id = UUID(uuidString: storedDeviceID), model.device(id) != nil {
-                model.selectedID = id
-                model.showActivity = false
-            } else {
-                model.selectedID = nil
-                model.showActivity = false
-                storedRoute = "overview"
-                storedDeviceID = ""
-            }
-        default:
             model.selectedID = nil
-            model.showActivity = false
+            return
         }
+        model.showActivity = false
+        favoritesOnly = storedRoute == LibrarySelection.favorites.rawValue
+        if let id = UUID(uuidString: storedDeviceID), model.device(id) != nil {
+            selectedDeviceIDs = [id]
+            model.selectedID = id
+        } else {
+            model.selectedID = nil
+        }
+        if ![LibrarySelection.devices.rawValue, LibrarySelection.favorites.rawValue, LibrarySelection.recents.rawValue].contains(storedRoute) {
+            storedRoute = LibrarySelection.devices.rawValue
+        }
+        pruneSelectionToVisibleDevices()
     }
 
-    private func start(_ device: DeviceInstance) {
-        model.start(device.id)
-    }
-}
-
-private struct SidebarRow: View {
-    let title: String
-    let icon: String
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: 9) {
-            MeoIcon(icon, size: 16)
-                .foregroundStyle(isSelected ? .primary : .secondary)
-            Text(title)
-                .font(.body)
+    private func selectCollection(_ collection: LibrarySelection) {
+        storedRoute = collection.rawValue
+        model.showActivity = collection == .activity
+        favoritesOnly = collection == .favorites
+        if collection == .activity {
+            model.selectedID = nil
+        } else {
+            pruneSelectionToVisibleDevices()
+            synchronizeFocusedDevice(selectedDeviceIDs)
         }
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct SidebarDeviceRow: View {
-    let device: DeviceInstance
-    let phase: DevicePhase
-
-    var body: some View {
-        HStack(spacing: 9) {
-            MeoIcon(phase.isActive ? "device-mobile-fill" : "device-mobile", size: 17)
-                .foregroundStyle(phase.isActive ? Color.accentColor : .secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                Text(phase.title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            if phase.isActive {
-                Circle()
-                    .fill(phase == .running ? .green : Color.accentColor)
-                    .frame(width: 6, height: 6)
-                    .accessibilityLabel(phase.title)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(device.name), \(phase.title)")
     }
 }
 
 struct LibraryOverviewView: View {
     @EnvironmentObject private var model: AppModel
+    @Binding var selectedDeviceIDs: Set<UUID>
+    @Binding var favoritesOnly: Bool
+    @Binding var sortOrder: [KeyPathComparator<DeviceInstance>]
+    @Binding private var presentation: String
+    @FocusState private var focusedGridDeviceID: UUID?
+    @State private var gridSelectionAnchorID: UUID?
+
+    private let recentOnly: Bool
+    private let onShowAllDevices: () -> Void
+
+    init(
+        selectedDeviceIDs: Binding<Set<UUID>>,
+        favoritesOnly: Binding<Bool>,
+        sortOrder: Binding<[KeyPathComparator<DeviceInstance>]>,
+        recentOnly: Bool = false,
+        presentation: Binding<String> = .constant("grid"),
+        onShowAllDevices: @escaping () -> Void = {}
+    ) {
+        _selectedDeviceIDs = selectedDeviceIDs
+        _favoritesOnly = favoritesOnly
+        _sortOrder = sortOrder
+        _presentation = presentation
+        self.recentOnly = recentOnly
+        self.onShowAllDevices = onShowAllDevices
+    }
+
+    private var displayedDevices: [DeviceInstance] {
+        var filtered = model.filteredDevices.filter { !favoritesOnly || $0.isFavorite }
+        if recentOnly {
+            filtered = filtered.filter { $0.lastOpenedAt != nil }
+            return filtered.sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
+        }
+        return filtered.sorted(using: sortOrder)
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: LibraryMetrics.sectionSpacing) {
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("All Devices")
-                            .font(.system(size: 26, weight: .semibold))
-                        Text("Start a device or create a new one.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 20)
-                    if model.devices.isEmpty {
-                        Button {
-                            model.showNewDevice = true
-                        } label: {
-                            MeoLabel("New Device", icon: "plus")
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-
-                if !model.managedSystemReady {
-                    ManagedAndroidSystemCard(
-                        ready: false,
-                        status: model.managedSystemStatus,
-                        detail: model.managedSystemDetail,
-                        release: model.managedSystemRelease
-                    )
-                }
-
-                if model.filteredDevices.isEmpty {
-                    LibraryEmptyState(
-                        icon: model.search.isEmpty ? "device-mobile" : "magnifying-glass",
-                        title: model.search.isEmpty ? "No devices yet" : "No matching devices",
-                        message: model.search.isEmpty
-                            ? "Create a device to run Android on your Mac."
-                            : "Try another name, brand, or model."
-                    )
-                    .frame(minHeight: 280)
-                } else {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 260, maximum: 360), spacing: 16)],
-                        spacing: 16
-                    ) {
-                        ForEach(model.filteredDevices) { device in
-                            DeviceCard(device: device)
-                        }
-                    }
-                }
+        VStack(spacing: 0) {
+            if !model.managedSystemReady {
+                ManagedAndroidSystemCard(
+                    ready: false,
+                    status: model.managedSystemStatus,
+                    detail: model.managedSystemDetail,
+                    release: model.managedSystemRelease
+                )
+                .padding(LibraryMetrics.contentPadding)
             }
-            .padding(LibraryMetrics.contentPadding)
-            .frame(maxWidth: 1120, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            if displayedDevices.isEmpty {
+                emptyState
+            } else if presentation == LibraryPresentation.grid.rawValue {
+                gridContent
+            } else {
+                listContent
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .windowBackgroundColor))
     }
-}
 
-private struct DeviceCard: View {
-    let device: DeviceInstance
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.openWindow) private var openWindow
-    @State private var isHovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var gridContent: some View {
+        GeometryReader { geometry in
+            let spacing: CGFloat = 20
+            let minimumTileWidth: CGFloat = 150
+            let columnCount = max(1, Int((geometry.size.width + spacing) / (minimumTileWidth + spacing)))
+            let columns = Array(
+                repeating: GridItem(.flexible(), spacing: spacing, alignment: .top),
+                count: columnCount
+            )
 
-    private var phase: DevicePhase { model.phase(device.id) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                model.selectedID = device.id
-                model.showActivity = false
-            } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .top, spacing: 10) {
-                        MeoIcon(phase.isActive ? "device-mobile-fill" : "device-mobile", size: 20)
-                            .foregroundStyle(phase.isActive ? Color.accentColor : .secondary)
-                            .frame(width: 32, height: 32)
-                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(device.name)
-                                .font(.headline)
-                                .lineLimit(1)
-                            Text("\(device.identity.brand) \(device.identity.marketingName)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
+            ScrollView {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
+                    ForEach(displayedDevices) { device in
+                        gridItem(device, columnCount: columnCount)
                     }
-
-                    DevicePreview(id: device.id, compact: true, showsAction: false, opensPlayerOnTap: false)
-                        .aspectRatio(CGFloat(device.configuration.displayWidth) / CGFloat(max(1, device.configuration.displayHeight)), contentMode: .fit)
-                        .frame(maxWidth: .infinity, maxHeight: 170)
-                        .padding(.top, 14)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .padding(22)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open \(device.name) details")
-            .accessibilityHint("\(phase.title). Select to view device details.")
+            .accessibilityLabel("Android devices")
+        }
+    }
 
-            HStack(spacing: 10) {
-                if phase.isActive {
-                    Button {
-                        model.openInstance(device.id)
-                    } label: {
-                        MeoLabel("Open Player", icon: "arrow-square-out")
-                    }
-                    .buttonStyle(.borderedProminent)
-                } else {
-                    Button {
-                        model.start(device.id)
-                    } label: {
-                        MeoLabel(phase == .failed ? "Try Again" : "Start", icon: phase == .failed ? "arrow-clockwise" : "play-fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.managedSystemReady)
-                }
-                Spacer(minLength: 0)
-                PhaseBadge(phase: phase)
-                Menu {
-                    DeviceMenuItems(id: device.id)
-                } label: {
-                    MeoIcon("dots-three-circle", size: 17)
-                }
-                .menuStyle(.borderlessButton)
-                .accessibilityLabel("Actions for \(device.name)")
-                .help("Device Actions")
+    private var listContent: some View {
+        List(selection: $selectedDeviceIDs) {
+            ForEach(displayedDevices) { device in
+                DeviceLibraryRow(device: device)
+                    .tag(device.id)
             }
-            .padding(.top, 14)
         }
-        .padding(16)
-        .background(Color.primary.opacity(isHovering ? 0.065 : 0.045), in: RoundedRectangle(cornerRadius: LibraryMetrics.cardRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: LibraryMetrics.cardRadius)
-                .strokeBorder(Color.primary.opacity(isHovering ? 0.15 : 0.08))
+        .listStyle(.inset)
+        .contextMenu(forSelectionType: UUID.self) { ids in
+            if ids.count == 1, let id = ids.first {
+                DeviceMenuItems(id: id)
+            }
+        } primaryAction: { ids in
+            guard ids.count == 1, let id = ids.first else { return }
+            activate(id)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovering)
-        .onHover { isHovering = $0 }
-        .contextMenu { DeviceMenuItems(id: device.id) }
+        .accessibilityLabel("Android devices")
+    }
+
+    private func gridItem(_ device: DeviceInstance, columnCount: Int) -> some View {
+        let selected = selectedDeviceIDs.contains(device.id)
+
+        return Button {
+            selectedDeviceIDs = [device.id]
+            gridSelectionAnchorID = device.id
+            focusedGridDeviceID = device.id
+        } label: {
+            DeviceLibraryGridItem(
+                device: device,
+                isSelected: selected,
+                isFocused: focusedGridDeviceID == device.id
+            )
+        }
+        .buttonStyle(.plain)
+        // This is a selectable collection item. Editing focus keeps arrow-key
+        // selection available without changing macOS button-tab preferences.
+        .focusable(interactions: .edit)
+        .focused($focusedGridDeviceID, equals: device.id)
+        .onKeyPress(phases: [.down, .repeat]) { press in
+            handleGridKeyPress(press, from: device.id, columnCount: columnCount)
+        }
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded { activate(device.id) }
+        )
+        .contextMenu {
+            DeviceMenuItems(id: device.id)
+        }
+        .accessibilityLabel("\(device.name), \(device.identity.brand) \(device.identity.marketingName), \(device.isFavorite ? "Favorite, " : "")\(model.phase(device.id).title)")
+        .accessibilityValue(selected ? "Selected" : "Not selected")
+        .accessibilityHint("Use the arrow keys to move. Shift-Arrow extends the selection, Space toggles a device, and Command-A selects all. Press Return or double-click to start or open.")
+        .help("Click to select. Shift-Arrow extends selection; Space toggles this device; Command-A selects all.")
+    }
+
+    private func handleGridKeyPress(_ press: KeyPress, from id: UUID, columnCount: Int) -> KeyPress.Result {
+        if press.key == .return {
+            guard press.phase == .down else { return .handled }
+            activate(id)
+            return .handled
+        }
+
+        if press.modifiers.contains(.command), press.key == "a" {
+            selectedDeviceIDs = Set(displayedDevices.map(\.id))
+            gridSelectionAnchorID = focusedGridDeviceID ?? displayedDevices.first?.id
+            return .handled
+        }
+
+        if press.key == .space {
+            guard press.phase == .down else { return .handled }
+            if selectedDeviceIDs.contains(id) {
+                selectedDeviceIDs.remove(id)
+            } else {
+                selectedDeviceIDs.insert(id)
+                gridSelectionAnchorID = id
+            }
+            return .handled
+        }
+
+        let direction: MoveCommandDirection
+        switch press.key {
+        case .leftArrow: direction = .left
+        case .rightArrow: direction = .right
+        case .upArrow: direction = .up
+        case .downArrow: direction = .down
+        default: return .ignored
+        }
+
+        moveGridFocus(
+            from: id,
+            direction: direction,
+            columnCount: columnCount,
+            extendsSelection: press.modifiers.contains(.shift),
+            addsToSelection: press.modifiers.contains(.shift) && press.modifiers.contains(.command)
+        )
+        return .handled
+    }
+
+    private func moveGridFocus(
+        from id: UUID,
+        direction: MoveCommandDirection,
+        columnCount: Int,
+        extendsSelection: Bool,
+        addsToSelection: Bool
+    ) {
+        guard let index = displayedDevices.firstIndex(where: { $0.id == id }) else { return }
+        let column = index % columnCount
+        let destination: Int?
+        switch direction {
+        case .left:
+            destination = column > 0 ? index - 1 : nil
+        case .right:
+            destination = column + 1 < columnCount && index + 1 < displayedDevices.count ? index + 1 : nil
+        case .up:
+            destination = index >= columnCount ? index - columnCount : nil
+        case .down:
+            destination = index + columnCount < displayedDevices.count ? index + columnCount : nil
+        @unknown default:
+            destination = nil
+        }
+        guard let destination else { return }
+        let targetID = displayedDevices[destination].id
+        focusedGridDeviceID = targetID
+
+        guard extendsSelection else {
+            gridSelectionAnchorID = targetID
+            selectedDeviceIDs = [targetID]
+            return
+        }
+
+        let anchorID = gridSelectionAnchorID.flatMap { anchor in
+            displayedDevices.firstIndex(where: { $0.id == anchor })
+        } ?? index
+        let range = min(anchorID, destination)...max(anchorID, destination)
+        let extendedSelection = Set(range.map { displayedDevices[$0].id })
+        if addsToSelection {
+            selectedDeviceIDs.formUnion(extendedSelection)
+        } else {
+            selectedDeviceIDs = extendedSelection
+        }
+        if gridSelectionAnchorID == nil { gridSelectionAnchorID = displayedDevices[anchorID].id }
+    }
+
+    private func activate(_ id: UUID) {
+        if model.phase(id).isActive {
+            model.openInstance(id)
+        } else if model.managedSystemReady {
+            model.start(id)
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if model.filteredDevices.isEmpty, !model.search.isEmpty {
+            LibraryEmptyState(
+                icon: "magnifying-glass",
+                title: "No matching devices",
+                message: "Try another device name or model.",
+                actionTitle: "Clear Search",
+                action: { model.search = "" }
+            )
+        } else if favoritesOnly, !model.filteredDevices.isEmpty {
+            LibraryEmptyState(
+                icon: "devices",
+                title: "No favorite devices",
+                message: "Mark a device as a favorite to keep it in this view.",
+                actionTitle: "Show All Devices",
+                action: onShowAllDevices
+            )
+        } else if recentOnly, !model.filteredDevices.isEmpty {
+            LibraryEmptyState(
+                icon: "clock-counter-clockwise",
+                title: "No recent devices",
+                message: "Devices you open will appear here."
+            )
+        } else {
+            LibraryEmptyState(
+                icon: "device-mobile",
+                title: "No devices yet",
+                message: "Create an Android device to get started.",
+                actionTitle: "New Device",
+                action: { model.showNewDevice = true }
+            )
+        }
     }
 }
 
-private struct PhaseBadge: View {
+/// The authored instance icon is content, not a replacement for native controls.
+private struct DeviceInstanceIcon: View {
+    let size: CGFloat
+
+    private static let image: NSImage? = Bundle.main.resourceURL.flatMap {
+        NSImage(contentsOf: $0.appendingPathComponent("InstanceAppIcon/Device.icns"))
+    }
+
+    var body: some View {
+        Group {
+            if let image = Self.image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                MeoIcon("devices", size: size)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct DeviceLibraryGridItem: View {
+    @EnvironmentObject private var model: AppModel
+    let device: DeviceInstance
+    let isSelected: Bool
+    let isFocused: Bool
+
+    private var phase: DevicePhase { model.phase(device.id) }
+    private var isCloning: Bool { model.cloningDeviceIDs.contains(device.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                DeviceInstanceIcon(size: 58)
+                Spacer(minLength: 8)
+                if device.isFavorite {
+                    Text("Favorite")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(device.name)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Text("\(device.identity.brand) \(device.identity.marketingName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 7) {
+                if isCloning {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Cloning…")
+                        .foregroundStyle(.secondary)
+                } else {
+                    DeviceStatusLabel(phase: phase)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.caption)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 148, alignment: .topLeading)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay {
+            if isFocused {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1)
+            }
+        }
+        .contentShape(.rect(cornerRadius: 12))
+        .accessibilityHidden(true)
+    }
+}
+
+private struct DeviceLibraryRow: View {
+    let device: DeviceInstance
+    @EnvironmentObject private var model: AppModel
+
+    private var phase: DevicePhase { model.phase(device.id) }
+    private var isCloning: Bool { model.cloningDeviceIDs.contains(device.id) }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            DeviceInstanceIcon(size: 44)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(device.name)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                    if device.isFavorite {
+                        Text("Favorite")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text("\(device.identity.brand) \(device.identity.marketingName)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 12)
+
+            if isCloning {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Cloning…")
+                    .foregroundStyle(.secondary)
+            } else {
+                DeviceStatusLabel(phase: phase)
+                    .font(.callout)
+            }
+
+            Button {
+                if phase.isActive {
+                    model.openInstance(device.id)
+                } else {
+                    model.start(device.id)
+                }
+            } label: {
+                Text(phase.isActive ? "Open" : (phase == .failed ? "Try Again" : "Start"))
+            }
+            .buttonStyle(.bordered)
+            .disabled(isCloning || phase == .stopping || (!phase.isActive && !model.managedSystemReady))
+            .accessibilityLabel("\(phase.isActive ? "Open" : "Start") \(device.name)")
+            .help(phase.isActive ? "Open this Android player" : "Start this Android device")
+
+            Menu {
+                DeviceMenuItems(id: device.id)
+            } label: {
+                MeoLabel("More", icon: "dots-three-circle")
+            }
+            .labelStyle(.iconOnly)
+            .menuIndicator(.hidden)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("Actions for \(device.name)")
+        }
+        .padding(.vertical, 10)
+    }
+}
+
+private struct DeviceStatusLabel: View {
     let phase: DevicePhase
 
     var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
+        HStack(spacing: 7) {
+            MeoIcon(iconName, size: 14)
+                .foregroundStyle(color)
             Text(phase.title)
-                .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.055), in: Capsule())
         .accessibilityElement(children: .combine)
+    }
+
+    private var iconName: String {
+        switch phase {
+        case .running: "check-circle-fill"
+        case .paused: "pause-circle-fill"
+        case .failed: "warning-circle"
+        case .preparing, .starting, .booting, .stopping: "circle"
+        case .stopped: "circle"
+        }
     }
 
     private var color: Color {
         switch phase {
-        case .running: return .green
-        case .failed: return .red
-        case .paused: return .orange
-        case .preparing, .starting, .booting, .stopping: return .accentColor
-        case .stopped: return .secondary.opacity(0.7)
+        case .running: .green
+        case .paused: .orange
+        case .failed: .red
+        case .preparing, .starting, .booting, .stopping: .accentColor
+        case .stopped: .secondary
         }
     }
 }
 
-struct DeviceDetailView: View {
+private struct LibraryEmptyState: View {
+    let icon: String
+    let title: String
+    let message: String
+    let actionTitle: String?
+    let action: (() -> Void)?
+
+    init(
+        icon: String,
+        title: String,
+        message: String,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            MeoIcon(icon, size: 36)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct DeviceMenuItems: View {
     let id: UUID
     @EnvironmentObject private var model: AppModel
     @Environment(\.openWindow) private var openWindow
 
+    private var device: DeviceInstance? { model.device(id) }
+    private var phase: DevicePhase { model.phase(id) }
+    private var isCloning: Bool { model.cloningDeviceIDs.contains(id) }
+
     var body: some View {
-        if let device = model.device(id) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: LibraryMetrics.sectionSpacing) {
-                    HStack(alignment: .top, spacing: 14) {
-                        MeoIcon(model.phase(id).isActive ? "device-mobile-fill" : "device-mobile", size: 29)
-                            .foregroundStyle(.tint)
-                            .frame(width: 58, height: 58)
-                            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(device.name)
-                                .font(.system(size: 24, weight: .semibold))
-                            HStack(spacing: 9) {
-                                PhaseIndicator(phase: model.phase(id))
-                                Text("·")
-                                    .foregroundStyle(.tertiary)
-                                Text("\(device.configuration.cpuCount) cores · \(configuredMemoryLabel(device.configuration.memoryMB))")
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer(minLength: 10)
-                    }
+        if let device {
+            if phase.isActive {
+                Button {
+                    model.openInstance(id)
+                } label: {
+                    MeoLabel("Open Player", icon: "arrow-square-out")
+                }
+                Button {
+                    model.togglePause(id)
+                } label: {
+                    MeoLabel(phase == .paused ? "Resume" : "Pause", icon: phase == .paused ? "play-fill" : "pause-fill")
+                }
+                .disabled(![.running, .paused].contains(phase))
+                Button {
+                    model.stop(id)
+                } label: {
+                    MeoLabel("Stop Device", icon: "stop-fill")
+                }
+                .disabled(phase == .stopping || isCloning)
+            } else {
+                Button {
+                    model.start(id)
+                } label: {
+                    MeoLabel(phase == .failed ? "Try Again" : "Start Device", icon: phase == .failed ? "arrow-clockwise" : "play-fill")
+                }
+                .disabled(!model.managedSystemReady || isCloning)
+            }
 
-                    if !model.managedSystemReady {
-                        ManagedAndroidSystemCard(
-                            ready: false,
-                            status: model.managedSystemStatus,
-                            detail: model.managedSystemDetail,
-                            release: model.managedSystemRelease
-                        )
-                    }
+            Divider()
+            Button {
+                model.openDeviceSettings(id)
+            } label: {
+                MeoLabel("Device Settings…", icon: "sliders-horizontal")
+            }
+            Button {
+                model.requestRename(id)
+            } label: {
+                MeoLabel("Rename…", icon: "text-align-left")
+            }
+            Button {
+                model.setFavorite(id, !device.isFavorite)
+            } label: {
+                Text(device.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+            }
 
-                    HStack(spacing: 10) {
-                        if model.phase(id).isActive {
-                            Button {
-                                model.openInstance(id)
-                            } label: {
-                                MeoLabel("Open Player", icon: "arrow-square-out")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            Button {
-                                model.stop(id)
-                            } label: {
-                                MeoLabel("Stop", icon: "stop-fill")
-                            }
-                            .disabled(model.phase(id) == .stopping)
-                        } else {
-                            Button {
-                                start(device)
-                            } label: {
-                                MeoLabel(model.phase(id) == .failed ? "Try Again" : "Start Device", icon: model.phase(id) == .failed ? "arrow-clockwise" : "play-fill")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!model.managedSystemReady)
-                        }
-                        Button {
-                            model.openDeviceSettings(id)
-                        } label: {
-                            MeoLabel("Device Settings", icon: "sliders-horizontal")
-                        }
-                    }
+            Divider()
+            Button {
+                model.requestClone(id)
+            } label: {
+                MeoLabel("Clone with Apps & Data…", icon: "copy")
+            }
+            .disabled(phase.isActive || isCloning)
+            Button {
+                model.duplicateSettings(id)
+            } label: {
+                MeoLabel("New from These Settings…", icon: "device-mobile")
+            }
+            .disabled(isCloning)
 
-                    if model.managedSystemReady || model.phase(id) != .stopped {
-                        DevicePreview(id: id, showsAction: false)
-                            .aspectRatio(CGFloat(device.configuration.displayWidth) / CGFloat(max(1, device.configuration.displayHeight)), contentMode: .fit)
-                            .frame(maxHeight: model.phase(id).isActive ? 390 : 240)
-                    }
+            Divider()
+            Button {
+                model.installAPK(id)
+            } label: {
+                MeoLabel("Install APK…", icon: "arrow-line-down")
+            }
+            .disabled(phase != .running)
+            Button {
+                openWindow(id: "snapshots", value: id)
+            } label: {
+                MeoLabel("Snapshots…", icon: "camera")
+            }
+            .disabled(phase != .running)
+            Button {
+                openWindow(id: "developer", value: id)
+            } label: {
+                MeoLabel("Developer Tools…", icon: "terminal")
+            }
+            Button {
+                model.showData(id)
+            } label: {
+                MeoLabel("Show Device Data in Finder", icon: "hard-drive")
+            }
 
-                    HStack(spacing: 12) {
-                        DeviceMetric(title: "CPU", value: "\(device.configuration.cpuCount) cores", icon: "cpu")
-                        DeviceMetric(title: "Memory", value: configuredMemoryLabel(device.configuration.memoryMB), icon: "memory")
-                        DeviceMetric(title: "Display", value: "\(device.configuration.displayWidth) × \(device.configuration.displayHeight)", icon: "desktop")
-                        DeviceMetric(title: "Root", value: device.configuration.rootEnabled ? "Requested at startup" : "Off", icon: "shield-check")
-                    }
+            Divider()
+            Button(role: .destructive) {
+                model.confirmReset(id)
+            } label: {
+                MeoLabel("Reset Android Data…", icon: "arrow-clockwise")
+            }
+            .disabled(phase.isActive || isCloning)
+            Button(role: .destructive) {
+                model.confirmDelete(id)
+            } label: {
+                MeoLabel("Delete Device…", icon: "trash")
+            }
+            .disabled(phase.isActive || isCloning)
+        }
+    }
+}
 
-                    LazyVGrid(columns: [GridItem(.flexible(minimum: 280), alignment: .top), GridItem(.flexible(minimum: 280), alignment: .top)], spacing: 16) {
-                        DetailInfoGroup(title: "Configuration", icon: "sliders-horizontal") {
-                            InfoRow(title: "Profile", value: "\(device.identity.brand) \(device.identity.marketingName)")
-                            Divider()
-                            InfoRow(title: "Display", value: "\(device.configuration.displayWidth) × \(device.configuration.displayHeight)")
-                            InfoRow(title: "Density", value: "\(device.configuration.displayDPI) DPI")
-                            InfoRow(title: "Root access", value: device.configuration.rootEnabled ? "Requested at startup" : "Off")
-                            InfoRow(title: "Graphics", value: device.configuration.graphics.capitalized)
-                        }
+struct NewDeviceView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
+    @FocusState private var nameIsFocused: Bool
+    @State private var name = ""
+    @State private var presetID = DevicePreset.pixel5.id
+    @State private var error: String?
 
-                        DetailInfoGroup(title: "Android", icon: "package") {
-                            InfoRow(title: "Version", value: model.observations[id]?.androidVersion ?? systemVersionLabel(device))
-                            Divider()
-                            InfoRow(title: "System release", value: model.managedSystemRelease ?? "Not verified")
-                            InfoRow(title: "Reported model", value: model.observations[id]?.model ?? "Not connected")
-                            InfoRow(title: "Virtual serial", value: device.identity.serial, monospaced: true)
-                            InfoRow(title: "Root UID", value: model.observations[id]?.rootUID ?? "Not connected", monospaced: true)
-                            InfoRow(title: "Connection", value: model.adbSerial(id) ?? "Offline", monospaced: true)
-                        }
-                    }
-
-                    let recent = model.activity.filter { $0.deviceID == id }.prefix(3)
-                    if !recent.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Recent Activity")
-                                .font(.headline)
-                            ForEach(Array(recent)) { entry in
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    MeoIcon(entry.level == "error" ? "warning-circle" : entry.level == "warning" ? "warning" : "circle-fill", size: 15)
-                                        .foregroundStyle(entry.level == "error" ? .red : entry.level == "warning" ? .orange : .secondary)
-                                        .frame(width: 18)
-                                    Text(entry.message)
-                                        .font(.callout)
-                                        .foregroundStyle(entry.level == "error" ? .red : .secondary)
-                                        .textSelection(.enabled)
-                                    Spacer(minLength: 0)
-                                    Text(entry.date.orbitTime)
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.tertiary)
-                                }
-                            }
-                        }
-                    }
-
-                    if !device.notes.isEmpty {
-                        Text(device.notes)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+    var body: some View {
+        Form {
+            Section("Device") {
+                TextField("Name", text: $name)
+                    .focused($nameIsFocused)
+                Picker("Model", selection: $presetID) {
+                    ForEach(DevicePreset.all) { preset in
+                        Text("\(preset.brand) \(preset.name)").tag(preset.id)
                     }
                 }
-                .padding(LibraryMetrics.contentPadding)
-                .frame(maxWidth: 1080, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .background(Color(nsColor: .windowBackgroundColor))
-        } else {
-            LibraryEmptyState(icon: "warning-circle", title: "Device unavailable", message: "This device was removed from your library.")
-        }
-    }
 
-    private func systemVersionLabel(_ device: DeviceInstance) -> String {
-        if let version = model.observations[device.id]?.androidVersion, !version.isEmpty {
-            return version
-        }
-        return device.configuration.imagePackage == ManagedAndroidSystem.packageID
-            ? "MeoMeo Android" : "Previous development device"
-    }
-
-    private func start(_ device: DeviceInstance) {
-        model.start(device.id)
-    }
-}
-
-private struct DeviceMetric: View {
-    let title: String
-    let value: String
-    let icon: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MeoIcon(icon, size: 17)
-                .foregroundStyle(.tint)
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.callout.weight(.medium))
-                .lineLimit(1)
-        }
-        .padding(13)
-        .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: LibraryMetrics.controlRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: LibraryMetrics.controlRadius)
-                .strokeBorder(Color.primary.opacity(0.08))
-        }
-    }
-}
-
-private struct DetailInfoGroup<Content: View>: View {
-    let title: String
-    let icon: String
-    let content: Content
-
-    init(title: String, icon: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.icon = icon
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                MeoIcon(icon, size: 16)
-                    .foregroundStyle(.secondary)
-                Text(title)
-                    .font(.headline)
-            }
-            VStack(spacing: 10) {
-                content
-            }
-            .padding(14)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: LibraryMetrics.controlRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: LibraryMetrics.controlRadius)
-                    .strokeBorder(Color.primary.opacity(0.07))
-            }
-        }
-    }
-}
-
-struct DevicePreview: View {
-    let id: UUID
-    var compact = false
-    var showsAction = true
-    var opensPlayerOnTap = true
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let phase = model.phase(id)
-        ZStack {
-            RoundedRectangle(cornerRadius: compact ? 11 : LibraryMetrics.cardRadius)
-                .fill(Color(nsColor: .controlBackgroundColor))
-
-            if let bridge = model.bridges[id] {
-                LiveDevicePreviewLayer(
-                    id: id,
-                    phase: phase,
-                    bridge: bridge,
-                    frameStore: bridge.frameStore,
-                    compact: compact,
-                    showsAction: showsAction,
-                    opensPlayerOnTap: opensPlayerOnTap
-                )
-            } else {
-                DevicePreviewStatus(id: id, phase: phase, compact: compact, showsAction: showsAction)
-            }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: compact ? 11 : LibraryMetrics.cardRadius)
-                .strokeBorder(Color.primary.opacity(0.08))
-        }
-        .clipped()
-    }
-}
-
-private struct LiveDevicePreviewLayer: View {
-    let id: UUID
-    let phase: DevicePhase
-    @ObservedObject var bridge: DisplayBridge
-    /// The preview is another frame consumer, so it observes the dedicated
-    /// presentation channel instead of relying on the bridge's low-rate
-    /// lifecycle publisher.
-    @ObservedObject var frameStore: DisplayFrameStore
-    let compact: Bool
-    let showsAction: Bool
-    let opensPlayerOnTap: Bool
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        let hasActualFrame = (phase == .running || phase == .paused) && frameStore.image != nil
-        ZStack {
-            RoundedRectangle(cornerRadius: compact ? 10 : LibraryMetrics.cardRadius - 1)
-                .fill(hasActualFrame ? Color.black : Color(nsColor: .controlBackgroundColor))
-            if hasActualFrame {
-                PreviewImage(store: frameStore)
-                    .clipShape(RoundedRectangle(cornerRadius: compact ? 10 : LibraryMetrics.cardRadius - 1))
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.openInstance(id) }
-                    .allowsHitTesting(opensPlayerOnTap)
-                    .help("Open player")
-            } else {
-                DevicePreviewStatus(id: id, phase: phase, compact: compact, showsAction: showsAction)
-            }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: compact ? 10 : LibraryMetrics.cardRadius - 1)
-                .strokeBorder(Color.primary.opacity(hasActualFrame ? 0.14 : 0.08))
-        }
-    }
-}
-
-private struct DevicePreviewStatus: View {
-    let id: UUID
-    let phase: DevicePhase
-    let compact: Bool
-    let showsAction: Bool
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        switch phase {
-        case .preparing, .starting, .booting, .stopping:
-            VStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(compact ? .small : .regular)
-                Text(model.progress[id] ?? progressTitle(for: phase))
-                    .font(compact ? .caption : .callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .padding(.horizontal, 18)
-            }
-        case .failed:
-            VStack(spacing: compact ? 7 : 11) {
-                MeoIcon("warning-circle", size: compact ? 25 : 34)
-                    .foregroundStyle(.orange)
-                Text("Android did not start")
-                    .font(compact ? .caption.weight(.medium) : .headline)
-                if !compact {
-                    Text(model.progress[id] ?? "Check the runtime log and try again.")
-                        .font(.caption)
+            Section("Android system") {
+                LabeledContent("Image", value: "MeoMeo Android")
+                LabeledContent("Status") {
+                    Label {
+                        Text(model.managedSystemReady ? "Ready" : model.managedSystemStatus)
+                    } icon: {
+                        MeoIcon(model.managedSystemReady ? "check-circle-fill" : "package", size: 15)
+                    }
+                    .foregroundStyle(model.managedSystemReady ? Color.green : Color.secondary)
+                }
+                if !model.managedSystemReady {
+                    Text(model.managedSystemDetail)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .padding(.horizontal, 24)
-                }
-                if showsAction {
-                    Button {
-                        model.start(id)
-                    } label: {
-                        MeoLabel("Try Again", icon: "arrow-clockwise")
+                    if !model.managedSystemBusy {
+                        Button {
+                            model.settingsTab = .runtime
+                            dismiss()
+                            openSettings()
+                        } label: {
+                            MeoLabel("Open Runtime Settings…", icon: "gear")
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(compact ? .small : .regular)
-                    .disabled(!model.managedSystemReady)
                 }
+                Text("New devices start with the default profile. Change performance, display, and identity in Device Settings.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-            .foregroundStyle(.secondary)
-        case .stopped:
-            VStack(spacing: compact ? 7 : 11) {
-                MeoIcon("device-mobile", size: compact ? 28 : 38)
-                    .foregroundStyle(.secondary)
-                Text(compact ? "Stopped" : "Ready to start")
-                    .font(compact ? .caption.weight(.medium) : .headline)
-                    .foregroundStyle(.secondary)
-                if showsAction {
-                    Button {
-                        model.start(id)
-                    } label: {
-                        MeoLabel("Start Device", icon: "play-fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(compact ? .small : .regular)
-                    .disabled(!model.managedSystemReady)
-                }
-            }
-        case .running, .paused:
-            VStack(spacing: 9) {
-                MeoIcon(model.role.isManager ? "arrow-square-out" : "desktop", size: compact ? 25 : 34)
-                    .foregroundStyle(.secondary)
-                Text(model.role.isManager ? "Running in player app" : "Connecting to display…")
-                    .font(compact ? .caption : .callout)
-                    .foregroundStyle(.secondary)
-                if model.role.isManager && showsAction {
-                    Button {
-                        model.openInstance(id)
-                    } label: {
-                        MeoLabel("Open Player", icon: "arrow-square-out")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(compact ? .small : .regular)
+
+            if let error {
+                Section("Couldn’t Create Device") {
+                    Text(error)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
                 }
             }
         }
+        .formStyle(.grouped)
+        .navigationTitle("New Device")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button {
+                    create()
+                } label: {
+                    MeoLabel("Create Device", icon: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .onAppear {
+            if name.isEmpty { name = suggestedName }
+            nameIsFocused = true
+        }
     }
 
-    private func progressTitle(for phase: DevicePhase) -> String {
-        switch phase {
-        case .preparing: return "Preparing Android…"
-        case .starting: return "Starting virtual machine…"
-        case .booting: return "Android is starting…"
-        case .stopping: return "Shutting down…"
-        default: return "Working…"
+    private var suggestedName: String {
+        let names = Set(model.devices.map(\.name))
+        var index = max(1, model.devices.count + 1)
+        while names.contains("Android Device-\(index)") { index += 1 }
+        return "Android Device-\(index)"
+    }
+
+    private func create() {
+        do {
+            let preset = DevicePreset.preset(id: presetID) ?? .pixel5
+            let device = model.makeDevice(name: name.trimmingCharacters(in: .whitespacesAndNewlines), preset: preset)
+            try model.create(device)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct RenameDeviceView: View {
+    let id: UUID
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var nameIsFocused: Bool
+    @State private var name = ""
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            Section("Device") {
+                TextField("Name", text: $name)
+                    .focused($nameIsFocused)
+                if let device = model.device(id) {
+                    LabeledContent("Model", value: "\(device.identity.brand) \(device.identity.marketingName)")
+                }
+            }
+            if let error {
+                Section("Couldn’t Rename Device") {
+                    Text(error)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Rename Device")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Rename") { rename() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.cloningDeviceIDs.contains(id))
+            }
+        }
+        .onAppear {
+            name = model.device(id)?.name ?? ""
+            nameIsFocused = true
+        }
+    }
+
+    private func rename() {
+        do {
+            try model.rename(id, to: name)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct CloneDeviceView: View {
+    let id: UUID
+    let onClone: (UUID) -> Void
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var nameIsFocused: Bool
+    @State private var name = ""
+    @State private var error: String?
+    @State private var isWorking = false
+
+    private var sourceIsStopped: Bool {
+        model.device(id) != nil && !model.phase(id).isActive
+    }
+
+    var body: some View {
+        Form {
+            Section("New device") {
+                TextField("Name", text: $name)
+                    .focused($nameIsFocused)
+                if let source = model.device(id) {
+                    LabeledContent("Copied from", value: source.name)
+                    LabeledContent("Model", value: "\(source.identity.brand) \(source.identity.marketingName)")
+                }
+            }
+
+            SwiftUI.Section(
+                content: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("The clone includes installed apps, Android data and signed-in accounts. It has a new instance ID and separate storage; saved Android identifiers are copied with the data.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !sourceIsStopped {
+                            MeoLabel("Stop the source device before cloning.", icon: "info")
+                                .foregroundStyle(.secondary)
+                        }
+                        if isWorking {
+                            ProgressView("Copying apps and Android data…")
+                        }
+                    }
+                },
+                header: { Text("What gets copied") },
+                footer: { EmptyView() }
+            )
+
+            if let error {
+                Section("Couldn’t Clone Device") {
+                    Text(error)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Clone Device")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
+                    .disabled(isWorking)
+                    .keyboardShortcut(.cancelAction)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button {
+                    Task { await clone() }
+                } label: {
+                    MeoLabel("Clone Device", icon: "copy")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!sourceIsStopped || isWorking || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .onAppear {
+            if name.isEmpty {
+                name = "\(model.device(id)?.name ?? "Android Device") Copy"
+            }
+            nameIsFocused = true
+        }
+    }
+
+    @MainActor
+    private func clone() async {
+        guard sourceIsStopped, !isWorking else { return }
+        isWorking = true
+        error = nil
+        defer { isWorking = false }
+        do {
+            let device = try await model.clone(id, named: name.trimmingCharacters(in: .whitespacesAndNewlines))
+            onClone(device.id)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }
@@ -889,8 +1337,8 @@ struct ManagedAndroidSystemCard: View {
                         .frame(width: 22, height: 22)
                         .accessibilityLabel("Checking MeoMeo Android")
                 } else {
-                    MeoIcon(ready ? "check-circle-fill" : "package", size: 22)
-                        .foregroundStyle(ready ? .green : .secondary)
+                    MeoIcon(ready ? "check-circle-fill" : "package", size: 20)
+                        .foregroundStyle(ready ? Color.green : Color.secondary)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(status)
@@ -915,244 +1363,8 @@ struct ManagedAndroidSystemCard: View {
                     }
                 }
             }
-            .padding(8)
+            .padding(4)
         }
-    }
-}
-
-struct PreviewImage: View {
-    @ObservedObject var store: DisplayFrameStore
-
-    var body: some View {
-        ZStack {
-            Color.black
-            if let image = store.image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-            }
-        }
-    }
-}
-
-struct DeviceMenuItems: View {
-    let id: UUID
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        if model.device(id) != nil {
-            Button {
-                model.openInstance(id)
-            } label: {
-                MeoLabel("Open Player", icon: "arrow-square-out")
-            }
-            Button {
-                model.openDeviceSettings(id)
-            } label: {
-                MeoLabel("Device Settings…", icon: "sliders-horizontal")
-            }
-
-            Divider()
-            if model.phase(id).isActive {
-                Button {
-                    model.togglePause(id)
-                } label: {
-                    MeoLabel(model.phase(id) == .paused ? "Resume" : "Pause", icon: model.phase(id) == .paused ? "play-fill" : "pause-fill")
-                }
-                .disabled(![.running, .paused].contains(model.phase(id)))
-                Button {
-                    model.stop(id)
-                } label: {
-                    MeoLabel("Stop Device", icon: "stop-fill")
-                }
-                Button {
-                    openWindow(id: "snapshots", value: id)
-                } label: {
-                    MeoLabel("Snapshots…", icon: "camera")
-                }
-                .disabled(model.phase(id) != .running)
-            } else {
-                Button {
-                    model.start(id)
-                } label: {
-                    MeoLabel("Start Device", icon: "play-fill")
-                }
-                .disabled(!model.managedSystemReady)
-            }
-
-            Divider()
-            Button {
-                model.installAPK(id)
-            } label: {
-                MeoLabel("Install APK…", icon: "arrow-line-down")
-            }
-            .disabled(model.phase(id) != .running)
-            Button {
-                openWindow(id: "developer", value: id)
-            } label: {
-                MeoLabel("Developer Tools…", icon: "terminal")
-            }
-            Button {
-                model.showData(id)
-            } label: {
-                MeoLabel("Show Device Data in Finder", icon: "hard-drive")
-            }
-
-            Divider()
-            Button {
-                model.clone(id)
-            } label: {
-                MeoLabel("Create Device from These Settings", icon: "copy")
-            }
-            Button(role: .destructive) {
-                model.confirmReset(id)
-            } label: {
-                MeoLabel("Reset Android Data…", icon: "arrow-clockwise")
-            }
-            .disabled(model.phase(id).isActive)
-            Button(role: .destructive) {
-                model.confirmDelete(id)
-            } label: {
-                MeoLabel("Delete Device…", icon: "trash")
-            }
-            .disabled(model.phase(id).isActive)
-        }
-    }
-}
-
-struct NewDeviceView: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = "Android Device"
-    @State private var presetID = DevicePreset.pixel5.id
-    @State private var error: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 13) {
-                MeoIcon("device-mobile-fill", size: 30)
-                    .foregroundStyle(.tint)
-                    .frame(width: 48, height: 48)
-                    .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("New Android Device")
-                        .font(.title2.weight(.semibold))
-                    Text("A separate Android device on your Mac.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 14)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Device profile")
-                            .font(.headline)
-                        Form {
-                            TextField("Name", text: $name)
-                                .textFieldStyle(.roundedBorder)
-                            Picker("Model", selection: $presetID) {
-                                ForEach(DevicePreset.all) { preset in
-                                    Text("\(preset.brand) \(preset.name)").tag(preset.id)
-                                }
-                            }
-                        }
-                        .formStyle(.columns)
-                    }
-
-                    HStack(alignment: .top, spacing: 10) {
-                        MeoIcon(model.managedSystemReady ? "check-circle-fill" : "package", size: 19)
-                            .foregroundStyle(model.managedSystemReady ? .green : .secondary)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("MeoMeo Android")
-                                .font(.headline)
-                            Text(model.managedSystemReady
-                                 ? "This device will use MeoMeo Android."
-                                 : model.managedSystemDetail)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            SectionCaption(text: "Starts with 4 CPU cores and 4 GB memory. Change settings in Device Settings.")
-                        }
-                        Spacer(minLength: 8)
-                        if !model.managedSystemReady && !model.managedSystemBusy {
-                            Button {
-                                model.installManagedSystem()
-                            } label: {
-                                MeoLabel("Install MeoMeo Android…", icon: "package")
-                            }
-                        }
-                    }
-                    .padding(12)
-                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: LibraryMetrics.controlRadius))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: LibraryMetrics.controlRadius)
-                            .strokeBorder(Color.primary.opacity(0.07))
-                    }
-
-                    if let error {
-                        ErrorBanner(message: error)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 14)
-            }
-
-            Divider()
-            HStack(spacing: 10) {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button {
-                    create()
-                } label: {
-                    MeoLabel("Create Device", icon: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(12)
-        }
-        .frame(width: 540, height: 430)
-    }
-
-    private func create() {
-        do {
-            let preset = DevicePreset.preset(id: presetID) ?? .pixel5
-            let device = model.makeDevice(name: name.trimmingCharacters(in: .whitespacesAndNewlines), preset: preset)
-            try model.create(device)
-            dismiss()
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-}
-
-private struct LibraryEmptyState: View {
-    let icon: String
-    let title: String
-    let message: String
-
-    var body: some View {
-        VStack(spacing: 12) {
-            MeoIcon(icon, size: 38)
-                .foregroundStyle(.tertiary)
-            Text(title)
-                .font(.title3.weight(.semibold))
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -1163,14 +1375,7 @@ struct ActivityView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Activity")
-                        .font(.title2.weight(.semibold))
-                    Text("Device events and runtime messages")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 16)
+                Spacer(minLength: 0)
                 TextField("Filter activity", text: $filter)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
@@ -1181,7 +1386,8 @@ struct ActivityView: View {
                 }
                 .disabled(model.activity.isEmpty)
             }
-            .padding(LibraryMetrics.contentPadding)
+            .padding(.horizontal, LibraryMetrics.contentPadding)
+            .padding(.vertical, 12)
 
             if model.activity.isEmpty {
                 LibraryEmptyState(icon: "clock-counter-clockwise", title: "No activity yet", message: "Device events and errors appear here.")

@@ -22,12 +22,17 @@ The command requires an explicit SSH alias and an absolute remote root. The
 normal invocation is a dry-run, so creating a plan never opens SSH. A real
 operation requires `--execute`:
 
+Set `MEOMEO_REMOTE_ROOT` to an absolute writable workspace on the builder.
+The example value below is a placeholder; use a directory on the target host
+with enough space for the AOSP build.
+
 ```sh
+MEOMEO_REMOTE_ROOT=/path/to/remote/workspace
 Scripts/run-android-guest-remote.py \
   --host-ssh-alias meomeo-linux-builder \
   --identity-file /absolute/path/to/known/local/key \
   --ssh-known-hosts-file /absolute/path/to/private/builder-known_hosts \
-  --remote-root /mnt/meomeoplayer \
+  --remote-root "$MEOMEO_REMOTE_ROOT" \
   --gms-bundle /absolute/path/to/google-services-bundle-api36-arm64 \
   --jobs 2 \
   --run-id 123e4567-e89b-12d3-a456-426614174000
@@ -36,11 +41,12 @@ Scripts/run-android-guest-remote.py \
 An AOSP-only run omits both the bundle and any reuse option:
 
 ```sh
+MEOMEO_REMOTE_ROOT=/path/to/remote/workspace
 Scripts/run-android-guest-remote.py \
   --host-ssh-alias meomeo-linux-builder \
   --identity-file /absolute/path/to/known/local/key \
   --ssh-known-hosts-file /absolute/path/to/private/builder-known_hosts \
-  --remote-root /mnt/meomeoplayer \
+  --remote-root "$MEOMEO_REMOTE_ROOT" \
   --aosp-only \
   --jobs 2 \
   --run-id 123e4567-e89b-12d3-a456-426614174000
@@ -144,11 +150,12 @@ is supplied. The watch duration is capped at one hour and polling defaults to
 five seconds. A status can be read without relaunching or overwriting the run:
 
 ```sh
+MEOMEO_REMOTE_ROOT=/path/to/remote/workspace
 Scripts/run-android-guest-remote.py \
   --host-ssh-alias meomeo-linux-builder \
   --identity-file /absolute/path/to/known/local/key \
   --ssh-known-hosts-file /absolute/path/to/private/builder-known_hosts \
-  --remote-root /mnt/meomeoplayer \
+  --remote-root "$MEOMEO_REMOTE_ROOT" \
   --status 123e4567-e89b-12d3-a456-426614174000 \
   --execute
 ```
@@ -156,11 +163,12 @@ Scripts/run-android-guest-remote.py \
 A failed or interrupted build can be resumed after the host is made healthy:
 
 ```sh
+MEOMEO_REMOTE_ROOT=/path/to/remote/workspace
 Scripts/run-android-guest-remote.py \
   --host-ssh-alias meomeo-linux-builder \
   --identity-file /absolute/path/to/known/local/key \
   --ssh-known-hosts-file /absolute/path/to/private/builder-known_hosts \
-  --remote-root /mnt/meomeoplayer \
+  --remote-root "$MEOMEO_REMOTE_ROOT" \
   --resume 123e4567-e89b-12d3-a456-426614174000 \
   --execute
 ```

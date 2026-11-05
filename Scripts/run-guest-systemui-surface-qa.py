@@ -595,7 +595,10 @@ def verify_process(binding: SessionBinding) -> str:
                              "managed process gRPC argument")
     require_exact_flag(command_tokens, "-grpc-use-token", "managed process token mode")
     observed_start = process_output(binding.process_id, "lstart")
-    if observed_start != binding.process_start_signature:
+    # BSD ps pads a single-digit day of month. The runtime stores the same
+    # timestamp with collapsed whitespace; compare its fields without changing
+    # the PID, executable, AVD, gRPC or actual timestamp checks above.
+    if observed_start.split() != binding.process_start_signature.split():
         raise FenceError("managed process start signature changed")
     return command
 

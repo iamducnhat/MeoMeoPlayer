@@ -69,11 +69,15 @@ final class DesignRenderTests: XCTestCase {
                 outputURL: renderDirectory.appendingPathComponent("library-1160x800-\(suffix).png")
             )
             try render(
-                DeviceDetailView(id: fixture.id)
+                LibraryOverviewView(
+                    selectedDeviceIDs: .constant([fixture.id]),
+                    favoritesOnly: .constant(false),
+                    sortOrder: .constant([KeyPathComparator(\DeviceInstance.name)])
+                )
                     .environmentObject(model),
                 size: NSSize(width: 900, height: 760),
                 colorScheme: colorScheme,
-                outputURL: renderDirectory.appendingPathComponent("device-detail-900x760-\(suffix).png")
+                outputURL: renderDirectory.appendingPathComponent("instance-library-selection-900x760-\(suffix).png")
             )
             try render(
                 NewDeviceView()

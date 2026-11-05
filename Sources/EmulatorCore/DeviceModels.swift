@@ -49,7 +49,10 @@ public struct DeviceConfiguration: Codable, Equatable, Sendable {
     public var gpuProfile = GuestGPUProfile()
     public var rootEnabled = true
     public var writableSystem = false
-    public var quickBoot = true
+    /// New devices cold boot by default to avoid retaining a multi-gigabyte
+    /// guest RAM snapshot. Existing profiles decode their saved preference;
+    /// Quick Boot remains an explicit option for faster subsequent starts.
+    public var quickBoot = false
     public var audioEnabled = true
     public var microphoneEnabled = false
     public var cameraEnabled = false

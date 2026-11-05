@@ -89,11 +89,8 @@ EXPECTED_HOME = {
     "version_name": "0.9.5",
     "version_code": 2026102209,
 }
-# The immutable b629 membership receipt currently tracked in recovery still
-# contains Home 0.9.4.  Accept that receipt only as a legacy binding while the
-# parent composes the 0.9.5 image; the plan always reports the version read
-# from the actual receipt.  This prevents a stale receipt from being presented
-# as the new APK while keeping the offline planner runnable during the handoff.
+# Accept the earlier Home version only for explicit historical membership
+# receipts. The source checkout does not bundle private image evidence.
 LEGACY_HOME = {
     "package": "dev.meomeoplayer.home",
     "version_name": "0.9.4",
@@ -104,10 +101,6 @@ EXPECTED_ROOT = {
     "version_name": "0.5.8",
     "version_code": 2026102207,
 }
-DEFAULT_MEMBERSHIP = Path(
-    "Documentation/PrivateRecovery/AndroidImageMembership-20261022.json"
-)
-
 # This is the product's compact accessibility envelope, not an Android
 # platform limitation.  The host's physical envelope is kept separately so a
 # case can be classified as blocked without pretending it passed.
@@ -720,7 +713,7 @@ def _expected_app(
 
 
 def load_membership(path: Path, root: Path) -> dict[str, Any]:
-    """Bind the plan to the tracked, read-only b629 image membership receipt.
+    """Bind the plan to an explicitly supplied, read-only image membership receipt.
 
     Absolute source paths are intentionally omitted from the returned plan so
     a QA artifact cannot disclose a workstation path or a private build root.
@@ -1039,20 +1032,24 @@ def build_plan(
 ) -> dict[str, Any]:
     """Build a deterministic matrix for the selected offline binding profile.
 
-    With no explicit runtime binding this preserves the immutable b629 image
-    membership behavior.  ``runtime_binding_path`` selects the separate
-    ``runtime_app_binding`` profile and requires the producer receipt to prove
-    the exact session/app identities before a live audit can mutate anything.
+    An explicit image membership receipt selects the historical image profile.
+    ``runtime_binding_path`` selects the separate ``runtime_app_binding``
+    profile and requires the producer receipt to prove the exact session/app
+    identities before a live audit can mutate anything.
     """
 
     root = root.expanduser().resolve(strict=True)
     if membership_path is not None and runtime_binding_path is not None:
         fail("choose either --membership or --runtime-binding, not both")
-    release = (
-        load_runtime_app_binding(runtime_binding_path, root)
-        if runtime_binding_path is not None
-        else load_membership(membership_path or (root / DEFAULT_MEMBERSHIP), root)
-    )
+    if runtime_binding_path is not None:
+        release = load_runtime_app_binding(runtime_binding_path, root)
+    elif membership_path is not None:
+        release = load_membership(membership_path, root)
+    else:
+        fail(
+            "supply an explicit --membership or --runtime-binding receipt; "
+            "private image-membership evidence is not bundled with this source"
+        )
     portrait_reason = (
         "The guest can expose portrait dimensions to ADB, but the current native "
         "surface/input ABI has no orientation field and the host presentation remains "
@@ -1787,10 +1784,14 @@ def main(argv: list[str] | None = None) -> int:
         "--root",
         type=Path,
         default=_default_root(),
-        help="recovery checkout containing Documentation/PrivateRecovery (offline only)",
+        help="project checkout used to resolve local source contracts (offline only)",
     )
     binding_group = parser.add_mutually_exclusive_group()
-    binding_group.add_argument("--membership", type=Path, help="tracked image membership JSON")
+    binding_group.add_argument(
+        "--membership",
+        type=Path,
+        help="explicit image-membership receipt from a private build or QA archive",
+    )
     binding_group.add_argument(
         "--runtime-binding",
         type=Path,

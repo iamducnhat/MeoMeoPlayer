@@ -9,6 +9,17 @@
 # never chooses another AVD, image or profile.
 
 MEOMEO_DEVICE_PATH := device/meomeo/meomeo_arm64
+MEOMEO_LIGHTWEIGHT_PROFILE ?= gaming_4gb
+
+# Goldfish derives its four read-only image formats from this knob. Declare
+# the product policy explicitly; the builder also exports the knob before
+# lunch and verifies final dumpvars rather than assuming a parse order. Keep
+# the inherited fstab contract, 16 KiB EROFS pcluster and default compressor.
+EMULATOR_RO_PARTITION_FS := erofs
+BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := $(EMULATOR_RO_PARTITION_FS)
+BOARD_SYSTEM_EXTIMAGE_FILE_SYSTEM_TYPE := $(EMULATOR_RO_PARTITION_FS)
+BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE := $(EMULATOR_RO_PARTITION_FS)
+BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := $(EMULATOR_RO_PARTITION_FS)
 
 # The macOS player window owns Back/Home/Recent as physical toolbar buttons.
 # This overlay removes the duplicate Android software bar/taskbar while
@@ -18,6 +29,13 @@ DEVICE_PACKAGE_OVERLAYS += \
 
 $(call inherit-product, device/generic/goldfish/64bitonly/product/sdk_phone64_arm64.mk)
 
+# Keep userdebug, ADB, root broker and SELinux behavior while pinning release
+# ART and dropping Java local-variable debug tables. The bound V27 baseline
+# already has release ART, so that flag is a reproducibility guard, not a size
+# win. JDWP retains stack traces but exposes less local-variable information.
+PRODUCT_ART_TARGET_INCLUDE_DEBUG_BUILD := false
+PRODUCT_MINIMIZE_JAVA_DEBUG_INFO := true
+
 # TeleService (the com.android.phone APK) is a persistent product core app:
 # its SIM-state receiver and phone services are active during boot. Keep this
 # AOT request scoped to the TeleService module. Do not change the product-wide
@@ -25,14 +43,20 @@ $(call inherit-product, device/generic/goldfish/64bitonly/product/sdk_phone64_ar
 PRODUCT_DEXPREOPT_SPEED_APPS += \
     TeleService
 
-# The stock goldfish phone product reserves an 1800 MiB dynamic-partition
-# group. The fixed MeoMeoPlayer product adds Play Store, Google Play services,
-# the root manager and the root broker, so its measured logical images exceed
-# that inherited group by about 21 MiB. Keep the canonical goldfish layout
-# relationship (super = dynamic group + 8 MiB metadata slack), while giving
-# this product a 3 GiB group so the image has deterministic headroom for its
-# reviewed system additions.
-BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE := $(shell expr 3072 \* 1048576 )
+# The first matched EROFS build produced 983.8 MiB of AOSP-only logical
+# partitions. A 1 GiB group leaves 40.2 MiB before the next candidate's
+# DeviceDiagnostics and Traceur removals; verify the final lpmake layout in the
+# build. The private GMS bundle has a separate 1.5 GiB budget. Give the full
+# profile 2 GiB for its restored apps and future product additions. The
+# canonical goldfish layout is super = dynamic group + 8 MiB metadata slack.
+MEOMEO_DYNAMIC_PARTITIONS_MIB := 1024
+ifneq ($(wildcard $(MEOMEO_DEVICE_PATH)/gms/Android.bp),)
+MEOMEO_DYNAMIC_PARTITIONS_MIB := 1536
+endif
+ifeq ($(MEOMEO_LIGHTWEIGHT_PROFILE),full)
+MEOMEO_DYNAMIC_PARTITIONS_MIB := 2048
+endif
+BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE := $(shell expr $(MEOMEO_DYNAMIC_PARTITIONS_MIB) \* 1048576 )
 BOARD_SUPER_PARTITION_SIZE := $(shell expr $(BOARD_EMULATOR_DYNAMIC_PARTITIONS_SIZE) + 8388608 )
 
 # The goldfish product inherits the emu64a board details above. Keep
@@ -141,7 +165,6 @@ PRODUCT_COPY_FILES += \
 # below participate in AOSP's final module-overrides pass instead. The broad
 # lightweight list is gaming-only; the browser compatibility list is selected
 # in every profile because the product browser owns the web role.
-MEOMEO_LIGHTWEIGHT_PROFILE ?= gaming_4gb
 # MeoMeoBrowser owns the web role in every product profile.  Remove the
 # inherited Browser2 module whenever that product app is shipped; this small
 # compatibility group is independent of the broader gaming-only reduction.

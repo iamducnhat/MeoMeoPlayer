@@ -102,8 +102,8 @@ shared production helper passed. The source patch dry-run passed. The final
 GPU0041 adapter link passed with the macOS 27 SDK, exact 27-symbol export set,
 `dlsym`/RTLD_NOW loading, strict ad-hoc code-sign verification, and
 `@loader_path` relocation without the shared AEMU runtime. The final signed
-arm64 dylib is
-`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/AndroidEngine/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib`,
+arm64 dylib is stored under
+`<engine-candidate-root>/candidates/new0041-guest-gpu-model-20261023/build/backend-preserved-lineage-0041/lib64/libgfxstream_backend.dylib`,
 SHA-256
 `ec156299faf5315b758bdb2effbf3012f20496ef662f9e274d5255213ea83437`, with
 27 shipped exports. Its renderer-state adapter uses
@@ -165,8 +165,8 @@ GPU initialization; after recovery, the normal 2 GiB guard allowed a Custom
 retry to start at 05:52:30. It completed a 30-second workload with zero GL
 errors and clean exit, reporting renderer `MeoMeo Custom GPU 2026` and vendor
 `MeoMeo QA`. Comparison with the final default passed for all 51 extensions,
-eleven limits, and EGL configuration; the receipt is
-`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/final0041-custom-comparison.json`.
+eleven limits, and EGL configuration; the receipt is stored under
+`<private-qa-root>/gpu-model-20261023/final0041-custom-comparison.json`.
 The final Ultra attempt started at 05:53:54 but stopped at the host storage
 guard when free space fell below 1 GiB; no GPU error was recorded and no Ultra
 result is accepted. Host GUI application, snapshot behavior, and long-duration
@@ -178,8 +178,8 @@ The guest reached Home with ADB UID 0 during the required system checks,
 reported `qemu.hw.mainkeys=1`, resolved navigation mode 0 with
 `config_showNavigationBar=false`, and reported the managed root broker enabled.
 Host Back, Home and Recent were observed through `topResumedActivity`, and the
-runtime stopped cleanly before the host app quit. The bounded record is
-`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/qa/gpu-model-20261023/host024-runtime-validation.json`.
+runtime stopped cleanly before the host app quit. The bounded record is stored
+under `<private-qa-root>/gpu-model-20261023/host024-runtime-validation.json`.
 This validates the old engine's startup/navigation/root boundary; it does not
 validate a selected GPU profile or the new GPU0041 candidate. The associated
 Store capture shows only the unauthenticated sign-in page; no account login,

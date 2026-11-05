@@ -18,15 +18,15 @@ Linux policy compilation yet. The fixed first shutdown deallocated the VM.
 After explicit approval for a bounded two-hour retry, the exact existing VM
 was started at approximately `10:17 UTC`, with a newly verified shutdown
 deadline of `12:15 UTC`. Read-only SSH inspection at `10:18:14 UTC` found
-`/mnt/meomeoplayer`, the AOSP checkout, build output, and staged Google inputs
-absent. The retry therefore did not stage sources, download AOSP, or launch a
-guest build. The VM was immediately deallocated and Azure confirmed
+the configured workspace, AOSP checkout, build output, and staged Google
+inputs absent. The retry therefore did not stage sources, download AOSP, or
+launch a guest build. The VM was immediately deallocated and Azure confirmed
 `VM deallocated` at `10:19:04 UTC`.
 
-The historical deployment used the Azure temporary resource disk at
-`/mnt/meomeoplayer`; that workspace disappeared when the VM was deallocated.
-The template is now revised for a persistent layout: a 1024 GiB
-`StandardSSD_LRS` managed OS disk and `/srv/meomeoplayer` on the same backing
+The historical deployment used the Azure temporary resource disk for its
+workspace; that workspace disappeared when the VM was deallocated. The
+template is now revised for a persistent layout: a 1024 GiB
+`StandardSSD_LRS` managed OS disk and a builder workspace on the same backing
 filesystem as `/`. Cloud-init never formats, partitions, or mounts a disk; it
 accepts the workspace only after confirming that backing relationship and at
 least 400 GiB of free space. This is a reviewed infrastructure change. It does
@@ -40,8 +40,8 @@ document.
 
 The current operational VM was separately resized to the reviewed persistent
 layout. A read-only preflight at approximately `2026-10-16T11:12:44Z` found
-`/srv/meomeoplayer` on the OS-root backing, about 987.32 GiB free, 16 CPUs,
-and 62.78 GiB measured RAM; the verified Azure shutdown deadline is
+the persistent workspace on the OS-root backing, about 987.32 GiB free, 16
+CPUs, and 62.78 GiB measured RAM; the verified Azure shutdown deadline is
 `13:05 UTC`. This proves the storage and resource preconditions only. It does
 not prove source staging, a completed Linux build, Android boot, root, Store,
 Play Integrity, or game compatibility.
@@ -71,8 +71,9 @@ verification of all 79 staged entries. The job is initializing the exact pinned
 Android 16 manifest. A private watcher polls this owned run and downloads only
 a successful, hash-verified export; its deadline is `2026-10-16T09:20:00Z`,
 before the fixed VM shutdown. The watcher does not extend the schedule or
-create another VM. Execution evidence is recorded in
-[`azure-builder-deployment.json`](../output/native/azure-builder-deployment.json).
+create another VM. The execution record was written to the original local
+output path `output/native/azure-builder-deployment.json`; that record is not
+included in this source checkout.
 
 The first sync ended with HTTP 429 failures in `external/trusty/musl` and
 `kernel/prebuilts/common-modules/virtual-device/6.1/x86-64`. A bounded serial
@@ -176,8 +177,9 @@ The current `AzureSonataHost` is deliberately outside this plan. Its recorded
 preflight is 2 vCPU, about 16 GiB RAM, about 2.6 GiB free on `/`, and about 149
 GiB free on its data filesystem. That is below the existing guest-build
 preflight floors, so the template creates a separate VM and never resizes,
-formats, or deletes the existing host. The captured record is
-[`azure-builder-preflight.json`](../output/native/azure-builder-preflight.json).
+formats, or deletes the existing host. The captured record used for this
+historical observation was `output/native/azure-builder-preflight.json`; it is
+not included in this source checkout.
 
 ## What the template creates
 
@@ -191,8 +193,8 @@ The template creates exactly these resources in that new group:
 
 - one `Standard_D16ds_v5` VM in `westus2`;
 - one Canonical Ubuntu 24.04 LTS server image (`Canonical:ubuntu-24_04-lts:server:latest`);
-- one 1024 GiB `StandardSSD_LRS` managed OS disk, with the builder workspace at
-  `/srv/meomeoplayer` on that OS-root filesystem;
+- one 1024 GiB `StandardSSD_LRS` managed OS disk, with the builder workspace on
+  that OS-root filesystem;
 - one VNet (`10.42.0.0/16`) and a `10.42.0.0/24` builder subnet;
 - one Standard, static IPv4 public IP, one NIC, and one network security group;
 - one daily `Microsoft.DevTestLab/schedules` resource targeting this VM for
@@ -243,9 +245,9 @@ parameter is intentional: cloud-init uses the same account for `/srv` ownership
 and the existing remote-build wrapper can use its SSH identity.
 
 The managed OS disk is the workspace backing. Cloud-init never runs `mkfs`,
-`fdisk`, or a mount command. It creates `/srv/meomeoplayer` with mode `2770`,
-owned by `azureuser`, then requires `findmnt` to report the same backing source
-for that path and for `/`, with at least 400 GiB free. A resource-disk mount,
+`fdisk`, or a mount command. It creates the workspace directory with mode
+`2770`, owned by `azureuser`, then requires `findmnt` to report the same
+backing source for the workspace and `/`, with at least 400 GiB free. A resource-disk mount,
 an unrelated filesystem, or inadequate headroom fails before apt dependency
 installation and does not write the workspace marker. The gate logs the
 workspace source, mount target, root source, and free space only after the
@@ -423,10 +425,11 @@ own.
 
 ## Cost reference
 
-The local Azure Retail Prices API capture
-[`azure-builder-price-options.json`](../output/native/azure-builder-price-options.json)
-was recorded on 2026-10-15 and lists West US 2 `Standard_D16ds_v5` regular
-PAYG at **USD 0.904 per VM hour**. On that point-in-time compute price:
+The local Azure Retail Prices API capture at
+`output/native/azure-builder-price-options.json` was recorded on 2026-10-15
+and listed West US 2 `Standard_D16ds_v5` regular PAYG at **USD 0.904 per VM
+hour**. That capture is not included in this source checkout, so treat the
+price as a historical point-in-time value:
 
 - 8 hours: `8 × 0.904 = USD 7.232` for VM compute;
 - 12 hours: `12 × 0.904 = USD 10.848` for VM compute.
@@ -449,7 +452,7 @@ python3 -m json.tool Packaging/AzureGuestBuilder.json >/dev/null
 
 The completed offline review checks that the template is valid JSON, has one
 inbound SSH rule, has no password field, fixes the Ubuntu/D16ds_v5/1024 GiB OS
-disk choices, binds `/srv/meomeoplayer` to the persistent OS-root filesystem,
+disk choices, binds the workspace to the persistent OS-root filesystem,
 contains only the `sshTarget` output, includes the UTC shutdown resource, and
 contains no `mkfs`, `fdisk`, or mount operation in cloud-init.
 The synthetic test at

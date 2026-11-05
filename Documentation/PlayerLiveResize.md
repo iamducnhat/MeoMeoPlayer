@@ -120,7 +120,7 @@ MeoMeo frame rate.
 
 ## MeoMeo source findings
 
-The following are source findings from the recovery checkout. They describe the
+The following are source findings from the working source checkout. They describe the
 current implementation shape and are deliberately not runtime claims.
 
 - [`Sources/EmulatorCore/PlayerWindowGeometry.swift`](../Sources/EmulatorCore/PlayerWindowGeometry.swift)
@@ -204,9 +204,9 @@ from normal SwiftUI host controls.
 ## Verification boundary
 
 The current evidence set includes the actual pre-change player image at
-`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/final-b629-gpu0039-gpu-host016-20261022/actual-resize-before.jpeg`.
-The resize sample scope is recorded in
-`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/research/resize-20261022/before-sample-scope.json`.
+`<private-qa-root>/final-b629-gpu0039-gpu-host016-20261022/actual-resize-before.jpeg`.
+The resize sample scope is recorded at
+`<private-qa-root>/research/resize-20261022/before-sample-scope.json`.
 The attempted Sky drag returned `noWindowsAvailable`; the process sample did
 not establish that a live resize occurred, and it did not measure resize FPS,
 jank, or drawable presentation.
@@ -242,4 +242,6 @@ reported the window as occluded. The bounded observer recorded no positive
 presentation sample. A subsequent Sky drag returned success without a changed
 geometry payload. Therefore live-resize smoothness, rendered-edge acceptance,
 keyboard focus, and failure-state acceptance remain incomplete. The scoped
-receipt is [Host017LiveResizeQa-20261022.json](PrivateRecovery/Host017LiveResizeQa-20261022.json).
+receipt is retained in the separate private QA archive; its SHA-256 is
+`ac21cb10e708ae2bda39e8441e29d19b7540a683d397ec00c798b3d0b220b866`. The
+receipt is not part of this source checkout.

@@ -7,6 +7,37 @@ import UniformTypeIdentifiers
 import EmulatorCore
 import EmulatorPlatform
 
+enum DeviceLibraryRequest: Identifiable {
+    case rename(UUID)
+    case clone(UUID)
+
+    var deviceID: UUID {
+        switch self { case .rename(let id), .clone(let id): return id }
+    }
+
+    var id: String {
+        switch self {
+        case .rename(let id): return "rename-\(id)"
+        case .clone(let id): return "clone-\(id)"
+        }
+    }
+}
+
+struct DeviceDestructiveRequest: Identifiable {
+    enum Action { case delete, reset }
+    let id = UUID()
+    let action: Action
+    let deviceIDs: [UUID]
+    let title: String
+
+    var actionLabel: String { action == .delete ? "Delete" : "Reset Android Data" }
+    var message: String {
+        action == .delete
+            ? "This permanently deletes the selected devices and their Android app data."
+            : "Installed apps and Android data will be erased. The device profile is preserved."
+    }
+}
+
 struct ManagedRootPackage: Identifiable, Equatable, Hashable, Sendable {
     let packageName: String
     let uid: UInt32?
@@ -361,6 +392,9 @@ final class AppModel: ObservableObject {
     }
     @Published var progress: [UUID: String] = [:]
     @Published var showNewDevice = false
+    @Published var libraryRequest: DeviceLibraryRequest?
+    @Published var destructiveRequest: DeviceDestructiveRequest?
+    @Published private(set) var cloningDeviceIDs: Set<UUID> = []
     @Published var showActivity = false
     /// Set by the manager's trusted instance command and consumed by the
     /// child scene once its SwiftUI window environment is available.
@@ -3503,7 +3537,68 @@ final class AppModel: ObservableObject {
         log(device.id, "Saved device settings\(phase(device.id).isActive ? "; applies on next start" : "")")
     }
 
-    func clone(_ id: UUID) {
+    func requestRename(_ id: UUID) {
+        guard role.isManager, device(id) != nil, !cloningDeviceIDs.contains(id) else { return }
+        libraryRequest = .rename(id)
+    }
+
+    func requestClone(_ id: UUID) {
+        guard role.isManager, device(id) != nil, !cloningDeviceIDs.contains(id) else { return }
+        guard !phase(id).isActive else {
+            error = "Stop this device before cloning its Android data."
+            return
+        }
+        libraryRequest = .clone(id)
+    }
+
+    func rename(_ id: UUID, to name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .newlines) == nil else {
+            throw OrbitError.message("Enter a device name on one line.")
+        }
+        guard !cloningDeviceIDs.contains(id) else {
+            throw OrbitError.message("Wait for cloning to finish before renaming this device.")
+        }
+        _ = try store.update(id) { $0.name = trimmed }
+        devices = try store.load()
+    }
+
+    func setFavorite(_ id: UUID, _ value: Bool) {
+        do {
+            _ = try store.update(id) { $0.isFavorite = value }
+            devices = try store.load()
+        } catch { report(error, id: id) }
+    }
+
+    func clone(_ id: UUID, named name: String) async throws -> DeviceInstance {
+        guard role.isManager, storeReadable, device(id) != nil else {
+            throw OrbitError.message("Open the device library to clone an instance.")
+        }
+        guard !phase(id).isActive, !cloningDeviceIDs.contains(id) else {
+            throw OrbitError.message("Stop this device and wait for any current copy to finish before cloning it.")
+        }
+        cloningDeviceIDs.insert(id)
+        progress[id] = "Cloning Android apps and data…"
+        defer {
+            cloningDeviceIDs.remove(id)
+            if progress[id] == "Cloning Android apps and data…" { progress[id] = nil }
+        }
+        let storeBase = store.baseURL
+        let runtimeBase = storeBase.appendingPathComponent("Runtime", isDirectory: true)
+        let copy = try await Task.detached(priority: .userInitiated) {
+            try AndroidInstanceCloner.clone(
+                sourceID: id, name: name,
+                storeBaseURL: storeBase, runtimeBaseDirectory: runtimeBase
+            )
+        }.value
+        devices = try store.load()
+        selectedID = copy.id
+        error = nil
+        log(copy.id, "Cloned Android apps and data into \(copy.name)")
+        return copy
+    }
+
+    func duplicateSettings(_ id: UUID) {
         guard let source = device(id) else { return }
         do {
             let clone = try store.cloneNewIdentity(source, imagePackage: ManagedAndroidSystem.packageID)
@@ -3514,11 +3609,15 @@ final class AppModel: ObservableObject {
     }
 
     func delete(_ id: UUID) {
-        guard !phase(id).isActive, let instance = device(id) else { return }
+        guard !phase(id).isActive, !cloningDeviceIDs.contains(id), let instance = device(id) else { return }
         do {
             try requireClosedPlayer(instance)
+            let artifacts = try instanceArtifactsDirectory(id)
             try runtime.reset(instance: instance)
             try store.delete(id); devices = try store.load()
+            if FileManager.default.fileExists(atPath: artifacts.path) {
+                try FileManager.default.removeItem(at: artifacts)
+            }
             if selectedID == id { selectedID = devices.first?.id }
             phases[id] = nil; observations[id] = nil; bridges[id] = nil
             log(id, "Deleted \(instance.name)")
@@ -3526,29 +3625,39 @@ final class AppModel: ObservableObject {
     }
 
     func confirmDelete(_ id: UUID) {
-        guard let instance = device(id), !phase(id).isActive else { return }
-        let alert = NSAlert()
-        alert.messageText = "Delete \(instance.name)?"
-        alert.informativeText = "This permanently deletes this device's Android data and settings."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Delete Device"); alert.addButton(withTitle: "Cancel")
-        alert.buttons.first?.hasDestructiveAction = true
-        if alert.runModal() == .alertFirstButtonReturn { delete(id) }
+        confirmDelete(ids: [id])
+    }
+
+    func confirmDelete(ids: [UUID]) {
+        let ids = Array(Set(ids)).sorted { $0.uuidString < $1.uuidString }
+        guard !ids.isEmpty,
+              ids.allSatisfy({ device($0) != nil && !phase($0).isActive && !cloningDeviceIDs.contains($0) }) else { return }
+        let title = ids.count == 1 ? "Delete \(device(ids[0])!.name)?" : "Delete \(ids.count) devices?"
+        destructiveRequest = DeviceDestructiveRequest(action: .delete, deviceIDs: ids, title: title)
     }
 
     func confirmReset(_ id: UUID) {
-        guard let instance = device(id), !phase(id).isActive else { return }
-        let alert = NSAlert()
-        alert.messageText = "Reset \(instance.name)?"
-        alert.informativeText = "Installed apps and Android user data will be erased. Your device profile is preserved."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Reset Android Data"); alert.addButton(withTitle: "Cancel")
-        alert.buttons.first?.hasDestructiveAction = true
-        if alert.runModal() == .alertFirstButtonReturn { reset(id) }
+        guard let instance = device(id), !phase(id).isActive, !cloningDeviceIDs.contains(id) else { return }
+        destructiveRequest = DeviceDestructiveRequest(action: .reset, deviceIDs: [id], title: "Reset \(instance.name)?")
+    }
+
+    func performDestructiveRequest(_ request: DeviceDestructiveRequest) {
+        destructiveRequest = nil
+        do {
+            for id in request.deviceIDs {
+                guard let instance = device(id), !phase(id).isActive, !cloningDeviceIDs.contains(id) else {
+                    throw OrbitError.message("Stop the selected devices and wait for cloning to finish first.")
+                }
+                try requireClosedPlayer(instance)
+            }
+            for id in request.deviceIDs {
+                switch request.action { case .delete: delete(id); case .reset: reset(id) }
+            }
+        } catch { self.error = error.localizedDescription }
     }
 
     func reset(_ id: UUID) {
-        guard !phase(id).isActive, let instance = device(id) else { return }
+        guard !phase(id).isActive, !cloningDeviceIDs.contains(id), let instance = device(id) else { return }
         do {
             try requireClosedPlayer(instance)
             try runtime.reset(instance: instance)
@@ -3565,7 +3674,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func instanceArtifactsDirectory(_ id: UUID) throws -> URL {
+        let root = store.baseURL.resolvingSymlinksInPath()
+            .appendingPathComponent("Instances", isDirectory: true)
+        guard root.resolvingSymlinksInPath().standardizedFileURL == root.standardizedFileURL else {
+            throw OrbitError.message("The instance app folder points outside its expected location. No device data was deleted.")
+        }
+        return root.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+    }
+
     func start(_ id: UUID) {
+        guard !cloningDeviceIDs.contains(id) else {
+            error = "Wait for cloning to finish before starting this device."
+            return
+        }
         guard role.isManager else {
             startInstanceExplicitly(id)
             return

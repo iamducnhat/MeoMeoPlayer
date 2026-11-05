@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Iterator
@@ -147,6 +148,22 @@ PLACEHOLDER_WORDS = {
     "value",
 }
 
+PUBLIC_EXPORT_PRIVATE_PREFIXES = (
+    "Documentation/PrivateRecovery/",
+    "research/mumu-inspection/",
+    "research/papers/",
+    "QA/",
+    "qa/",
+)
+PUBLIC_EXPORT_PRIVATE_EXACT_PATHS = {
+    "Documentation/WorkQueue.md",
+}
+DATED_QA_NAME = re.compile(
+    r"(?:qa(?=[-_.]|$)|(?:^|[-_])(?:receipt|source-freeze)(?:[-_.]|$))",
+    re.IGNORECASE,
+)
+DATE_TOKEN = re.compile(r"(?:19|20)\d{6}")
+
 
 def relative_path(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
@@ -206,6 +223,34 @@ def iter_files(root: Path) -> Iterator[tuple[Path, str]]:
                 # candidate set.
                 continue
             yield path, rel
+
+
+def tracked_paths(root: Path) -> list[str]:
+    """Return repository-relative paths from the Git index, without reading history."""
+
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    return sorted(os.fsdecode(item) for item in result.stdout.split(b"\0") if item)
+
+
+def public_export_exclusion(relative: str) -> str | None:
+    if relative in PUBLIC_EXPORT_PRIVATE_EXACT_PATHS:
+        return "private-backlog"
+    if any(relative == prefix.rstrip("/") or relative.startswith(prefix) for prefix in PUBLIC_EXPORT_PRIVATE_PREFIXES):
+        return "private-or-third-party-research-data"
+    parts = Path(relative).parts
+    if parts and parts[0] == "Documentation":
+        name = Path(relative).name
+        if DATED_QA_NAME.search(name) and DATE_TOKEN.search(name):
+            return "dated-operational-evidence"
+    generated, reason = is_generated(relative, Path(relative))
+    if generated:
+        return reason or "generated-or-local-data"
+    return None
 
 
 def contains_binary(data: bytes) -> bool:
@@ -275,12 +320,15 @@ def classify_file(path: Path, relative: str) -> dict[str, object] | None:
     return None
 
 
-def scan(root: Path) -> dict[str, object]:
+def scan(root: Path, *, tracked_only: bool = False) -> dict[str, object]:
     scanned = 0
     blocked: list[dict[str, object]] = []
     secrets: list[dict[str, object]] = []
     path_leaks: list[dict[str, object]] = []
     review_assignments: list[dict[str, object]] = []
+    excluded_tracked: list[dict[str, str]] = []
+    missing_tracked: list[dict[str, str]] = []
+    symlink_tracked: list[dict[str, str]] = []
     license_hints = {"spdx_header_files": 0, "license_files": []}
     excluded = {
         "generated_or_external_trees": [
@@ -306,7 +354,25 @@ def scan(root: Path) -> dict[str, object]:
         ]
     }
 
-    for path, relative in iter_files(root):
+    if tracked_only:
+        candidates: list[tuple[Path, str]] = []
+        for relative in tracked_paths(root):
+            path = root / relative
+            exclusion_reason = public_export_exclusion(relative)
+            if exclusion_reason:
+                excluded_tracked.append({"path": relative, "reason": exclusion_reason})
+                continue
+            if path.is_symlink():
+                symlink_tracked.append({"path": relative, "reason": "tracked-symlink-not-followed"})
+                continue
+            if not path.is_file():
+                missing_tracked.append({"path": relative, "reason": "tracked-file-missing-from-working-tree"})
+                continue
+            candidates.append((path, relative))
+    else:
+        candidates = list(iter_files(root))
+
+    for path, relative in candidates:
         scanned += 1
         if path.name.lower().startswith("license") or path.name.lower().startswith("notice"):
             license_hints["license_files"].append(relative)
@@ -343,9 +409,11 @@ def scan(root: Path) -> dict[str, object]:
     for collection in (blocked, secrets, path_leaks, review_assignments):
         collection.sort(key=lambda item: (str(item.get("path")), int(item.get("line", 0)), str(item.get("rule"))))
     license_hints["license_files"] = sorted(set(license_hints["license_files"]))
-    return {
+    security_status = "pass" if not blocked and not secrets else "fail"
+    report: dict[str, object] = {
         "schema": "meomeoplayer.public-repo-audit.v1",
         "root": str(root),
+        "scope": "tracked-working-tree-paths" if tracked_only else "working-tree-source-candidates",
         "scanned_files": scanned,
         "excluded": excluded,
         "blocked_artifacts": blocked,
@@ -353,13 +421,30 @@ def scan(root: Path) -> dict[str, object]:
         "absolute_path_warnings": path_leaks,
         "credential_assignment_reviews": review_assignments,
         "license_hints": license_hints,
-        "status": "pass" if not blocked and not secrets else "fail",
+        "security_status": security_status,
+        "status": "review_required" if tracked_only else security_status,
     }
+    if tracked_only:
+        for collection in (excluded_tracked, missing_tracked, symlink_tracked):
+            collection.sort(key=lambda item: (item["path"], item["reason"]))
+        report.update({
+            "public_release_ready": False,
+            "public_release_ready_reason": "This audit does not determine license coverage, ownership, upstream notice completeness, binary rights, or history cleanliness.",
+            "excluded_tracked_paths": excluded_tracked,
+            "missing_tracked_paths": missing_tracked,
+            "tracked_symlinks_not_scanned": symlink_tracked,
+        })
+    return report
 
 
 def print_summary(report: dict[str, object]) -> None:
     print(f"status: {report['status']}")
     print(f"scanned files: {report['scanned_files']}")
+    if report["scope"] == "tracked-working-tree-paths":
+        print("public release ready: no; human and rights review is still required")
+        print(f"excluded private or generated tracked paths: {len(report['excluded_tracked_paths'])}")
+        print(f"tracked symlinks not scanned: {len(report['tracked_symlinks_not_scanned'])}")
+        print(f"tracked files missing from working tree: {len(report['missing_tracked_paths'])}")
     for key, label in (
         ("blocked_artifacts", "blocked artifacts"),
         ("high_confidence_secret_matches", "high-confidence secret matches"),
@@ -381,17 +466,21 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository root (default: current directory)")
     parser.add_argument("--json", action="store_true", dest="as_json", help="emit the full machine-readable report")
+    parser.add_argument("--tracked-only", action="store_true", help="scan current working-tree contents at paths returned by git ls-files -z; exclude private operational paths and always require human review")
     parser.add_argument("--strict", action="store_true", help="return non-zero for blocked artifacts or high-confidence secrets")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if not root.is_dir():
         parser.error(f"repository root is not a directory: {root}")
-    report = scan(root)
+    try:
+        report = scan(root, tracked_only=args.tracked_only)
+    except subprocess.CalledProcessError as error:
+        parser.error(f"could not enumerate tracked paths: {error.stderr.decode(errors='replace').strip()}")
     if args.as_json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print_summary(report)
-    return 1 if args.strict and report["status"] != "pass" else 0
+    return 1 if args.strict and report["security_status"] != "pass" else 0
 
 
 if __name__ == "__main__":

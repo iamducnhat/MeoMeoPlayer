@@ -7,8 +7,10 @@ different things; the report keeps those results separate.
 
 ## Choose a binding
 
-The historical b629 profile uses its immutable image-membership receipt. Keep
-that receipt unchanged when testing a newer build.
+The historical b629 profile requires its immutable image-membership receipt.
+That receipt is held in the private QA archive and is not included in the source
+checkout. Supply it explicitly with `--membership` when reproducing that
+historical plan, and keep it unchanged when testing a newer build.
 
 For a current guest, use the `runtime_app_binding` profile. Its receipt binds:
 

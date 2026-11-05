@@ -10,6 +10,7 @@ ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT"
 
 python3 "$ROOT/Scripts/check-macos-ui-policy.py"
+python3 "$ROOT/Scripts/check-host-icon-references.py"
 
 CONFIGURATION="release"
 CLEAN=0
@@ -388,6 +389,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 "$INSTALL" -m 0755 "$EXECUTABLE" "$APP/Contents/MacOS/$PRODUCT_NAME"
 "$INSTALL" -m 0755 "$RUNTIME_CLI_EXECUTABLE" "$RUNTIME_CLI_BUNDLE"
 "$INSTALL" -m 0644 "$ROOT/Packaging/Info.plist" "$APP/Contents/Info.plist"
+"$INSTALL" -m 0644 "$ROOT/LICENSE" "$APP/Contents/Resources/MeoMeoPlayer-LICENSE.txt"
+"$INSTALL" -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
 if [[ "$("$PLUTIL" -extract LSMinimumSystemVersion raw -o - "$APP/Contents/Info.plist")" != "27.0" ]]; then
     echo "build-app.sh: packaged minimum macOS version must be 27.0" >&2
     exit 1
@@ -748,7 +751,9 @@ fi
 
 GIT_REVISION="unknown"
 if GIT_REVISION="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null)"; then
-    :
+    if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" ]]; then
+        GIT_REVISION="${GIT_REVISION}-dirty"
+    fi
 else
     GIT_REVISION="unknown"
 fi
@@ -758,6 +763,8 @@ cat > "$APP/Contents/Resources/MeoMeoPlayerBuildInfo.json" <<EOF
   "product": "MeoMeoPlayer",
   "configuration": "$CONFIGURATION",
   "bundle_identifier": "dev.meomeoplayer.emulator",
+  "original_code_license": "MIT",
+  "project_license_resource_path": "Contents/Resources/MeoMeoPlayer-LICENSE.txt",
   "git_revision": "$GIT_REVISION",
   "built_at_utc": "$BUILD_TIMESTAMP",
   "swiftpm_bin_path": "$BIN_DIR",

@@ -225,9 +225,43 @@ class RuntimeAppBindingTests(unittest.TestCase):
         self.assertNotIn("source_image_sha256", release)
         self.assertNotIn("membership_file", release)
 
-    def test_legacy_b629_profile_remains_unchanged_and_is_not_runtime_binding(self) -> None:
+    def test_explicit_legacy_membership_profile_is_not_runtime_binding(self) -> None:
         planner = load_module(PLANNER, "legacy_planner")
-        plan = planner.build_plan(ROOT)
+        with tempfile.TemporaryDirectory() as temporary:
+            apps = []
+            for package, version_name, version_code, digest_char in (
+                ("dev.meomeoplayer.home", "0.9.4", 2026102208, "a"),
+                ("dev.meomeoplayer.root", "0.5.8", 2026102207, "b"),
+            ):
+                apps.append(
+                    {
+                        "expected_package": package,
+                        "expected_version_name": version_name,
+                        "expected_version_code": version_code,
+                        "aapt_dump_badging": {
+                            "package": package,
+                            "version_name": version_name,
+                            "version_code": version_code,
+                        },
+                        "sha256": digest_char * 64,
+                        "path_in_image": (
+                            f"system/app/{package.rsplit('.', 1)[-1]}/"
+                            f"{package.rsplit('.', 1)[-1]}.apk"
+                        ),
+                    }
+                )
+            receipt = {
+                "test_fixture": "synthetic membership; not evidence about a shipped image",
+                "schema": planner.EXPECTED_MEMBERSHIP_SCHEMA,
+                "all_sha256_match": True,
+                "all_zip_valid": True,
+                "all_actual_identity_matches": True,
+                "source_image_sha256_from_receipt": "c" * 64,
+                "apps": apps,
+            }
+            path = Path(temporary) / "synthetic-image-membership.json"
+            path.write_text(json.dumps(receipt), encoding="utf-8")
+            plan = planner.build_plan(ROOT, membership_path=path)
         self.assertEqual(plan["release"]["binding_kind"], "image_membership")
         self.assertEqual(plan["release"]["release_label"], "b629 / Home094 / Root058")
         self.assertEqual(plan["release"]["binding_schema"], planner.EXPECTED_MEMBERSHIP_SCHEMA)

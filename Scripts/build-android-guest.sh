@@ -2738,6 +2738,10 @@ if [[ -n "$GMS_BUNDLE" ]]; then
     GMS_REPORT="${STAGED_GMS_DIR}/meomeoplayer-gms-provenance.json"
 fi
 
+# Goldfish reads this knob while BoardConfigCommon.mk expands the filesystem
+# assignments. Export it before lunch, rather than relying on product-file
+# parsing order. Its fstab already contains EROFS/ext4 first-stage alternatives.
+export EMULATOR_RO_PARTITION_FS=erofs
 log "loading AOSP environment and selecting meomeo_arm64 userdebug"
 # AOSP creates this file only inside the pinned checkout; shellcheck cannot
 # resolve it from the project workspace.
@@ -2748,6 +2752,19 @@ fi
 if ! aosp_with_nounset_disabled lunch meomeo_arm64 aosp_current userdebug; then
     die "AOSP lunch failed for meomeo_arm64 aosp_current userdebug"
 fi
+
+# An accepted source edit is not proof that Kati selected the intended image
+# format. Refuse an ext4 fallback before spending time on the image build.
+for filesystem_variable in \
+    BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE \
+    BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE \
+    BOARD_SYSTEM_EXTIMAGE_FILE_SYSTEM_TYPE \
+    BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE; do
+    filesystem_value="$(aosp_with_nounset_disabled get_build_var "$filesystem_variable")" \
+        || die "could not read ${filesystem_variable}"
+    [[ "$filesystem_value" == erofs ]] \
+        || die "${filesystem_variable} must be erofs, observed ${filesystem_value}"
+done
 
 if [[ -n "$GMS_BUNDLE" ]]; then
     # A clean AOSP checkout has no out/host validation tools yet. Build the
@@ -2846,6 +2863,16 @@ PRODUCT_OUT="$(normalize_product_out "$PRODUCT_OUT_RAW" "$AOSP_ROOT" "$TARGET_DE
 
 run_sepolicy_neverallows
 
+# Reuse compiled objects, but rebuild the installed product trees. AOSP's
+# incremental removed-file sweep can leave symlinks under an overridden app
+# (for example DeviceAsWebcam/lib/arm64) after its APK and JNI target disappear.
+# Those stale entries must not enter a filesystem image or distribution audit.
+# This checkout contains factory build outputs, never a running user's AVD.
+log "cleaning installed product outputs while retaining compiled build objects"
+if ! aosp_with_nounset_disabled m installclean; then
+    die "AOSP installed-product cleanup failed"
+fi
+
 # `droid` is the official aggregate target: it requests the product's system,
 # vendor, product, userdata, ramdisk, boot and verified-boot outputs together.
 # `emu_img_zip` is the pinned goldfish packaging rule. It emits the canonical
@@ -2865,6 +2892,23 @@ log "building ${TARGET_PRODUCT}/${TARGET_DEVICE} with ${JOBS} jobs"
 if ! aosp_with_nounset_disabled m -j"$JOBS" "${BUILD_GOALS[@]}"; then
     die "AOSP guest build failed"
 fi
+
+# Bind the completed image metadata too: a stale or ignored board setting must
+# not be reported as a compressed guest just because the source requested it.
+python3 - "${PRODUCT_OUT}/misc_info.txt" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+if path.is_symlink() or not path.is_file():
+    raise SystemExit("Missing regular image filesystem metadata")
+values = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+for partition in ("system", "product", "system_ext", "vendor"):
+    key = partition + "_fs_type"
+    if values.get(key) != "erofs":
+        raise SystemExit(f"Built {key} must be erofs, observed {values.get(key)!r}")
+print("Built read-only filesystem metadata: EROFS for system/product/system_ext/vendor")
+PY
 
 [[ -d "$PRODUCT_OUT" ]] || die "build returned without creating product output directory: ${PRODUCT_OUT}"
 
@@ -3687,6 +3731,8 @@ APP_RESOURCE_PROOF_SHA256="$(sha256sum "$APP_RESOURCE_PROOF" | awk '{print $1}')
     printf 'product_out_aosp=%s\n' "$PRODUCT_OUT_RAW"
     printf 'product_out=%s\n' "$PRODUCT_OUT"
     printf 'lunch=meomeo_arm64 aosp_current userdebug\n'
+    printf 'readonly_partition_filesystem=erofs\n'
+    printf 'readonly_partition_filesystem_metadata_verified=true\n'
     printf 'selinux_neverallow_module=//system/sepolicy:sepolicy_neverallows\n'
     printf 'selinux_policy_module=//system/sepolicy:selinux_policy\n'
     printf 'selinux_policy_status=PASSED\n'

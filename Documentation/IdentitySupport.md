@@ -98,7 +98,7 @@ The observed boot was fenced to epoch
 is:
 
 ```text
-/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/QA/host056-gpu0042-022-battery-20261025/host057-serial-geometry-runtime-20261025/
+<private-qa-root>/host056-gpu0042-022-battery-20261025/host057-serial-geometry-runtime-20261025/
 ```
 
 It contains the session metadata and `runtime/emulator.log` used for the

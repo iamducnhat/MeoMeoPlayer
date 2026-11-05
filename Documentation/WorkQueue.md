@@ -2,12 +2,66 @@
 
 This queue records requested work. A queued item is not implemented or verified.
 
-## MuMu gap implementation — current status, 31 October 2026
+## Compact Android and instance management — 6 November 2026
+
+The current work is tracked in [StorageFootprint.md](StorageFootprint.md),
+[AndroidLightweightAudit-20261105.md](AndroidLightweightAudit-20261105.md),
+[InstanceManagement.md](InstanceManagement.md), and
+[HostLibraryDesign.md](HostLibraryDesign.md). The records below this section
+are historical checkpoints.
+
+- The compact AOSP and separate private Google builds completed on Azure.
+  Both immutable exports were downloaded and hash-verified. The AOSP-only
+  distribution audit passed. The Google image remains local and is excluded
+  from release inputs. The owned builder was deallocated after transfer.
+- Four raw read-only partitions fell from 1,591,672,832 to 1,012,319,232 bytes.
+  The compact five-partition payload totals 973.161 MiB. Shared engine,
+  partition-container overhead, factory userdata and per-instance data remain
+  separate accounting boundaries.
+- The compact AOSP image cold-booted on the Mac with 2 CPUs, 2048 MB RAM,
+  1280×720 at DPI 240, Quick Boot off, and ANGLE Metal on Apple M3 Pro.
+  The system-as-root mapping and vendor/product/system_ext mounts are EROFS.
+  Cross-UID Allow once root consent, Browser web content and Files passed.
+  A separate exact-package AOSP smoke completed 900 seconds / 180 samples,
+  exit 0, UID 0, ANGLE Metal and no new target ANR. It passed five automated
+  DPI/font probes; actual 1280×720 at DPI 640/font 200% still has Home, Root and
+  QS visual failures. Notification permission/posting passed but no visible
+  notification card was observed through the tested shade routes. These
+  remain open UI defects. Compact-image cold restart is being checked.
+- The local compact Google package passed cross-UID root and a subsequent
+  Store unauthenticated landing in the same boot/session. Its separate
+  900-second native lifecycle check is in progress. This is not Play Integrity,
+  account-login or migration acceptance. The installed Google package is intact.
+- Notification follow-up: at the normal 1280×720 / DPI 240 profile, the QS
+  dump reports min=max=height=672, outer shade fully expanded, `mQsExpanded`
+  true but QS fraction zero. The finite-QS zero-range promotion is a concrete
+  source/runtime lead for the notification route failure; it is not yet a
+  demonstrated fix or proof that the card is only occluded. Preserve these
+  dumps before changing the height/expansion contract.
+- Actual stopped-device cloning passed run
+  `9de2768e-73fd-4a77-987c-a4b0c2913efb` in 143.161 seconds, including copied
+  test APK, Settings and marker data, independent clone writes and source
+  preservation. All four stops used the runtime's bounded durability barrier,
+  with no test-side flush. The headless test does not prove visible GPU
+  presentation or account/session compatibility for all apps.
+- New profiles disable Quick Boot; existing saved preferences are retained.
+  Verified shutdown receipts and the engine's persistent `version_num.cache`
+  prevent unsafe clone publication and accidental writable-overlay resets.
+- The Sketch-based native SwiftUI library has actual normal, search-empty,
+  rename-empty and narrow-window captures. A real grid keyboard-focus defect
+  was fixed with SwiftUI editing focus and retested successfully: pointer
+  selection, arrows, Shift range, Command-A and Space toggle. Native toolbar
+  search and overflow were observed at the minimum-width tiled window.
+- Original project code uses MIT, MeoMeoPlayer is free, and the repository stays
+  private. Five README languages were reviewed with Humanizer. Public source
+  export and full VoiceOver/Full Keyboard Access acceptance are not claimed.
+
+## MuMu gap implementation — historical status, 31 October 2026
 
 The owner requested implementation against the existing MuMu reverse-engineering
 reports. The current per-gap source and runtime status is recorded in
-[MuMu-Gap-Closure.md](MuMu-Gap-Closure.md). This section is the current status;
-the older queue entries below retain historical measurements.
+[MuMu-Gap-Closure.md](MuMu-Gap-Closure.md). This section retains the October checkpoint;
+the current compact-image work is recorded above.
 
 Latest checkpoint (31 October, 20:08 UTC / 1 November locally): storage
 cleanup is complete. The last reread after retiring the stopped disposable
@@ -274,8 +328,10 @@ That release's visual acceptance remains partial: Quick Settings clips at
 1600×900, DPI 640 and font scale 2.0. The actual settled screenshots retain
 this failure. The later MuMu-inspired repair work must use a fresh source
 freeze/build and new screenshots; the alpha.2 result cannot establish the new
-source's acceptance. See the complete
-[release and cleanup record](PrivateRecovery/2026-10-30-AOSP-Release-and-Cleanup.md).
+source's acceptance. The release and cleanup record is retained in the
+separate private QA archive (SHA-256
+`76c87feeccaf69c05439316e83b920e81fdf0b4cb4e751dd27626bcb935adb84`) and is
+not part of this source checkout.
 
 ## GPU0046 Vinhomes Resident stall — 30 October 2026
 
@@ -1870,9 +1926,11 @@ Do not stop it or install a candidate over it to complete a diagnostic gate.
   34 tests, including a 1536 MB AVD fixture and both lower/upper error bounds.
   This is a source/test result; a packaged runtime rollout is separate.
 - Physical byte-range inspection of the complete b629 system image verified
-  the baked, platform-signed Home 0.9.4 and Root 0.5.8 APKs. See
-  `PrivateRecovery/AndroidImageMembership-20261022.json`. This proves those APK
-  memberships, not an image-wide package inventory or a Play Integrity verdict.
+  the baked, platform-signed Home 0.9.4 and Root 0.5.8 APKs. The corresponding
+  image-membership receipt is retained in the separate private QA archive
+  (SHA-256 `2bbe49478895e679e94f59c94c140bfdec96fa151e0abf458728241544cdbdda`),
+  not in this source checkout. This proves those APK memberships, not an
+  image-wide package inventory or a Play Integrity verdict.
 
 Still required: a real blur repair; all eight strict native blur cases;
 normal-blur SystemUI visual acceptance; at least 900 seconds of stable visible

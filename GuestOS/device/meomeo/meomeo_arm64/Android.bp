@@ -43,7 +43,8 @@ android_app {
 // AOSP product inheritance is represented by @inherit nodes until the final
 // product-installed-modules pass. This non-installable manifest-only module
 // is selected by the gaming product and uses that final pass's standard
-// `overrides` mechanism to remove only the eight reviewed optional user apps.
+// `overrides` mechanism to remove reviewed non-core user-facing apps. This
+// build-only list does not change the separate eight-package runtime profile.
 // It has no package or runtime provider and emits no APK into the image.
 android_app {
     name: "MeoMeoLightweightOptionalAppOverrides",
@@ -56,6 +57,12 @@ android_app {
         "Gallery2",
         "Email",
         "Music",
+        "EasterEgg",
+        "PhotoTable",
+        "DeviceAsWebcam",
+        "LiveWallpapersPicker",
+        "DeviceDiagnostics",
+        "Traceur",
     ],
     installable: false,
     product_specific: true,

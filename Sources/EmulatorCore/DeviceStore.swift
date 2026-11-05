@@ -28,7 +28,9 @@ public enum DeviceStoreError: Error, LocalizedError, Equatable, Sendable {
     case writeFailed(path: String, reason: String)
     case corruptFile(path: String, preservedPath: String, reason: String)
     case duplicateDeviceID(UUID)
+    case duplicateDeviceName(String)
     case deviceNotFound(UUID)
+    case cloneSourceChanged(UUID)
     case deleteFailed(path: String, reason: String)
 
     public var errorDescription: String? {
@@ -43,8 +45,12 @@ public enum DeviceStoreError: Error, LocalizedError, Equatable, Sendable {
             return "MeoMeoPlayer device store is corrupt at \(path). The original was preserved at \(preservedPath): \(reason)"
         case let .duplicateDeviceID(id):
             return "The device list contains duplicate ID \(id.uuidString)."
+        case let .duplicateDeviceName(name):
+            return "A device named \(name) already exists. Choose a different name for the clone."
         case let .deviceNotFound(id):
             return "No device with ID \(id.uuidString) exists in the MeoMeoPlayer store."
+        case let .cloneSourceChanged(id):
+            return "Device \(id.uuidString) changed while it was being cloned. No clone was added. Try again."
         case let .deleteFailed(path, reason):
             return "Could not delete MeoMeoPlayer device data at \(path): \(reason)"
         }
@@ -187,6 +193,71 @@ public struct DeviceStore {
             try validateUniqueIDs(devices)
             try saveUnlocked(devices)
             return devices[index]
+        }
+    }
+
+    /// Captures the canonical device record and creates clone metadata without
+    /// publishing it. The expensive AVD disk copy is performed by the
+    /// platform layer after this short catalog read, so unrelated library
+    /// edits remain available while a large guest is copied.
+    public func stoppedCloneSnapshot(
+        sourceID: UUID,
+        name: String
+    ) throws -> (source: DeviceInstance, clone: DeviceInstance) {
+        try withStoreLock {
+            let devices = try load()
+            guard let source = devices.first(where: { $0.id == sourceID }) else {
+                throw DeviceStoreError.deviceNotFound(sourceID)
+            }
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty else {
+                throw DeviceStoreError.writeFailed(path: storeURL.path, reason: "A clone name cannot be empty.")
+            }
+            guard !devices.contains(where: { $0.name.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame }) else {
+                throw DeviceStoreError.duplicateDeviceName(trimmedName)
+            }
+
+            var clone = source
+            clone.id = UUID()
+            clone.name = trimmedName
+            clone.createdAt = Date()
+            clone.lastOpenedAt = nil
+            clone.isFavorite = false
+            clone.avdName = Self.generatedAVDName(for: clone.id)
+            // Keep the saved device identity with the copied Android userdata.
+            // The emulator assigns the clone a new host UUID and AVD path;
+            // guest-visible identity continues from the copied data.
+            return (source, clone)
+        }
+    }
+
+    /// Publishes a prepared clone in a short catalog transaction. The source
+    /// record must still match the snapshot taken before the disk copy, which
+    /// prevents a concurrent rename/configuration edit or deletion from
+    /// producing a clone whose host settings disagree with its guest data.
+    @discardableResult
+    public func publishStoppedClone(
+        _ clone: DeviceInstance,
+        source expectedSource: DeviceInstance
+    ) throws -> DeviceInstance {
+        try withStoreLock {
+            var devices = try load()
+            guard let source = devices.first(where: { $0.id == expectedSource.id }), source == expectedSource else {
+                throw DeviceStoreError.cloneSourceChanged(expectedSource.id)
+            }
+            guard !devices.contains(where: { $0.id == clone.id }) else {
+                throw DeviceStoreError.duplicateDeviceID(clone.id)
+            }
+            guard !devices.contains(where: { $0.name.localizedCaseInsensitiveCompare(clone.name) == .orderedSame }) else {
+                throw DeviceStoreError.duplicateDeviceName(clone.name)
+            }
+            guard clone.avdName == Self.generatedAVDName(for: clone.id) else {
+                throw DeviceStoreError.writeFailed(path: storeURL.path, reason: "The clone AVD name does not match its new device identity.")
+            }
+            devices.append(clone)
+            try validateUniqueIDs(devices)
+            try saveUnlocked(devices)
+            return clone
         }
     }
 
@@ -425,5 +496,9 @@ public struct DeviceStore {
             suffix += 1
         }
         return candidate
+    }
+
+    private static func generatedAVDName(for id: UUID) -> String {
+        "orbit_" + id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     }
 }

@@ -144,13 +144,13 @@ and hashed. The helper validates the file itself and records its SHA-256 in
 offline capture. `--preflight-only` may validate package inputs without this
 file because it does not boot a guest; every booting clone run requires it.
 
-The prepared external capture helper is
-`/Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/capture-primary-gms-baseline.py`.
-It requires an explicit private ADB port, serial, and output JSON path. For
-example, after confirming the live D53 endpoint and before shutting it down:
+The capture helper is an external QA tool and is not included in this source
+checkout. Set `MEOMEO_CAPTURE_HELPER` to its local path. It requires an explicit
+private ADB port, serial, and output JSON path. For example, after confirming
+the live D53 endpoint and before shutting it down:
 
 ```sh
-python3 /Users/nguyenducnhat/Library/Developer/MeoMeoPlayer/Android16Expressive/20261021/capture-primary-gms-baseline.py \
+python3 "$MEOMEO_CAPTURE_HELPER" \
   --adb "$PRIVATE_ADB" \
   --apksigner "$APKSIGNER" \
   --port 5040 \

@@ -27,15 +27,15 @@ MeoMeoPlayer 是一款面向 Apple Silicon Mac 的 Android 16 ARM64 模拟器，
 | 类别 | MeoMeoPlayer | MuMuPlayer for Mac | BlueStacks Air |
 | --- | --- | --- | --- |
 | 平台 | Apple Silicon，macOS 27+ | Apple Silicon | Apple Silicon |
-| 多设备 | 设备和数据相互独立 | 支持实例管理和克隆 | 支持实例管理和克隆 |
+| 多设备 | 支持实例管理，以及包含应用和数据的已停止设备克隆 | 支持实例管理和克隆 | 支持实例管理和克隆 |
 | 键盘和鼠标 | 编辑器和独立配置文件；部分高级控制仍在测试 | 自定义映射和游戏方案 | 预设和自定义控制 |
 | CPU、RAM、分辨率、DPI | 每台设备单独设置 | 支持 | 支持 |
 | 下载包是否包含 Google Play | 不包含，发行镜像基于 AOSP | 包含 | 包含 |
-| 价格 | 尚未公布商业定价 | 7 天试用后订阅；购买时显示价格 | 免费 |
+| 价格 | 免费 | 7 天试用后订阅；购买时显示价格 | 免费 |
 
 供应商信息核对日期：2026 年 11 月 4 日：[MuMu for Mac](https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html)、[MuMu 设置和多开实例](https://www.mumuplayer.com/help/mac/multi-instance.html)、[MuMu 按键映射](https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html)、[MuMu 会员](https://www.mumuplayer.com/help/mac/free-trial-and-membership.html)、[BlueStacks Air](https://www.bluestacks.com/mac)、[BlueStacks Air 多开实例](https://support.bluestacks.com/hc/en-us/articles/34711762593037-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-Air)、[BlueStacks Air 上的 Google Play](https://www.bluestacks.com/blog/bluestacks-exclusives/bsair-reddit-discussions-about-android-on-mac-en.html)。
 
-MeoMeoPlayer 尚未公布价目表、Pro 版本或订阅方案。代码仓库为私有。第三方组件的许可条款见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+MeoMeoPlayer 免费使用。项目原创代码采用 [MIT 许可证](LICENSE)。GitHub 仓库仍为私有，因此目前无法公开访问源代码。第三方组件的许可条款见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 实测性能
 
@@ -50,8 +50,6 @@ MeoMeoPlayer 尚未公布价目表、Pro 版本或订阅方案。代码仓库为
 | 使用 GPU0046 运行 Vinhomes Resident | 约 20 分钟，重新启动 4 次；修复涉及的图形故障未再次出现。测试在登录界面停止 |
 
 常规显示路径使用 MMAP，并由 CPU 复制像素。IOSurface 仍处于实验阶段。目前没有经验证的游戏 240 FPS、接近原生的延迟，或总 RAM 使用量低于其他模拟器的结果。
-
-报告：[GPU0045](Documentation/GPU0045-20261026-QA.md)、[GPU0046](Documentation/GPU0046-Vinhomes-Resident-QA.md)、[Android V27 结果](Documentation/WorkQueue.md)。
 
 ## 安装和使用
 
@@ -69,7 +67,7 @@ MeoMeoPlayer 尚未公布价目表、Pro 版本或订阅方案。代码仓库为
 - DPI 640 时，通知图标区域（notification shelf）可能与 Quick Settings 底部区域重叠。更改密度后，部分 Recent Apps 缩略图仍会留下错位条带。
 - 窗口缩放响应、输入延迟、游戏手柄和 IME 仍需在真实硬件上进一步测试。应用兼容性取决于具体应用和镜像。
 
-[工作队列](Documentation/WorkQueue.md)记录了问题和测试结果。[macOS UI 贡献指南](Documentation/macOS-27-UI-Guidelines.md)规定了主机端改动的要求。[Android 发行说明](Documentation/Releases/Android-Distribution.md)介绍 Android 发行版及其源代码材料。
+[macOS UI 贡献指南](Documentation/macOS-27-UI-Guidelines.md)规定了主机端改动的要求。[Android 发行说明](Documentation/Releases/Android-Distribution.md)介绍 Android 发行版及其源代码材料。
 
 ## README 翻译
 

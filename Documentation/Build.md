@@ -164,13 +164,11 @@ The output is:
 The executable remains at the SwiftPM `.build` bin path as well. The app
 bundle is a local development artifact; it is not a distribution package.
 
-Build and QA receipts under the private checkout, including records in
-`Documentation/PrivateRecovery/`, are operational evidence rather than build
-inputs. They can contain local package membership, image, SDK, and machine
-paths, so they are intentionally retained only for the private engineering
-record. They are not a portable public-release artifact; a future public
-staging review must exclude or sanitize them without treating their historical
-runtime claims as a reproducibility guarantee.
+The five private-recovery receipts are operational evidence, not build inputs.
+They were moved to a separate QA archive and removed from the current source
+tree because they contain local package, image, SDK, and machine context.
+Other tracked engineering receipts still require an explicit source-export
+review. No historical runtime claim is a reproducibility guarantee.
 
 ## Managed Android runtime boundary
 

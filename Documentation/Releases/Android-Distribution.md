@@ -43,9 +43,10 @@ keys, cloud credentials, and proprietary inspection captures. A factory-empty
 userdata seed produced by the selected AOSP build is distinct from a running
 instance's userdata; its origin and empty state must be checked explicitly.
 
-The repository remains private. No repository-wide open-source license is
-selected by the distribution work. The owner's publication authorization does
-not change upstream license terms or the public-readiness gates in
+The repository remains private. Original MeoMeoPlayer code is licensed under
+[MIT](../../LICENSE); the Android image and its third-party components retain
+their own licenses. The owner's publication authorization does not change
+upstream terms or the public-readiness gates in
 [`OpenSource.md`](../OpenSource.md).
 
 ## Acceptance and recovery

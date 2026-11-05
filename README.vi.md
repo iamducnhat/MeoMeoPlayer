@@ -27,15 +27,15 @@ Key mapping và macro đã có trong ứng dụng. Chưa có kiểm tra đầy �
 | Hạng mục | MeoMeoPlayer | MuMuPlayer for Mac | BlueStacks Air |
 | --- | --- | --- | --- |
 | Nền tảng | Apple Silicon, macOS 27+ | Apple Silicon | Apple Silicon |
-| Nhiều máy ảo | Máy và dữ liệu độc lập | Có quản lý và clone máy | Có quản lý và clone máy |
+| Nhiều máy Android | Quản lý máy và clone máy đã dừng, kèm app và dữ liệu | Có quản lý và clone máy | Có quản lý và clone máy |
 | Bàn phím và chuột | Editor và profile riêng; một số control nâng cao còn đang kiểm tra | Mapping tùy chỉnh và scheme cho game | Control có sẵn và tùy chỉnh |
 | CPU, RAM, độ phân giải, DPI | Có cấu hình cho từng máy | Có | Có |
 | Google Play trong bộ tải | Không, image phát hành là AOSP | Có | Có |
-| Giá | Chưa công bố giá thương mại | Thuê bao sau 7 ngày dùng thử; giá hiển thị khi mua | Miễn phí |
+| Giá | Miễn phí | Thuê bao sau 7 ngày dùng thử; giá hiển thị khi mua | Miễn phí |
 
 Thông tin đối chiếu ngày 04/11/2026: [MuMu cho Mac](https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html), [cấu hình và multi-instance MuMu](https://www.mumuplayer.com/help/mac/multi-instance.html), [mapping MuMu](https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html), [gói thành viên MuMu](https://www.mumuplayer.com/help/mac/free-trial-and-membership.html), [BlueStacks Air](https://www.bluestacks.com/mac), [multi-instance BlueStacks Air](https://support.bluestacks.com/hc/en-us/articles/34711762593037-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-Air), [Google Play trên BlueStacks Air](https://www.bluestacks.com/blog/bluestacks-exclusives/bsair-reddit-discussions-about-android-on-mac-en.html).
 
-MeoMeoPlayer chưa có bảng giá, gói Pro hoặc thuê bao trong sản phẩm. Repository hiện private. Các điều khoản của thành phần bên thứ ba nằm trong [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MeoMeoPlayer miễn phí. Mã nguồn gốc của dự án theo giấy phép [MIT](LICENSE). Repository GitHub vẫn private, nên mã nguồn hiện chưa được công khai. Điều khoản của các thành phần bên thứ ba nằm trong [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Hiệu năng đã đo
 
@@ -51,13 +51,11 @@ Các lượt dưới đây chạy trên Apple M3 Pro với Host GPU / ANGLE Meta
 
 Đường hiển thị thông thường vẫn dùng MMAP và có copy pixel phía CPU. IOSurface là nhánh thử nghiệm, chưa thay thế đường mặc định. Chưa có kết quả xác nhận 240 FPS trong game, độ trễ tương đương native hoặc mức RAM thấp hơn các trình giả lập khác.
 
-Báo cáo: [GPU0045](Documentation/GPU0045-20261026-QA.md), [GPU0046](Documentation/GPU0046-Vinhomes-Resident-QA.md), [kết quả Android V27](Documentation/WorkQueue.md).
-
 ## Cài đặt và sử dụng
 
 1. Tải bộ MeoMeoPlayer cho macOS 27 / Apple Silicon từ trang Releases, rồi kiểm tra checksum đi kèm.
 2. Mở DMG và kéo `MeoMeoPlayer.app` vào `/Applications` trước khi chạy app. DMG chứa app cùng image Android AOSP đã nhúng.
-3. Mở MeoMeoPlayer. Nếu chưa cài system Android chính, manager sẽ cài image AOSP đã nhúng. System hiện có, kể cả image Google riêng của bạn, được giữ nguyên. Nếu system hiện có không hợp lệ, bạn cần chọn thao tác sửa chữa; app không tự thay thế system. Bước cài này không tự khởi động VM. Sau đó tạo máy Android và chọn Start.
+3. Mở MeoMeoPlayer. Nếu chưa cài hệ thống Android chính, manager sẽ cài image AOSP đã nhúng. System hiện có, kể cả image Google riêng của bạn, được giữ nguyên. Nếu system hiện có không hợp lệ, bạn cần chọn thao tác sửa chữa; app không tự thay thế system. Bước cài này không tự khởi động VM. Sau đó tạo máy Android và chọn Start.
 4. Cài APK hoặc mở Browser trong Android. Dùng toolbar để Back, Home, Recent Apps và xoay màn hình.
 5. Để dùng ADB, mở Developer Tools → ADB và sao chép lệnh của phiên hiện tại. Dùng đúng cổng và serial mà ứng dụng cung cấp.
 
@@ -69,7 +67,7 @@ Bản alpha được ký ad-hoc và chưa notarize. Gói phát hành không ch�
 - Ở DPI 640, notification shelf có thể đè lên footer Quick Settings. Một số thumbnail Recent Apps còn có dải lệch sau khi đổi DPI.
 - Cảm giác resize, độ trễ nhập liệu, controller và IME vẫn cần kiểm tra thêm trên máy thật. Khả năng chạy ứng dụng phụ thuộc từng app và image.
 
-[Work queue](Documentation/WorkQueue.md) ghi các lỗi và kết quả kiểm tra. [Hướng dẫn đóng góp UI macOS](Documentation/macOS-27-UI-Guidelines.md) quy định cách sửa phần host. Hướng phát hành Android và source đi kèm được mô tả trong [Android distribution](Documentation/Releases/Android-Distribution.md).
+[Hướng dẫn đóng góp UI macOS](Documentation/macOS-27-UI-Guidelines.md) quy định cách sửa phần host. Hướng phát hành Android và source đi kèm được mô tả trong [Android distribution](Documentation/Releases/Android-Distribution.md).
 
 ## Các bản dịch README
 

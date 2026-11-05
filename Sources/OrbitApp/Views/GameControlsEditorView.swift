@@ -474,7 +474,7 @@ struct GameControlsEditorView: View {
                     .foregroundStyle(.secondary)
             case .gamepadLeftStick, .gamepadRightStick:
                 Label { Text("Physical \(selected.trigger.title.lowercased())") } icon: {
-                    MeoIcon("joystick", size: 15)
+                    MeoIcon("game-controller", size: 15)
                 }
                     .foregroundStyle(.secondary)
                 Text("The stick is normalized with one radial deadzone and updates the existing mapped touch contact.")

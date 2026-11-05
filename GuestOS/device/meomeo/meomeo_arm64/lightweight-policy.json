@@ -25,7 +25,7 @@
     "profile_variable": "MEOMEO_LIGHTWEIGHT_PROFILE=gaming_4gb",
     "mechanism": "Select the non-installable MeoMeoBrowserLegacyOptionalAppOverrides compatibility module whenever MeoMeoBrowser is shipped, and select MeoMeoLightweightOptionalAppOverrides only for gaming_4gb; their standard overrides lists are applied by AOSP's final product-installed-modules pass after product inheritance.",
     "why_final_filter": "AOSP product files record inherited PRODUCT_PACKAGES as @inherit nodes and expand them later. A local filter-out in the product file cannot reliably remove inherited core.mk entries. The selected manifest-only modules participate in AOSP's module-overrides pass; the broad gaming list is profile-gated, while the browser compatibility module is selected whenever MeoMeoBrowser is shipped.",
-    "provider_rule": "Only app modules in safe_disable_user are removed from the product list. Provider, framework, input, Google and root entries in core_keep are not candidates."
+    "provider_rule": "The eight safe_disable_user packages remain the only runtime disable-user candidates. The build_only_optional_removals are additional product-image removals and are not part of the runtime mutation profile. Never remove core_keep modules or providers through either mechanism."
   },
   "core_keep": [
     {
@@ -128,6 +128,16 @@
   },
   "evidence": [
     {
+      "type": "matched_local_v27_inventory",
+      "source": "QA/instances-native-20261105/os-slimming/current-inventory/image-binding.json and installed-files*.json",
+      "claim": "Current AOSP-only V27 baseline is bound to composite SHA-256 29c5a0c03a8791f9089d4767dd00f92420d8cd552c251a1632c856f713657fcb and has 1,550,820,670 bytes of installed payload across system, product, system_ext, vendor and system_dlkm. This excludes the separate private-GMS image and is not packed image size."
+    },
+    {
+      "type": "matched_remote_eroFS_build",
+      "source": "QA/instances-native-20261105/os-slimming/candidate-first-build-size.json",
+      "claim": "AOSP-only EROFS build a276ef6d-0de5-46e8-b14f-25a8f620971f used source inventory SHA-256 41ea28f7ca4914e708a26b384eb00ac8086d57e5f17c972ea2c8a4c4ce3c4022 and produced partition images totaling 1,031,565,312 bytes (983.777 MiB) inside the 3 GiB group. The build succeeded but was not boot-verified."
+    },
+    {
       "type": "aosp_primary",
       "source": "https://android.googlesource.com/platform/build/+/refs/heads/android16-qpr1-release/core/main.mk",
       "claim": "AOSP builds the product module list from the final product PRODUCT_PACKAGES value and expands required modules after that list is collected."
@@ -161,27 +171,104 @@
       "type": "local_readonly_inventory",
       "source": "research/mumu-inspection/lienquan-apk-inventory.json",
       "claim": "Liên Quân's inspected arm64 bundle is about 225 MiB across base, asset and arm64 APKs before runtime allocations, so app payload and renderer measurements must be separated from launcher memory."
+    },
+    {
+      "type": "aosp_primary",
+      "source": "https://android.googlesource.com/platform/build/+/refs/tags/android-16.0.0_r4/target/product/go_defaults_common.mk",
+      "claim": "AOSP Android 16 r4 uses PRODUCT_ART_TARGET_INCLUDE_DEBUG_BUILD=false to omit libartd and PRODUCT_MINIMIZE_JAVA_DEBUG_INFO=true to strip Java local-variable/type tables without changing stack traces; JDWP exposes less local information."
+    },
+    {
+      "type": "aosp_primary",
+      "source": "https://android.googlesource.com/platform/build/+/refs/tags/android-16.0.0_r4/target/product/runtime_libart.mk",
+      "claim": "When PRODUCT_ART_TARGET_INCLUDE_DEBUG_BUILD is false, ART product selection uses release com.android.art independently of userdebug."
     }
   ],
   "acceptance": {
-    "required_before_after": [
-      "Record the same cold-boot path until MeoMeoHome is interactive: elapsed time, guest RSS/PSS and host CPU samples.",
-      "After a 60 second idle settle, record dumpsys meminfo for system_server, com.android.systemui, MeoMeoHome, com.google.android.gms and com.android.vending.",
-      "Launch the same Liên Quân build and record the same 60 second in-menu and 60 second match windows; record total guest memory and CPU without killing background processes.",
-      "Verify core_keep package names or their documented AOSP variants, Play Store launch, DocumentsUI file open, keyboard input and root broker status after the image build."
-    ],
+    "required_before_after": ["Record the same cold-boot path until MeoMeoHome is interactive: elapsed time, guest RSS/PSS and host CPU samples.", "After a 60 second idle settle, record dumpsys meminfo for system_server, com.android.systemui, MeoMeoHome, com.google.android.gms and com.android.vending.", "Launch the same Liên Quân build and record the same 60 second in-menu and 60 second match windows; record total guest memory and CPU without killing background processes.", "Verify core_keep package names or their documented AOSP variants, Play Store launch, DocumentsUI file open, keyboard input and root broker status after the image build."],
     "success_rule": "Report exact before/after values and package-presence checks. Do not call the image smaller or faster until the final built image and these measurements are available.",
-    "suggested_commands": [
-      "adb shell dumpsys meminfo",
-      "adb shell dumpsys meminfo com.google.android.gms",
-      "adb shell dumpsys meminfo com.android.vending",
-      "adb shell dumpsys cpuinfo -c 5",
-      "adb shell cat /proc/meminfo",
-      "adb shell /system/bin/meomeo-rootctl status"
-    ]
+    "suggested_commands": ["adb shell dumpsys meminfo", "adb shell dumpsys meminfo com.google.android.gms", "adb shell dumpsys meminfo com.android.vending", "adb shell dumpsys cpuinfo -c 5", "adb shell cat /proc/meminfo", "adb shell /system/bin/meomeo-rootctl status"]
   },
   "restoration": {
     "full_profile": "MEOMEO_LIGHTWEIGHT_PROFILE=full",
     "note": "Full image restoration is a new deterministic build. The separate host runtime profile may restore only the packages recorded as changed in that instance's receipt; it never derives a restore list from the current package inventory."
+  },
+  "build_artifact_slimming": {
+    "build_variant": "userdebug",
+    "product_flags": {
+      "PRODUCT_ART_TARGET_INCLUDE_DEBUG_BUILD": false,
+      "PRODUCT_MINIMIZE_JAVA_DEBUG_INFO": true
+    },
+    "art_debug_runtime": false,
+    "minimize_java_debug_info": true,
+    "intent": "Keep userdebug, ADB, root broker and SELinux behavior while pinning release ART and omitting Java local-variable debug tables.",
+    "tradeoff": "JDWP exposes less local-variable information; AOSP documents that stack traces are unaffected.",
+    "savings_status": "Matched V27 already selects release ART, so PRODUCT_ART_TARGET_INCLUDE_DEBUG_BUILD=false is a reproducibility guard, not a size win. Java debug-info and filesystem savings are not measured until the rebuilt artifacts are compared.",
+    "validation": ["Confirm release ART and userdebug/adbd remain enabled.", "Confirm final BoardConfig dumpvars and misc_info show EROFS for system, system_ext, product and vendor; confirm all four mount in the booted guest.", "Check root consent-on/off, su protocol and SELinux neverallow gates.", "Check Play Store, WebView, browser, and Liên Quân launch/session behavior.", "Compare per-partition payload and packed artifact bytes with the matched baseline; do not infer packed savings from installed-files payload.", "Measure cold boot, idle RSS/PSS, UI responsiveness and game I/O/render behavior before accepting EROFS."]
+  },
+  "read_only_filesystem": {
+    "status": "build_candidate",
+    "control": "EMULATOR_RO_PARTITION_FS=erofs",
+    "partitions": ["system", "system_ext", "product", "vendor"],
+    "baseline": "Matched Android 16 V27 image uses ext4 for these read-only partitions; fstab already has ext4/erofs alternatives and system_dlkm is already erofs.",
+    "compression": "Keep AOSP defaults: lz4hc level 9 and 16384-byte EROFS pcluster.",
+    "capacity": "Candidate 2 uses a 1 GiB dynamic group for AOSP-only gaming, 1.5 GiB when the generated private GMS Android.bp exists, and 2 GiB for MEOMEO_LIGHTWEIGHT_PROFILE=full. The matched first EROFS build used 983.777 MiB of partition image sizes in a 3 GiB group, leaving 40.223 MiB before DeviceDiagnostics and Traceur are removed. The private-GMS and full-profile capacities are conservative build candidates, not yet measured outputs.",
+    "expected_savings": "The first EROFS build measured 1,031,565,312 bytes across the five read-only partition images. Candidate 2 reduces the AOSP dynamic-group cap from 3 GiB to 1 GiB; this is a capacity/image-layout reduction, not a claim of equal savings in compressed download size, fresh userdata allocation, RAM or boot time. Compare the next build's exact lpdump allocations and composite package bytes.",
+    "source_evidence": ["Matched V27 board-source inventory: goldfish BoardConfigCommon.mk defines EMULATOR_RO_PARTITION_FS ?= ext4 and derives all four read-only filesystem types from it.", "Matched V27 vendor/etc/fstab.ranchu has ext4/erofs alternatives for system, system_ext, product and vendor.", "AOSP BoardConfigCommon includes BoardConfigGsiCommon, which sets BOARD_SYSTEMIMAGE_PARTITION_RESERVED_SIZE=67108864 and documents it as dynamic-image growth headroom: https://android.googlesource.com/platform/build/+/refs/tags/android-16.0.0_r4/target/board/BoardConfigGsiCommon.mk. Keep this 64 MiB build-time reservation for now; it is not writable guest filesystem space.", "AOSP build_image.py includes a nonzero partition_reserved_size in the allocated EROFS partition size: https://android.googlesource.com/platform/build/+/refs/tags/android-16.0.0_r4/tools/releasetools/build_image.py. Setting it to zero would remove build-time growth headroom, so this candidate does not.", "AOSP EROFS documentation: https://source.android.com/docs/core/architecture/kernel/erofs"]
+  },
+  "build_only_optional_removals": [
+    {
+      "module": "EasterEgg",
+      "logical_installed_bytes": 2404703,
+      "current_v27_paths": ["/system/app/EasterEgg/EasterEgg.apk", "/system/app/EasterEgg/oat/arm64/EasterEgg.vdex", "/system/app/EasterEgg/oat/arm64/EasterEgg.odex"],
+      "reason": "Optional Easter Egg UI with no launcher or gaming dependency.",
+      "tradeoff": "The Android Easter Egg activity is absent from the gaming build.",
+      "runtime_profile_changed": false
+    },
+    {
+      "module": "PhotoTable",
+      "logical_installed_bytes": 545508,
+      "current_v27_paths": ["/product/app/PhotoTable/PhotoTable.apk", "/product/app/PhotoTable/oat/arm64/PhotoTable.odex", "/product/app/PhotoTable/oat/arm64/PhotoTable.vdex"],
+      "reason": "Optional demo screensaver app; this product has no photos-screensaver workflow.",
+      "tradeoff": "PhotoTable is absent; the static wallpaper picker remains.",
+      "runtime_profile_changed": false
+    },
+    {
+      "module": "DeviceAsWebcam",
+      "logical_installed_bytes": 3135724,
+      "current_v27_paths": ["/system/priv-app/DeviceAsWebcam/DeviceAsWebcam.apk", "/system/priv-app/DeviceAsWebcam/oat/arm64/DeviceAsWebcam.odex", "/system/priv-app/DeviceAsWebcam/oat/arm64/DeviceAsWebcam.vdex", "/system/lib64/libjni_deviceAsWebcam.so", "/system/priv-app/DeviceAsWebcam/lib/arm64/libjni_deviceAsWebcam.so"],
+      "reason": "The host engine does not expose the guest USB/UVC gadget needed by Android-as-webcam.",
+      "tradeoff": "Android-as-webcam is unavailable; revisit if the host implements UVC gadget forwarding.",
+      "runtime_profile_changed": false
+    },
+    {
+      "module": "LiveWallpapersPicker",
+      "logical_installed_bytes": 4437172,
+      "current_v27_paths": ["/system/priv-app/LiveWallpapersPicker/LiveWallpapersPicker.apk", "/system/priv-app/LiveWallpapersPicker/oat/arm64/LiveWallpapersPicker.odex", "/system/priv-app/LiveWallpapersPicker/oat/arm64/LiveWallpapersPicker.vdex"],
+      "reason": "Optional live-wallpaper selection UI; static WallpaperPicker2 and WallpaperCropper remain.",
+      "tradeoff": "The stock live-wallpaper picker and android.software.live_wallpaper feature declaration are absent; third-party live-wallpaper selection may not work.",
+      "runtime_profile_changed": false
+    },
+    {
+      "module": "DeviceDiagnostics",
+      "logical_installed_bytes": 15071459,
+      "current_v27_paths": ["/system/priv-app/DeviceDiagnostics/DeviceDiagnostics.apk", "/system/priv-app/DeviceDiagnostics/oat/arm64/DeviceDiagnostics.odex", "/system/priv-app/DeviceDiagnostics/oat/arm64/DeviceDiagnostics.vdex"],
+      "reason": "Android 16 r4 README identifies this as a refurb-project placeholder. Its screen/touch, camera, attestation, battery and storage evaluations serve refurb/QA workflows rather than the normal gaming guest; the matched module closure has no separate host-GPU or renderer dependency.",
+      "tradeoff": "The guest loses the Device Diagnostics evaluation UI and its test/trade-in providers. Keep this module in QA or full images when device-evaluation workflows are needed.",
+      "runtime_profile_changed": false
+    },
+    {
+      "module": "Traceur",
+      "logical_installed_bytes": 5593844,
+      "current_v27_paths": ["/system/app/Traceur/Traceur.apk", "/system/app/Traceur/oat/arm64/Traceur.odex", "/system/app/Traceur/oat/arm64/Traceur.vdex"],
+      "reason": "Traceur is the guest Settings/Quick Settings tracing interface. Host-controlled ADB can invoke the separately installed Perfetto and atrace tools without this UI; remove only the Traceur app from the gaming profile.",
+      "tradeoff": "The guest loses the Traceur Settings page, Quick Settings tile, consent UI and trace-sharing interface. Keep perfetto, traced, traced_perf, traced_probes, atrace, their init/config files and libraries unchanged for host diagnostics.",
+      "runtime_profile_changed": false
+    }
+  ],
+  "build_only_optional_removal_measurement": {
+    "baseline": "Matched Android 16 V27 QA image; composite SHA-256 29c5a0c03a8791f9089d4767dd00f92420d8cd552c251a1632c856f713657fcb. The next gaming build adds DeviceDiagnostics and Traceur to the previous four module overrides.",
+    "sum_logical_installed_bytes": 31188410,
+    "sum_logical_installed_mib": 29.744,
+    "caveat": "Sum of matched installed-files records for these six module paths (10,523,107 B for the previous four plus 20,665,303 B for DeviceDiagnostics and Traceur), not a prediction of measured next-build EROFS or composite-image savings; shared dependencies and filesystem packing may change the delta."
   }
 }

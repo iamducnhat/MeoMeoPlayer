@@ -139,17 +139,25 @@ Git. Never commit or publish:
 
 ## MeoMeoPlayer source license status
 
-There is currently no root `LICENSE` file, so repository-wide license coverage
-is incomplete and no single license has been selected for the whole project.
-Individual files with explicit SPDX or upstream headers keep those terms; for
-example, selected RootProbe, MeoMeoRoot, RootManager, PerformanceProbe, and
-graphics probe sources carry Apache-2.0 notices, and the controller protobuf
-retains its AOSP Apache-2.0 header. Files without an explicit license remain
-subject to their authors' copyright with no implied redistribution permission.
-A private GitHub repository does not change either result.
+The original MeoMeoPlayer source code owned by Nguyen Duc Nhat is licensed
+under MIT as described in the root `LICENSE`. The grant covers original
+project source code only. It does not cover files with separate SPDX or
+upstream terms, third-party assets, user-owned icon sources, trademarks,
+Google packages, signed images, or user data.
 
-Before changing the repository to an open-source project, choose a license
-for the currently unlicensed original host, guest, bridge, and tooling files,
-add the corresponding root `LICENSE` and SPDX policy, and review every
-upstream asset and generated artifact against that choice. Do not add a
-permissive license by inference or overwrite an existing file-level notice.
+Selected RootProbe, MeoMeoRoot, RootManager, PerformanceProbe, and graphics
+probe sources carry Apache-2.0 notices. The controller protobuf retains its
+AOSP Apache-2.0 header. The renderer bridge at
+`NativeRuntime/AndroidEngine/src/backend_renderer_state.cpp` carries
+`GPL-2.0-only`. Preserve every existing file-level notice. Phosphor and
+Arcticons have their own asset terms listed above.
+
+`Packaging/Icons/Player.icon` and `Packaging/Icons/Device.icon` are
+owner-controlled artwork. The root MIT license does not grant permission to
+redistribute these source assets. The wallpaper permission is specific to the
+Unsplash image and does not extend to other artwork or software.
+
+The root MIT grant is not a license for complete binary bundles. Follow the
+license and notice terms of all components included in each build. The
+Google-enabled image and Google APK bundle remain operator-provided and are
+not included in the source package or AOSP-only release.

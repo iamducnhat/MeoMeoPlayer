@@ -468,6 +468,26 @@ class ManagedSystemPackagingTests(unittest.TestCase):
             command.extend(["--google-bundle", str(self.google_bundle)])
         return subprocess.run(command, text=True, capture_output=True, check=False)
 
+    def run_packager_from_host_system(
+        self,
+        host_system: Path,
+        output: Path,
+        *extra: str,
+        include_google: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        command = [
+            sys.executable,
+            str(SCRIPT),
+            "--host-system", str(host_system),
+            "--guest-product-out", str(self.product),
+            "--output", str(output),
+            "--release-id", "fresh-host-release",
+            *extra,
+        ]
+        if include_google:
+            command.extend(["--google-bundle", str(self.google_bundle)])
+        return subprocess.run(command, text=True, capture_output=True, check=False)
+
     @staticmethod
     def load_packager_module():
         spec = importlib.util.spec_from_file_location("package_meomeo_copy_mode_test", SCRIPT)
@@ -2142,6 +2162,166 @@ class ManagedSystemPackagingTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(list(self.root.glob(".post-marker-failure.*.staging")), [])
         self.assertEqual(list(self.root.glob(".post-marker-failure.packaging.lock")), [])
+
+    def test_reuses_only_validated_host_layer_and_preserves_its_provenance_bytes(self) -> None:
+        host_package = self.root / "validated-host-package"
+        first = self.run_packager(host_package)
+        self.assertEqual(first.returncode, 0, first.stderr)
+
+        packager = self.load_packager_module()
+        validator = packager.load_managed_package_validator()
+        before = validator.validate_package(host_package, "host fixture")
+        before_snapshot = packager.managed_host_snapshot(before)
+        host_provenance = (host_package / "provenance/host/managed-host-provenance.json").read_bytes()
+        host_manifest_binding = before["manifest"]["host_source_provenance"]
+        host_tree = packager.non_guest_inventory(before["inventory"])
+
+        output = self.root / "fresh-guest-with-reused-host"
+        result = self.run_packager_from_host_system(
+            host_package,
+            output,
+            "--release-id", "fresh-managed-release",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        after = validator.validate_package(output, "fresh package")
+        self.assertEqual(packager.non_guest_inventory(after["inventory"]), host_tree)
+        self.assertEqual(
+            (output / "provenance/host/managed-host-provenance.json").read_bytes(),
+            host_provenance,
+        )
+        self.assertEqual(after["manifest"]["host_source_provenance"], host_manifest_binding)
+        self.assertEqual(
+            (output / "emulator/emulator").read_bytes(),
+            (host_package / "emulator/emulator").read_bytes(),
+        )
+        self.assertEqual(
+            os.readlink(output / "emulator/libalias"),
+            os.readlink(host_package / "emulator/libalias"),
+        )
+        self.assertEqual(
+            (output / "platform-tools/adb").read_bytes(),
+            (host_package / "platform-tools/adb").read_bytes(),
+        )
+        self.assertEqual(
+            packager.managed_host_snapshot(
+                validator.validate_package(host_package, "unchanged host fixture")
+            ),
+            before_snapshot,
+        )
+        self.assertEqual(after["manifest_release_id"], "fresh-managed-release")
+
+    def test_host_system_mode_fails_closed_on_invalid_package_and_preserves_engine_receipt_mode(self) -> None:
+        host_package = self.root / "tampered-host-package"
+        first = self.run_packager(host_package)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        engine = host_package / "emulator/emulator"
+        engine.write_bytes(b"tampered host engine")
+
+        output = self.root / "invalid-host-output"
+        result = self.run_packager_from_host_system(host_package, output)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("managed-package validation", result.stderr)
+        self.assertFalse(output.exists())
+
+        legacy_output = self.root / "legacy-engine-receipt-output"
+        legacy_result = self.run_packager(legacy_output)
+        self.assertEqual(legacy_result.returncode, 0, legacy_result.stderr)
+        self.assertTrue((legacy_output / "provenance/host/engine-receipt.json").is_file())
+
+    def test_post_publish_validation_failure_removes_this_invocations_package(self) -> None:
+        host_package = self.root / "rollback-host-package"
+        first = self.run_packager(host_package)
+        self.assertEqual(first.returncode, 0, first.stderr)
+
+        module = self.load_packager_module()
+        validator = module.load_managed_package_validator()
+
+        class RejectPublishedPackage:
+            def validate_package(self, path: Path, label: str):
+                info = validator.validate_package(path, label)
+                if label == "published managed package":
+                    raise RuntimeError("synthetic post-publish rejection")
+                return info
+
+        module.load_managed_package_validator = lambda: RejectPublishedPackage()
+        output = self.root / "post-publish-invalid-output"
+        arguments = module.parse_args([
+            "--host-system", str(host_package),
+            "--guest-product-out", str(self.product),
+            "--google-bundle", str(self.google_bundle),
+            "--output", str(output),
+            "--release-id", "post-publish-invalid",
+        ])
+        with self.assertRaisesRegex(
+            module.PackagingError,
+            "synthetic post-publish rejection; the invalid published output was removed",
+        ):
+            module.package(arguments)
+        self.assertFalse(output.exists())
+
+    def test_post_publish_rollback_preserves_a_replacement_output_path(self) -> None:
+        host_package = self.root / "rollback-replacement-host-package"
+        first = self.run_packager(host_package)
+        self.assertEqual(first.returncode, 0, first.stderr)
+
+        module = self.load_packager_module()
+        validator = module.load_managed_package_validator()
+        output = self.root / "replaced-after-publish-output"
+        displaced = self.root / "our-published-package-after-path-swap"
+
+        class ReplacePublishedPathThenReject:
+            def validate_package(self, path: Path, label: str):
+                info = validator.validate_package(path, label)
+                if label == "published managed package":
+                    os.replace(path, displaced)
+                    path.mkdir()
+                    (path / "foreign-output-marker").write_text("preserve", encoding="utf-8")
+                    raise RuntimeError("synthetic post-publish rejection")
+                return info
+
+        module.load_managed_package_validator = lambda: ReplacePublishedPathThenReject()
+        arguments = module.parse_args([
+            "--host-system", str(host_package),
+            "--guest-product-out", str(self.product),
+            "--google-bundle", str(self.google_bundle),
+            "--output", str(output),
+            "--release-id", "post-publish-replacement",
+        ])
+        with self.assertRaisesRegex(
+            module.PackagingError,
+            "synthetic post-publish rejection; the output path no longer identifies this invocation's published directory, so it was preserved",
+        ):
+            module.package(arguments)
+        self.assertEqual(
+            (output / "foreign-output-marker").read_text(encoding="utf-8"),
+            "preserve",
+        )
+        self.assertTrue((displaced / "system.json").is_file())
+
+    def test_host_guest_lineage_match_accepts_the_host_values_and_rejects_a_mismatch(self) -> None:
+        packager = self.load_packager_module()
+        host_info = {
+            "guest_provenance": {
+                "source_tag": "reviewed-android-variant",
+                "manifest_commit": "a" * 40,
+                "goldfish_commit": "b" * 40,
+            }
+        }
+        guest_fields = dict(host_info["guest_provenance"])
+        packager.validate_guest_host_family(host_info, guest_fields)
+        guest_fields["goldfish_commit"] = "c" * 40
+        with self.assertRaises(packager.PackagingError):
+            packager.validate_guest_host_family(host_info, guest_fields)
+
+    def test_host_system_and_engine_receipt_are_mutually_exclusive(self) -> None:
+        packager = self.load_packager_module()
+        with self.assertRaises(SystemExit):
+            packager.parse_args([
+                "--engine-receipt", str(self.receipt),
+                "--host-system", str(self.root / "host-package"),
+                "--guest-product-out", str(self.product),
+            ])
 
     @staticmethod
     def _tree_digest(path: Path) -> str:

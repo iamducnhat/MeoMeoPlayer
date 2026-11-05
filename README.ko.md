@@ -27,15 +27,15 @@ MeoMeoPlayer는 macOS 27 이상이 필요한 Apple Silicon Mac용 Android 16 ARM
 | 항목 | MeoMeoPlayer | Mac용 MuMuPlayer | BlueStacks Air |
 | --- | --- | --- | --- |
 | 플랫폼 | Apple Silicon, macOS 27 이상 | Apple Silicon | Apple Silicon |
-| 여러 기기 | 독립된 기기와 데이터 | 인스턴스 관리와 복제 | 인스턴스 관리와 복제 |
+| 여러 Android 기기 | 인스턴스 관리 및 앱과 데이터를 포함한 정지된 기기 복제 | 인스턴스 관리와 복제 | 인스턴스 관리와 복제 |
 | 키보드와 마우스 | 편집기와 별도 프로필 제공. 일부 고급 컨트롤은 테스트 중 | 사용자 지정 매핑과 게임별 구성 | 프리셋 및 사용자 지정 컨트롤 |
 | CPU, RAM, 해상도, DPI | 기기별 설정 | 지원 | 지원 |
 | 다운로드에 Google Play 포함 | 아니요. 배포 이미지는 AOSP입니다 | 포함 | 포함 |
-| 가격 | 상용 가격 미발표 | 7일 체험판 이후 구독. 가격은 구매 시 표시 | 무료 |
+| 가격 | 무료 | 7일 체험판 이후 구독. 가격은 구매 시 표시 | 무료 |
 
 공급업체 정보 확인일은 2026년 11월 4일입니다. [Mac용 MuMu](https://www.mumuplayer.com/help/mac/play-android-games-on-macbook-with-mumuplayer-pro.html), [MuMu 설정 및 여러 인스턴스](https://www.mumuplayer.com/help/mac/multi-instance.html), [MuMu 키 매핑](https://www.mumuplayer.com/help/mac/use-keyboard-mouse-gamepad.html), [MuMu 멤버십](https://www.mumuplayer.com/help/mac/free-trial-and-membership.html), [BlueStacks Air](https://www.bluestacks.com/mac), [BlueStacks Air의 여러 인스턴스](https://support.bluestacks.com/hc/en-us/articles/34711762593037-How-to-create-and-manage-instances-using-the-Multi-instance-Manager-on-BlueStacks-Air), [BlueStacks Air의 Google Play](https://www.bluestacks.com/blog/bluestacks-exclusives/bsair-reddit-discussions-about-android-on-mac-en.html).
 
-MeoMeoPlayer 제품에는 공개된 가격표, Pro 등급 또는 구독이 없습니다. 저장소는 비공개입니다. 타사 구성 요소의 약관은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.
+MeoMeoPlayer는 무료로 사용할 수 있습니다. 프로젝트가 직접 작성한 원본 코드는 [MIT 라이선스](LICENSE)를 따릅니다. GitHub 저장소는 비공개이므로 소스 코드는 아직 공개되지 않았습니다. 타사 구성 요소의 약관은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.
 
 ## 측정한 성능
 
@@ -50,8 +50,6 @@ MeoMeoPlayer 제품에는 공개된 가격표, Pro 등급 또는 구독이 없�
 | GPU0046에서 Vinhomes Resident | 약 20분 동안 앱을 4회 다시 실행. 수정 대상이었던 그래픽 오류는 재발하지 않음. 로그인 화면에서 테스트 종료 |
 
 일반 디스플레이 경로는 MMAP을 사용하고 CPU에서 픽셀을 복사합니다. IOSurface는 실험 단계입니다. 게임에서 240 FPS, 네이티브와 동등한 지연 시간, 다른 에뮬레이터보다 적은 총 RAM 사용량은 확인된 결과가 없습니다.
-
-보고서: [GPU0045](Documentation/GPU0045-20261026-QA.md), [GPU0046](Documentation/GPU0046-Vinhomes-Resident-QA.md), [Android V27 결과](Documentation/WorkQueue.md).
 
 ## 설치 및 사용
 
@@ -69,7 +67,7 @@ MeoMeoPlayer 제품에는 공개된 가격표, Pro 등급 또는 구독이 없�
 - DPI 640에서는 알림 아이콘 영역(notification shelf)이 Quick Settings 하단 영역과 겹칠 수 있습니다. 밀도를 변경한 뒤 Recent Apps의 일부 미리보기에는 어긋난 줄무늬가 남을 수 있습니다.
 - 창 크기 조정 반응성, 입력 지연, 컨트롤러, IME는 실제 하드웨어에서 더 확인해야 합니다. 앱 호환성은 앱과 이미지에 따라 다릅니다.
 
-[작업 대기열](Documentation/WorkQueue.md)에 문제와 테스트 결과가 기록되어 있습니다. macOS 변경에는 [macOS UI 기여 가이드](Documentation/macOS-27-UI-Guidelines.md)가 적용됩니다. [Android 배포 안내](Documentation/Releases/Android-Distribution.md)에서 Android 릴리스와 소스 자료를 확인할 수 있습니다.
+macOS 변경에는 [macOS UI 기여 가이드](Documentation/macOS-27-UI-Guidelines.md)가 적용됩니다. [Android 배포 안내](Documentation/Releases/Android-Distribution.md)에서 Android 릴리스와 소스 자료를 확인할 수 있습니다.
 
 ## README 번역
 
