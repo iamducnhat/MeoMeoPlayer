@@ -4,6 +4,10 @@
 
 MeoMeoPlayer is a native macOS app for running Android 16 ARM64 on Apple silicon Macs. The device library and each Android device run as separate apps, with separate device data, settings, and Dock icons.
 
+| Device library | Player window |
+| --- | --- |
+| ![MeoMeoPlayer device library in list view](Documentation/Screenshots/device-library.jpg) | ![MeoMeoPlayer window with the More menu open](Documentation/Screenshots/player-window.jpg) |
+
 ## Features
 
 - Manage devices from a library with Favorites, Recents, grid or list views, sorting, and multi-device actions.

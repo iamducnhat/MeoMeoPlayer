@@ -4,6 +4,10 @@
 
 MeoMeoPlayer는 Apple Silicon Mac에서 Android 16 ARM64를 실행하는 네이티브 macOS 앱입니다. 기기 라이브러리와 각 Android 기기는 별도 앱으로 실행되며, 기기마다 데이터, 설정, Dock 아이콘이 분리됩니다.
 
+| 기기 라이브러리 | 플레이어 창 |
+| --- | --- |
+| ![MeoMeoPlayer 기기 라이브러리의 목록 보기](Documentation/Screenshots/device-library.jpg) | ![More 메뉴를 연 MeoMeoPlayer 창](Documentation/Screenshots/player-window.jpg) |
+
 ## 기능
 
 - Favorites, Recents, 격자 또는 목록 보기, 정렬, 여러 기기 일괄 작업으로 기기를 관리합니다.

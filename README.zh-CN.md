@@ -4,6 +4,10 @@
 
 MeoMeoPlayer 是一款原生 macOS 应用，可在 Apple Silicon Mac 上运行 Android 16 ARM64。设备库和每台 Android 设备分别作为独立应用运行，各设备拥有独立的数据、设置和 Dock 图标。
 
+| 设备库 | 播放器窗口 |
+| --- | --- |
+| ![MeoMeoPlayer 设备库列表视图](Documentation/Screenshots/device-library.jpg) | ![MeoMeoPlayer 播放器窗口及展开的 More 菜单](Documentation/Screenshots/player-window.jpg) |
+
 ## 功能
 
 - 在设备库中管理设备，使用 Favorites、Recents、网格或列表视图、排序和多设备操作。
