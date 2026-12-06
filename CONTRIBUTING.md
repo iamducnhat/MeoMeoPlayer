@@ -2,8 +2,7 @@
 
 MeoMeoPlayer is a free Android emulator project for Apple Silicon Macs. The
 original project source code covered by the root MIT license may be used and
-modified under those terms. The GitHub repository is currently private, so
-public access to the source has not been enabled.
+modified under those terms.
 
 ## Before making a change
 

@@ -29,7 +29,7 @@ build/
 /RuntimeBridge/python/
 
 # Guest disks, compiled libraries and emulator packages are external build
-# inputs/output. The private repository contains their source and recipes.
+# inputs/output. The repository contains their source and recipes.
 *.meomeosystem/
 *.img
 *.qcow

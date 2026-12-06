@@ -29,9 +29,6 @@ change the compiler used by the build.
   its external prebaked bundle; an AOSP-only release needs the explicit
   Google-excluded build and its distribution audit instead. The package contract is
   defined in source and requires same-guest root capability for acceptance.
-  The [README](../README.md) reports the retained runtime measurements. Check
-  each report for the exact package and build under test. A historical result
-  does not establish acceptance of a different artifact.
 - Network access for the first `Scripts/embed-python.sh` run so uv can fetch
   the pinned macOS arm64 CPython distribution and binary runtime wheels.
 - For building the host app, an Android SDK with `aapt2` and `apksigner`, and

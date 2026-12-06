@@ -2,9 +2,8 @@
 
 MeoMeoPlayer is free of charge. The original project source code owned by
 Nguyen Duc Nhat is licensed under MIT; the complete terms and scope are in the
-root [`LICENSE`](../LICENSE). The GitHub repository is private, so the source
-is not publicly accessible. This document describes the source boundaries for
-maintainers and contributors. It does not change repository visibility.
+root [`LICENSE`](../LICENSE). The repository publishes the project source and
+release materials from the original MeoMeoPlayer project.
 
 MIT applies only to original MeoMeoPlayer code. It does not replace a license
 or grant permission for material with its own notice. In particular, it does
@@ -55,8 +54,8 @@ boundary.
 
 ## Preparing a clean source export
 
-Private and historical engineering records remain in or alongside this private
-repository and should not enter a source export. The tracked audit omits the
+Exclude private operational records such as local paths, QA artifacts, and
+work backlogs when preparing a source export. The tracked audit omits the
 work backlog, dated QA and build receipts, raw MuMu inspection data, copied
 papers, local build outputs, and machine-specific logs. Review the complete
 path list and file contents before any visibility change. Do not export Git
@@ -80,7 +79,5 @@ compatibility, ownership, source reproducibility or rights to distribute a
 binary. The default audit mode has a different scope and must not be described
 as a public-release review.
 
-Keep the repository private until the exported path set, file-level licenses,
-asset permissions, upstream notices and any distribution artifacts have been
-reviewed. MIT licensing and free use of the product do not change GitHub
-visibility or grant rights to excluded material.
+Before publishing a new release artifact, review its file-level licenses,
+asset permissions, and upstream notices.

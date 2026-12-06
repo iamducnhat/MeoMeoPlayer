@@ -16,6 +16,7 @@ struct PlayerView: View {
     @State private var showControlsSettings = false
     @State private var showMacroManager = false
     @State private var showMedia = false
+    @AppStorage("player.showsStatusBar") private var showsStatusBar = false
     @ObservedObject private var workspace: ControlsEditorWorkspace
     @ObservedObject private var controlProfileStore: ControlProfilesStore
     @StateObject private var foregroundWatcher: ForegroundPackageWatcher
@@ -211,203 +212,42 @@ struct PlayerView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget, perform: acceptDrop)
-            Divider()
-            HStack(spacing: 10) {
-                PhaseIndicator(phase: model.phase(id))
-                    .fixedSize(horizontal: true, vertical: false)
-                if let filename = model.apkInstallFilename[id], let status = model.apkInstallStatus[id] {
-                    HStack(spacing: 6) {
-                        if model.isAPKInstallInProgress(id) {
-                            ProgressView().controlSize(.small)
-                        }
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(filename).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
-                            Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: 240, alignment: .leading)
-                        if model.isAPKInstallInProgress(id) {
-                            Button {
-                                model.cancelAPKInstall(id)
-                            } label: {
-                                MeoIcon("xmark.circle", size: 14)
-                            }
-                            .buttonStyle(.borderless)
-                            .controlSize(.small)
-                            .help("Cancel APK installation")
-                            .accessibilityLabel("Cancel APK installation")
-                        }
-                    }
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        if let session = model.sessions[id] {
-                            Text(session.adbSerial)
-                                .font(.caption.monospaced())
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .help("ADB serial for this Android session")
-                        }
-                        Spacer(minLength: 0)
-                        if let bridge = model.bridges[id] {
-                            FrameRateLabel(bridge: bridge)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
-                            if let bridge = model.bridges[id] {
-                                DisplaySizeLabel(bridge: bridge, fallbackWidth: configuration.displayWidth, fallbackHeight: configuration.displayHeight)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            } else {
-                                Text("\(configuration.displayWidth) × \(configuration.displayHeight)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                        }
-                    }
-                    HStack(spacing: 10) {
-                        Spacer(minLength: 0)
-                        if let bridge = model.bridges[id] {
-                            FrameRateLabel(bridge: bridge)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                        if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
-                            if let bridge = model.bridges[id] {
-                                DisplaySizeLabel(bridge: bridge, fallbackWidth: configuration.displayWidth, fallbackHeight: configuration.displayHeight)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            } else {
-                                Text("\(configuration.displayWidth) × \(configuration.displayHeight)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                        }
-                    }
-                    HStack {
-                        Spacer(minLength: 0)
-                        if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
-                            if let bridge = model.bridges[id] {
-                                DisplaySizeLabel(bridge: bridge, fallbackWidth: configuration.displayWidth, fallbackHeight: configuration.displayHeight)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            } else {
-                                Text("\(configuration.displayWidth) × \(configuration.displayHeight)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.bar)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: PlayerWindowChromeMeasurementKey.self,
-                        value: PlayerWindowChromeMeasurement(bottom: proxy.size.height)
-                    )
-                }
+            if showsStatusBar || model.isAPKInstallInProgress(id) || model.apkInstallStatus[id] != nil {
+                statusBar
             }
         }
         .navigationTitle(model.device(id)?.name ?? "Android Player")
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                AndroidNavigationButton(kind: .back, enabled: model.phase(id) == .running) {
+                AndroidNavigationButton(kind: .back, enabled: isRunning) {
                     sendAndroidKeyAndRestoreDisplayFocus(4)
                 }
-                AndroidNavigationButton(kind: .home, enabled: model.phase(id) == .running) {
+                AndroidNavigationButton(kind: .home, enabled: isRunning) {
                     sendAndroidKeyAndRestoreDisplayFocus(3)
                 }
-                AndroidNavigationButton(kind: .recent, enabled: model.phase(id) == .running) {
+                AndroidNavigationButton(kind: .recent, enabled: isRunning) {
                     sendAndroidKeyAndRestoreDisplayFocus(187)
                 }
             }
             ToolbarItemGroup {
                 CaptureToolbarControl(
                     controller: model.screenRecorder(id),
-                    enabled: model.phase(id) == .running,
+                    enabled: isRunning,
                     screenshot: { model.screenshot(id) },
                     reportError: { model.error = $0 }
                 )
-                Button { rotate() } label: {
-                    MeoLabel("Rotate Display", icon: "arrow-clockwise")
-                }
-                .disabled(model.phase(id) != .running || rotationInFlight)
-                .help("Rotate Android display clockwise")
-                .accessibilityLabel("Rotate Android display clockwise")
-                Button { model.installAPK(id) } label: { MeoLabel("Install APK", icon: "square.and.arrow.down") }
-                    .help("Install APK")
-                    .disabled(model.phase(id) != .running || model.isAPKInstallInProgress(id))
-                Menu {
-                    Button("Rotate Display") { rotate() }
-                        .disabled(rotationInFlight)
-                    Button("Volume Up") { sendAndroidKeyAndRestoreDisplayFocus(24) }
-                    Button("Volume Down") { sendAndroidKeyAndRestoreDisplayFocus(25) }
-                    Button("Power Button") { sendAndroidKeyAndRestoreDisplayFocus(26) }
-                    Divider()
-                    Button("Set Location…") { showLocation = true }
-                    Button("Motion Sensors…") { showMotionSensors = true }
-                    Button("Battery 100%") { setBattery(100) }
-                    Button("Battery 20%") { setBattery(20) }
-                    Divider()
-                    Button { showMedia = true } label: {
-                        MeoLabel("Files & Media…", icon: "folder-open")
-                    }
-                    Button("Developer Tools…") { openWindow(id: "developer", value: id) }
-                    Button("Snapshots…") { openWindow(id: "snapshots", value: id) }
-                } label: { MeoLabel("Device Controls", icon: "iphone.gen3.radiowaves.left.and.right") }
-                    .disabled(model.phase(id) != .running).help("Device Controls")
                 Button { model.openControlsEditor(id) } label: {
-                    MeoLabel("Controls Editor", icon: "keyboard")
+                    MeoLabel("Game Controls", icon: "keyboard")
                 }
                 .help("Edit game controls (⇧⌘A)")
-                Menu {
-                    Button("Input Settings…") { showControlsSettings = true }
-                    Button("Keyboard & Controls Help…") { showControlsHelp = true }
-                    Toggle("Lock Pointer for Aiming", isOn: Binding(
-                        get: { relativeMouseCaptureRequested },
-                        set: { requestPointerCapture($0) }
-                    ))
-                        .disabled(!canCapturePointer && !relativeMouseCaptureRequested)
-                        .help("Enable an Aim or aimed Skill mapping, then lock the pointer. Press Escape to release it.")
-                    Divider()
-                    Toggle("Show control hints", isOn: $controlHintsVisible)
-                    Toggle("Show marker labels", isOn: $controlHintLabelsVisible)
-                    Toggle("Show placement guides", isOn: $controlHintGuidesVisible)
-                    Divider()
-                    Slider(value: $controlHintsOpacity, in: 0.25...1, step: 0.05) {
-                        Text("Hint opacity")
-                    }
-                    Text(controlHintsOpacity, format: .percent.precision(.fractionLength(0)))
-                        .foregroundStyle(.secondary)
-                } label: {
-                    MeoLabel("Control hints", icon: "game-controller")
-                }
-                    .disabled(activeHostControlProfile == nil)
-                    .help("Show or hide the saved game control hints")
-                MacroToolbarControl(
-                    controller: model.macroController(id),
-                    showManager: { showMacroManager = true }
-                )
-                Button { openWindow(id: "device-settings", value: id) } label: { MeoLabel("Settings", icon: "slider.horizontal.3") }
-                    .help("Device Settings")
             }
-            ToolbarSpacer(.fixed)
-            ToolbarItemGroup(placement: .primaryAction) {
-                if model.phase(id).isActive {
-                    Button { model.togglePause(id) } label: {
-                        MeoLabel(model.phase(id) == .paused ? "Resume" : "Pause", icon: model.phase(id) == .paused ? "play.fill" : "pause.fill")
-                    }
-                        .disabled(![.running, .paused].contains(model.phase(id)))
-                    Button { model.stop(id) } label: { MeoLabel("Stop", icon: "stop.fill") }
-                        .disabled(model.phase(id) == .stopping)
-                } else {
-                    Button { model.start(id) } label: { MeoLabel("Start", icon: "play.fill") }
-                        .disabled(!model.managedSystemReady)
-                        .help(model.managedSystemReady ? "Start Android device" : "Finish MeoMeo Android setup in Settings first")
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    playerTools
+                } label: {
+                    MeoLabel("More", icon: "dots-three-circle")
                 }
+                .help("Android actions and player settings")
             }
         }
         .sheet(isPresented: $showLocation) { LocationSheet(id: id) }
@@ -484,6 +324,7 @@ struct PlayerView: View {
             .accessibilityHidden(true)
         }
         .focusedSceneValue(\.orbitDeviceID, id)
+        .focusedSceneValue(\.orbitPlayerMenu, AnyView(playerMenuCommands))
         .focusedSceneValue(\.orbitRotateDevice) { rotate() }
         .focusedSceneValue(\.orbitPlayerInputActions, OrbitPlayerInputActions(
             showMotionSensors: { showMotionSensors = true },
@@ -492,6 +333,183 @@ struct PlayerView: View {
             togglePointerCapture: { requestPointerCapture(!relativeMouseCaptureRequested) }
         ))
         .focusedSceneObject(workspace.isEditing ? workspace : nil)
+    }
+
+    private var isRunning: Bool { model.phase(id) == .running }
+
+    private var statusBar: some View {
+        HStack(spacing: 10) {
+            PhaseIndicator(phase: model.phase(id))
+                .fixedSize(horizontal: true, vertical: false)
+            if let filename = model.apkInstallFilename[id], let status = model.apkInstallStatus[id] {
+                HStack(spacing: 6) {
+                    if model.isAPKInstallInProgress(id) {
+                        ProgressView().controlSize(.small)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(filename).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+                        Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: 240, alignment: .leading)
+                    if model.isAPKInstallInProgress(id) {
+                        Button {
+                            model.cancelAPKInstall(id)
+                        } label: {
+                            MeoIcon("xmark.circle", size: 14)
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .help("Cancel APK installation")
+                        .accessibilityLabel("Cancel APK installation")
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if showsStatusBar {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        if let session = model.sessions[id] {
+                            Text(session.adbSerial)
+                                .font(.caption.monospaced())
+                                .lineLimit(1)
+                                .help("ADB serial for this Android session")
+                        }
+                        statusFrameRate
+                        statusDisplaySize
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    HStack(spacing: 10) {
+                        statusFrameRate
+                        statusDisplaySize
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    statusDisplaySize
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: PlayerWindowChromeMeasurementKey.self,
+                    value: PlayerWindowChromeMeasurement(bottom: proxy.size.height)
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusFrameRate: some View {
+        if let bridge = model.bridges[id] { FrameRateLabel(bridge: bridge) }
+    }
+
+    @ViewBuilder
+    private var statusDisplaySize: some View {
+        if let configuration = model.activeConfigurations[id] ?? model.device(id)?.configuration {
+            if let bridge = model.bridges[id] {
+                DisplaySizeLabel(
+                    bridge: bridge,
+                    fallbackWidth: configuration.displayWidth,
+                    fallbackHeight: configuration.displayHeight
+                )
+            } else {
+                Text("\(configuration.displayWidth) × \(configuration.displayHeight)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var playerMenuCommands: some View {
+        Group {
+            Button("Back") { sendAndroidKeyAndRestoreDisplayFocus(4) }
+            Button("Home") { sendAndroidKeyAndRestoreDisplayFocus(3) }
+            Button("Recent Apps") { sendAndroidKeyAndRestoreDisplayFocus(187) }
+        }
+        .disabled(!isRunning)
+        Divider()
+        CaptureMenuItems(
+            controller: model.screenRecorder(id),
+            enabled: isRunning,
+            screenshot: { model.screenshot(id) }
+        )
+        Divider()
+        playerTools
+    }
+
+    @ViewBuilder
+    private var playerTools: some View {
+        Button("Install APK…") { model.installAPK(id) }
+            .disabled(!isRunning || model.isAPKInstallInProgress(id))
+        Button("Rotate Display") { rotate() }
+            .disabled(!isRunning || rotationInFlight)
+        Button("Files & Media…") { showMedia = true }
+            .disabled(!isRunning)
+        MacroToolbarControl(
+            controller: model.macroController(id),
+            showManager: { showMacroManager = true }
+        )
+
+        Divider()
+        Menu("Input") {
+            Button("Input Settings…") { showControlsSettings = true }
+            Button("Keyboard & Controls Help…") { showControlsHelp = true }
+            Toggle("Lock Pointer for Aiming", isOn: Binding(
+                get: { relativeMouseCaptureRequested },
+                set: { requestPointerCapture($0) }
+            ))
+            .disabled(!canCapturePointer && !relativeMouseCaptureRequested)
+
+            Divider()
+            Group {
+                Toggle("Show Control Hints", isOn: $controlHintsVisible)
+                Toggle("Show Marker Labels", isOn: $controlHintLabelsVisible)
+                Toggle("Show Placement Guides", isOn: $controlHintGuidesVisible)
+                Slider(value: $controlHintsOpacity, in: 0.25...1, step: 0.05) {
+                    Text("Hint Opacity")
+                }
+                Text(controlHintsOpacity, format: .percent.precision(.fractionLength(0)))
+            }
+            .disabled(activeHostControlProfile == nil)
+        }
+
+        Menu("Android") {
+            Group {
+                Button("Volume Up") { sendAndroidKeyAndRestoreDisplayFocus(24) }
+                Button("Volume Down") { sendAndroidKeyAndRestoreDisplayFocus(25) }
+                Button("Power Button") { sendAndroidKeyAndRestoreDisplayFocus(26) }
+                Divider()
+                Button("Set Location…") { showLocation = true }
+                Button("Motion Sensors…") { showMotionSensors = true }
+                Button("Battery 100%") { setBattery(100) }
+                Button("Battery 20%") { setBattery(20) }
+            }
+            .disabled(!isRunning)
+        }
+
+        Menu("Device") {
+            Button("Device Settings…") { openWindow(id: "device-settings", value: id) }
+            Button("Snapshots…") { openWindow(id: "snapshots", value: id) }
+                .disabled(!isRunning)
+            Button("Developer Tools…") { openWindow(id: "developer", value: id) }
+            Toggle("Show Status Bar", isOn: $showsStatusBar)
+        }
+
+        Divider()
+        if model.phase(id).isActive {
+            Button(model.phase(id) == .paused ? "Resume Device" : "Pause Device") {
+                model.togglePause(id)
+            }
+            .disabled(![.running, .paused].contains(model.phase(id)))
+            Button("Stop Device") { model.stop(id) }
+                .disabled(model.phase(id) == .stopping)
+        }
     }
 
     private func requestPointerCapture(_ requested: Bool) {
@@ -775,18 +793,7 @@ private struct CaptureToolbarControl: View {
 
     var body: some View {
         Menu {
-            Button(action: screenshot) { MeoLabel("Save Screenshot…", icon: "camera") }
-                .disabled(!enabled)
-            if controller.isRecording {
-                Button { controller.stop() } label: { MeoLabel("Stop Video Recording", icon: "stop-fill") }
-            } else {
-                Button { controller.start() } label: { MeoLabel("Record Video…", icon: "video-camera") }
-                    .disabled(!enabled || controller.isFinishing)
-            }
-            if !controller.status.isEmpty {
-                Divider()
-                Text(controller.status)
-            }
+            CaptureMenuItems(controller: controller, enabled: enabled, screenshot: screenshot)
         } label: {
             MeoLabel(controller.isFinishing ? "Saving Video…" : (controller.isRecording ? "Recording" : "Capture"),
                      icon: controller.isRecording ? "record" : "camera")
@@ -795,6 +802,27 @@ private struct CaptureToolbarControl: View {
         .help(controller.isRecording ? "Recording video. Use Capture to stop." : "Save a screenshot or record the Android display")
         .onChange(of: controller.error) { _, message in
             if let message { reportError(message) }
+        }
+    }
+}
+
+private struct CaptureMenuItems: View {
+    @ObservedObject var controller: ScreenRecordingController
+    let enabled: Bool
+    let screenshot: () -> Void
+
+    var body: some View {
+        Button(action: screenshot) { MeoLabel("Save Screenshot…", icon: "camera") }
+            .disabled(!enabled)
+        if controller.isRecording {
+            Button { controller.stop() } label: { MeoLabel("Stop Video Recording", icon: "stop-fill") }
+        } else {
+            Button { controller.start() } label: { MeoLabel("Record Video…", icon: "video-camera") }
+                .disabled(!enabled || controller.isFinishing)
+        }
+        if !controller.status.isEmpty {
+            Divider()
+            Text(controller.status)
         }
     }
 }

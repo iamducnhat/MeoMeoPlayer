@@ -22,17 +22,21 @@ private enum LibrarySelection: String, Hashable {
 private enum LibraryPresentation: String, Hashable {
     case grid
     case list
-
-    var iconName: String {
-        switch self {
-        case .grid: "squares-four"
-        case .list: "text-align-left"
-        }
-    }
 }
 
 private enum LibraryMetrics {
     static let contentPadding: CGFloat = 24
+}
+
+private struct OrbitLibraryMenuFocusKey: FocusedValueKey {
+    typealias Value = AnyView
+}
+
+extension FocusedValues {
+    var orbitLibraryMenu: AnyView? {
+        get { self[OrbitLibraryMenuFocusKey.self] }
+        set { self[OrbitLibraryMenuFocusKey.self] = newValue }
+    }
 }
 
 struct LibraryView: View {
@@ -40,7 +44,7 @@ struct LibraryView: View {
     @SceneStorage("library.route") private var storedRoute = "devices"
     @SceneStorage("library.deviceID") private var storedDeviceID = ""
     @SceneStorage("library.favoritesOnly") private var favoritesOnly = false
-    @SceneStorage("library.presentation") private var storedPresentation = "grid"
+    @SceneStorage("library.presentation") private var storedPresentation = "list"
     @State private var selectedDeviceIDs: Set<UUID> = []
     @State private var sortOrder: [KeyPathComparator<DeviceInstance>] = [KeyPathComparator(\.name)]
     @State private var restoredSceneSelection = false
@@ -133,7 +137,13 @@ struct LibraryView: View {
             }
         }
         .focusedSceneValue(\.orbitDeviceID, focusedDeviceID)
+        .focusedSceneValue(\.orbitLibraryMenu, libraryMenuOptions)
         .frame(minWidth: 760, minHeight: 500)
+    }
+
+    private var libraryMenuOptions: AnyView? {
+        guard !model.showActivity else { return nil }
+        return AnyView(LibraryViewOptions(presentation: presentationBinding, sortOrder: $sortOrder))
     }
 
     private var sidebar: some View {
@@ -205,65 +215,24 @@ struct LibraryView: View {
         }
 
         if !model.showActivity, !selectedDeviceIDs.isEmpty {
-            ToolbarItemGroup(placement: .automatic) {
+            ToolbarItem(placement: .automatic) {
                 primarySelectionAction
-
-                if !stopTargets.isEmpty {
-                    Button {
-                        stopSelectedDevices()
-                    } label: {
-                        MeoLabel(stopTargets.count == 1 ? "Stop" : "Stop \(stopTargets.count)", icon: "stop-fill")
-                    }
-                    .disabled(stopTargets.contains(where: { model.phase($0.id) == .stopping }))
-                    .help("Stop selected devices")
-                }
-
-                if selectedDeviceIDs.count == 1, let id = selectedDeviceIDs.first {
-                    Button {
-                        model.openDeviceSettings(id)
-                    } label: {
-                        MeoLabel("Device Settings", icon: "sliders-horizontal")
-                    }
-                    .help("Configure this Android device")
-                }
-
-                Menu {
-                    selectionActions
-                } label: {
-                    MeoLabel("More", icon: "dots-three-circle")
-                }
-                .help("More actions for the selected devices")
             }
         }
 
         if !model.showActivity {
             ToolbarItem(placement: .automatic) {
-                Picker("Library View", selection: presentationBinding) {
-                    ForEach([LibraryPresentation.grid, .list], id: \.self) { presentation in
-                        MeoIcon(presentation.iconName, size: 16)
-                            .accessibilityLabel(presentation == .grid ? "Grid" : "List")
-                            .tag(presentation.rawValue)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("Library view")
-                .help("Show devices as a grid or list")
-            }
-
-            ToolbarItem(placement: .automatic) {
                 Menu {
-                    Picker("Sort by Name", selection: Binding(
-                        get: { sortOrder.first?.order ?? .forward },
-                        set: { sortOrder = [KeyPathComparator(\DeviceInstance.name, order: $0)] }
-                    )) {
-                        Text("A to Z").tag(SortOrder.forward)
-                        Text("Z to A").tag(SortOrder.reverse)
+                    LibraryViewOptions(presentation: presentationBinding, sortOrder: $sortOrder)
+
+                    if !selectedDeviceIDs.isEmpty {
+                        Divider()
+                        selectionActions
                     }
                 } label: {
-                    MeoLabel("Sort", icon: "sliders-horizontal")
+                    MeoLabel("More", icon: "dots-three-circle")
                 }
-                .help("Sort devices by name")
+                .help(selectedDeviceIDs.isEmpty ? "Choose a library view or sort order" : "More view and device actions")
             }
         }
     }
@@ -307,6 +276,15 @@ struct LibraryView: View {
         if selectedDeviceIDs.count == 1, let id = selectedDeviceIDs.first {
             DeviceMenuItems(id: id)
         } else {
+            if !stopTargets.isEmpty {
+                Button {
+                    stopSelectedDevices()
+                } label: {
+                    MeoLabel("Stop \(stopTargets.count)", icon: "stop-fill")
+                }
+                .disabled(stopTargets.contains(where: { model.phase($0.id) == .stopping }))
+            }
+
             if selectedDevices.contains(where: { !$0.isFavorite }) {
                 Button {
                     setSelectedFavorites(true)
@@ -453,6 +431,26 @@ struct LibraryView: View {
         } else {
             pruneSelectionToVisibleDevices()
             synchronizeFocusedDevice(selectedDeviceIDs)
+        }
+    }
+}
+
+private struct LibraryViewOptions: View {
+    @Binding var presentation: String
+    @Binding var sortOrder: [KeyPathComparator<DeviceInstance>]
+
+    var body: some View {
+        Picker("View", selection: $presentation) {
+            Text("List").tag(LibraryPresentation.list.rawValue)
+            Text("Grid").tag(LibraryPresentation.grid.rawValue)
+        }
+
+        Picker("Sort by Name", selection: Binding(
+            get: { sortOrder.first?.order ?? .forward },
+            set: { sortOrder = [KeyPathComparator(\.name, order: $0)] }
+        )) {
+            Text("A to Z").tag(SortOrder.forward)
+            Text("Z to A").tag(SortOrder.reverse)
         }
     }
 }
@@ -821,8 +819,8 @@ private struct DeviceLibraryRow: View {
     private var isCloning: Bool { model.cloningDeviceIDs.contains(device.id) }
 
     var body: some View {
-        HStack(spacing: 12) {
-            DeviceInstanceIcon(size: 44)
+        HStack(spacing: 10) {
+            DeviceInstanceIcon(size: 36)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -864,7 +862,7 @@ private struct DeviceLibraryRow: View {
             }
             .buttonStyle(.bordered)
             .disabled(isCloning || phase == .stopping || (!phase.isActive && !model.managedSystemReady))
-            .accessibilityLabel("\(phase.isActive ? "Open" : "Start") \(device.name)")
+            .accessibilityLabel("\(phase.isActive ? "Open" : (phase == .failed ? "Try again" : "Start")) \(device.name)")
             .help(phase.isActive ? "Open this Android player" : "Start this Android device")
 
             Menu {
@@ -878,7 +876,7 @@ private struct DeviceLibraryRow: View {
             .fixedSize()
             .accessibilityLabel("Actions for \(device.name)")
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
     }
 }
 

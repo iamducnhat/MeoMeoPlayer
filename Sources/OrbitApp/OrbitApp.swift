@@ -46,7 +46,7 @@ struct OrbitApp: App {
             } message: { request in
                 Text(request.message)
             }
-        }.defaultSize(width: role.isManager ? 860 : 1160, height: role.isManager ? 560 : 800).windowToolbarStyle(.unified)
+        }.defaultSize(width: role.isManager ? 840 : 1160, height: role.isManager ? 540 : 800).windowToolbarStyle(.unified)
             .windowResizability(.contentMinSize)
             .commands { OrbitCommands(model: model) }
         WindowGroup("Device Settings", id: "device-settings", for: UUID.self) { $id in
@@ -162,6 +162,8 @@ struct OrbitCommands: Commands {
     @FocusedValue(\.orbitDeviceID) private var focusedDeviceID
     @FocusedValue(\.orbitRotateDevice) private var focusedRotateDevice: (() -> Void)?
     @FocusedValue(\.orbitPlayerInputActions) private var focusedPlayerInputActions
+    @FocusedValue(\.orbitPlayerMenu) private var focusedPlayerMenu
+    @FocusedValue(\.orbitLibraryMenu) private var focusedLibraryMenu
     @FocusedObject private var focusedControlsWorkspace: ControlsEditorWorkspace?
     private var commandDevice: DeviceInstance? { (focusedDeviceID ?? model.selectedID).flatMap { model.device($0) } }
 
@@ -240,6 +242,15 @@ struct OrbitCommands: Commands {
                 }
             }
         }
+        if model.role.isManager {
+            CommandGroup(after: .toolbar) {
+                focusedLibraryMenu
+            }
+        } else {
+            CommandMenu("Player") {
+                focusedPlayerMenu
+            }
+        }
         CommandGroup(replacing: .help) {
             Button("Permissions & Access…") {
                 model.settingsTab = .permissions
@@ -276,7 +287,16 @@ private struct OrbitPlayerInputActionsFocusKey: FocusedValueKey {
     typealias Value = OrbitPlayerInputActions
 }
 
+private struct OrbitPlayerMenuFocusKey: FocusedValueKey {
+    typealias Value = AnyView
+}
+
 extension FocusedValues {
+    var orbitPlayerMenu: AnyView? {
+        get { self[OrbitPlayerMenuFocusKey.self] }
+        set { self[OrbitPlayerMenuFocusKey.self] = newValue }
+    }
+
     var orbitDeviceID: UUID? {
         get { self[OrbitDeviceFocusKey.self] }
         set { self[OrbitDeviceFocusKey.self] = newValue }
