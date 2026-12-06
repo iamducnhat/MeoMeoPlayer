@@ -16,7 +16,10 @@ MeoMeoPlayer is a native macOS app for running Android 16 ARM64 on Apple silicon
 - Use More for APK installation, display rotation, Files & Media, Macros, and player settings. Show or hide the player status bar.
 - Configure each device's CPU, memory, display size, density, and refresh rate.
 - Map keyboard and mouse input to touch controls, save game profiles, and record, edit, and replay macros.
-- Install APKs, transfer files between Mac and Android, capture screenshots and video, and save or restore device snapshots.
+- Show a device's last saved screen in its library row or tile when available.
+- Drop an APK onto a running player to install it. Drop other files to copy them into Android's `Downloads/MeoMeoPlayer` folder.
+- Enable the optional Shared Folder in Files & Media, then choose a Mac folder for explicit file copies.
+- Capture screenshots and video, and save or restore device snapshots.
 - Use ADB and runtime diagnostics for a device.
 
 ## Requirements

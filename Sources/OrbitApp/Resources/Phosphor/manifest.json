@@ -620,6 +620,13 @@
       "source": "assets/bold/crosshair-bold.svg",
       "source_sha256": "cb8556097f1484cbd969a2184cdd053ba797e6bfab1d26af4a45c80c2a3d4736",
       "weight": "bold"
+    },
+    {
+      "asset": "star",
+      "pdf_sha256": "ad3c8490981a6c7ffb12fef9f35b67c52ca9316b4bbf340131f3382f4d7f0684",
+      "source": "assets/bold/star-bold.svg",
+      "source_sha256": "e456b195ce0f28235d63c0612b835fd120c747a8132d2be984863e2125674240",
+      "weight": "bold"
     }
   ],
   "source": {

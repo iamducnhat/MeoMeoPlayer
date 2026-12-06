@@ -156,10 +156,12 @@ struct LibraryView: View {
                 }
                 .tag(LibrarySelection.devices)
 
-                // The pinned Phosphor set has no star asset. Keep this native
-                // collection label honest instead of using a mismatched glyph.
-                Text("Favorites")
-                    .tag(LibrarySelection.favorites)
+                Label {
+                    Text("Favorites")
+                } icon: {
+                    MeoIcon("star", size: 16)
+                }
+                .tag(LibrarySelection.favorites)
 
                 Label {
                     Text("Recents")
@@ -747,6 +749,57 @@ private struct DeviceInstanceIcon: View {
     }
 }
 
+private struct DeviceLibraryThumbnail: View {
+    @EnvironmentObject private var model: AppModel
+    let deviceID: UUID
+    let size: CGFloat
+
+    @State private var image: NSImage?
+    @State private var loadedModificationDate: Date?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: size * 1.78, height: size)
+                    .background(.quaternary)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                DeviceInstanceIcon(size: size)
+            }
+        }
+        .task(id: deviceID) {
+            while !Task.isCancelled {
+                reloadIfChanged()
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    private func reloadIfChanged() {
+        let url = InstanceThumbnailStore.thumbnailURL(baseURL: model.store.baseURL, deviceID: deviceID)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modified = attributes[.modificationDate] as? Date else {
+            if image != nil {
+                image = nil
+                loadedModificationDate = nil
+            }
+            return
+        }
+        guard loadedModificationDate != modified else { return }
+        guard let next = NSImage(contentsOf: url) else { return }
+        image = next
+        loadedModificationDate = modified
+    }
+}
+
 private struct DeviceLibraryGridItem: View {
     @EnvironmentObject private var model: AppModel
     let device: DeviceInstance
@@ -759,7 +812,7 @@ private struct DeviceLibraryGridItem: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                DeviceInstanceIcon(size: 58)
+                DeviceLibraryThumbnail(deviceID: device.id, size: 58)
                 Spacer(minLength: 8)
                 if device.isFavorite {
                     Text("Favorite")
@@ -820,7 +873,7 @@ private struct DeviceLibraryRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            DeviceInstanceIcon(size: 36)
+            DeviceLibraryThumbnail(deviceID: device.id, size: 36)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {

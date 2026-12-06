@@ -86,6 +86,7 @@ ICON_SPECS: tuple[tuple[str, str], ...] = (
     ("bold", "speaker-high"),
     ("bold", "squares-four"),
     ("bold", "stack"),
+    ("bold", "star"),
     ("bold", "stop"),
     ("bold", "terminal"),
     ("bold", "text-align-left"),

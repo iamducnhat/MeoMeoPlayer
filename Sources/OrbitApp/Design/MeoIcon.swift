@@ -169,7 +169,7 @@ private enum MeoIconCatalog {
         "monitor", "network", "package", "package-fill", "pause", "pause-circle", "pause-circle-fill",
         "pause-fill", "person", "play", "play-fill", "plus", "power", "question", "seal-check",
         "seal-check-fill", "shield", "shield-check", "shield-check-fill", "sliders-horizontal",
-        "speaker-high", "squares-four", "stack", "stop", "stop-fill", "terminal", "terminal-fill",
+        "speaker-high", "squares-four", "stack", "star", "stop", "stop-fill", "terminal", "terminal-fill",
         "text-align-left", "trash", "toggle-right", "user-circle", "user-circle-gear", "users-three",
         "arrows-in", "arrows-out", "crosshair", "warning", "warning-circle", "warning-fill", "waveform", "wifi-slash", "x", "x-circle",
         "x-circle-fill",

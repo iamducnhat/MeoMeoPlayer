@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 import EmulatorCore
 import EmulatorPlatform
 
@@ -9,7 +8,8 @@ struct PlayerView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var dropTarget = false
+    @State private var pendingFileDrop: PlayerFileDrop?
+    @StateObject private var mediaTransfer = MediaTransferController()
     @State private var showLocation = false
     @State private var showMotionSensors = false
     @State private var showControlsHelp = false
@@ -66,7 +66,7 @@ struct PlayerView: View {
         } == true
     }
 
-    var body: some View {
+    private var playerContent: some View {
         VStack(spacing: 0) {
             if let error = model.error {
                 ErrorBanner(message: error, dismiss: { model.error = nil })
@@ -203,19 +203,37 @@ struct PlayerView: View {
                         }
                     }
                 }
-                if dropTarget {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 3).padding(10)
-                    MeoLabel("Install APK", icon: "arrow.down.app", iconSize: 21)
-                        .font(.title3.weight(.semibold))
-                        .padding(20)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTarget, perform: acceptDrop)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .dropDestination(for: URL.self, isEnabled: isRunning && !workspace.isEditing && pendingFileDrop == nil) { urls, _ in
+                prepareFileDrop(urls)
+            }
             if showsStatusBar || model.isAPKInstallInProgress(id) || model.apkInstallStatus[id] != nil {
                 statusBar
             }
         }
+    }
+
+    private var playerWithDropConfirmation: some View {
+        playerContent
+        .confirmationDialog(
+            pendingFileDrop?.title ?? "Add to Android?",
+            isPresented: Binding(
+                get: { pendingFileDrop != nil },
+                set: { if !$0 { pendingFileDrop = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingFileDrop
+        ) { drop in
+            Button(drop.actionTitle) { applyFileDrop(drop) }
+            Button("Cancel", role: .cancel) {}
+        } message: { drop in
+            Text(drop.message)
+        }
+    }
+
+    private var playerControls: some View {
+        playerWithDropConfirmation
         .navigationTitle(model.device(id)?.name ?? "Android Player")
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -266,8 +284,15 @@ struct PlayerView: View {
         .sheet(isPresented: $showControlsHelp) { ControlsHelpSheet(id: id) }
         .sheet(isPresented: $showControlsSettings) { ControlsSettingsView(id: id).environmentObject(model) }
         .sheet(isPresented: $showMacroManager) { MacroManagerView(id: id) }
-        .sheet(isPresented: $showMedia) { MediaTransferView(id: id).environmentObject(model) }
+        .sheet(isPresented: $showMedia) {
+            MediaTransferView(id: id, state: mediaTransfer).environmentObject(model)
+        }
+    }
+
+    private var playerLifecycle: some View {
+        playerControls
         .onAppear {
+            mediaTransfer.configure(id: id, model: model)
             syncControlHints()
             updateForegroundWatcher()
         }
@@ -298,10 +323,20 @@ struct PlayerView: View {
                 syncControlHints()
             }
         }
-        .onPreferenceChange(PlayerWindowChromeMeasurementKey.self) { measurement in
+    }
+
+    var body: some View {
+        playerLifecycle
+        .onPreferenceChange(PlayerWindowChromeMeasurementKey.self) { (measurement: PlayerWindowChromeMeasurement) in
             if measuredPlayerChrome != measurement {
                 measuredPlayerChrome = measurement
             }
+        }
+        .background {
+            InstanceThumbnailCapture(id: id, model: model)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .background {
             let chrome = PlayerWindowChrome(
@@ -450,7 +485,7 @@ struct PlayerView: View {
         Button("Rotate Display") { rotate() }
             .disabled(!isRunning || rotationInFlight)
         Button("Files & Media…") { showMedia = true }
-            .disabled(!isRunning)
+            .disabled(model.device(id) == nil)
         MacroToolbarControl(
             controller: model.macroController(id),
             showManager: { showMacroManager = true }
@@ -556,29 +591,66 @@ struct PlayerView: View {
         )
     }
 
-    private func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
-        guard model.phase(id) == .running, !model.isAPKInstallInProgress(id),
-              let expectedEpoch = model.sessions[id]?.epoch else { return false }
-        guard providers.count == 1, let provider = providers.first else {
-            model.error = "Drop one APK at a time to install it."
-            return false
+    private func prepareFileDrop(_ urls: [URL]) {
+        guard isRunning, !workspace.isEditing, pendingFileDrop == nil,
+              let epoch = model.sessions[id]?.epoch, !urls.isEmpty else { return }
+        guard urls.count <= MediaTransferPath.maximumFiles else {
+            model.error = "Drop up to \(MediaTransferPath.maximumFiles) files at a time."
+            return
         }
-        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
-            let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-            Task { @MainActor in
-                if let error { model.report(error, id: id); return }
-                guard let url, url.isFileURL, url.pathExtension.lowercased() == "apk" else {
-                    model.error = "Choose an Android app file (.apk)."
+        var apk: URL?
+        var files: [URL] = []
+        for url in urls {
+            guard url.isFileURL else {
+                model.error = "Drop files from Finder to add them to Android."
+                return
+            }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                    model.error = "Drop individual files from Finder."
                     return
                 }
-                guard model.sessions[id]?.epoch == expectedEpoch else {
-                    model.error = "The Android session changed while reading the APK. Try again."
+            } catch {
+                model.report(error, id: id)
+                return
+            }
+            if url.pathExtension.lowercased() == "apk" {
+                guard apk == nil else {
+                    model.error = "Drop one APK at a time to install it."
                     return
                 }
-                model.installAPK(id, url: url)
+                apk = url
+            } else {
+                files.append(url)
             }
         }
-        return true
+        pendingFileDrop = PlayerFileDrop(epoch: epoch, apk: apk, files: files)
+    }
+
+    private func applyFileDrop(_ drop: PlayerFileDrop) {
+        guard isRunning, model.sessions[id]?.epoch == drop.epoch else {
+            model.error = "The Android session changed. Drop the files again."
+            return
+        }
+        guard !workspace.isEditing else {
+            model.error = "Finish editing Game Controls before adding files."
+            return
+        }
+        guard drop.apk == nil || !model.isAPKInstallInProgress(id) else {
+            model.error = "An APK installation is already in progress for this device."
+            return
+        }
+        guard drop.files.isEmpty || !mediaTransfer.busy else {
+            model.error = "A file transfer is already in progress for this device."
+            return
+        }
+        if let apk = drop.apk { model.installAPK(id, url: apk) }
+        if !drop.files.isEmpty {
+            mediaTransfer.importFiles(drop.files)
+            showMedia = true
+        }
     }
 
     private func rotate() {
@@ -690,6 +762,32 @@ struct PlayerView: View {
     }
 
 
+}
+
+private struct PlayerFileDrop {
+    let epoch: UUID
+    let apk: URL?
+    let files: [URL]
+
+    var title: String {
+        files.isEmpty ? "Install APK?" : "Add to Android?"
+    }
+
+    var actionTitle: String {
+        guard apk != nil else { return "Add to Android" }
+        return files.isEmpty ? "Install APK" : "Install APK and Add Files"
+    }
+
+    var message: String {
+        var lines: [String] = []
+        if let apk { lines.append("Install \(apk.lastPathComponent).") }
+        if files.count == 1, let file = files.first {
+            lines.append("Copy \(file.lastPathComponent) to Downloads/MeoMeoPlayer.")
+        } else if !files.isEmpty {
+            lines.append("Copy \(files.count) files to Downloads/MeoMeoPlayer.")
+        }
+        return lines.joined(separator: "\n")
+    }
 }
 
 /// Lightweight, non-interactive annotations over the real Android frame.

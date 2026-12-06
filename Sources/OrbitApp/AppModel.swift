@@ -4754,6 +4754,10 @@ final class AppModel: ObservableObject {
                       currentClient === client
                 else { throw OrbitError.message("The Android session changed before APK installation started.") }
                 self.log(id, "Installing \(url.lastPathComponent)…")
+                let hasSecurityScope = url.startAccessingSecurityScopedResource()
+                defer {
+                    if hasSecurityScope { url.stopAccessingSecurityScopedResource() }
+                }
                 let response = try await client.install(url)
                 guard self.isCurrentAPKInstall(id, token: token) else { return }
                 self.apkInstallStatus[id] = "Installed"

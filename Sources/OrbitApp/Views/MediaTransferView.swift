@@ -126,6 +126,7 @@ private enum MediaTransferError: LocalizedError, Equatable, Sendable {
     case invalidRemoteFile
     case staleSession
     case localDestinationExists
+    case sharedFolderNotDirectory
 
     var errorDescription: String? {
         switch self {
@@ -141,12 +142,38 @@ private enum MediaTransferError: LocalizedError, Equatable, Sendable {
             return "The Android session changed during the transfer. MeoMeoPlayer could not confirm completion. Try again."
         case .localDestinationExists:
             return "The selected destination already exists. Choose another name in the Save panel."
+        case .sharedFolderNotDirectory:
+            return "Choose a folder on this Mac for Files & Media."
         }
     }
 }
 
+private struct SharedFolderBookmarkRecord: Codable {
+    var bookmarkData: Data?
+    var path: String?
+    var isEnabled: Bool
+}
+
+private final class ScopedSharedFolderAccess {
+    let url: URL
+    private var isAccessing: Bool
+
+    init(url: URL, isAccessing: Bool) {
+        self.url = url
+        self.isAccessing = isAccessing
+    }
+
+    func stop() {
+        guard isAccessing else { return }
+        isAccessing = false
+        url.stopAccessingSecurityScopedResource()
+    }
+
+    deinit { stop() }
+}
+
 @MainActor
-private final class MediaTransferController: ObservableObject {
+final class MediaTransferController: ObservableObject {
     @Published private(set) var files: [MediaRemoteFile] = []
     @Published var selectedID: UUID?
     @Published private(set) var busy = false
@@ -156,6 +183,14 @@ private final class MediaTransferController: ObservableObject {
     @Published private(set) var status = ""
     @Published var error: String?
     @Published private(set) var permissionHint: String?
+    @Published private(set) var sharedFolderEnabled = false
+    @Published private(set) var sharedFolderPath: String?
+    @Published private(set) var hasSharedFolderBookmark = false
+    @Published private(set) var sharedFolderUnavailable = false
+
+    var canCopyFromSharedFolder: Bool {
+        sharedFolderEnabled && hasSharedFolderBookmark && !sharedFolderUnavailable
+    }
 
     private weak var model: AppModel?
     private var deviceID: UUID?
@@ -174,6 +209,7 @@ private final class MediaTransferController: ObservableObject {
         }
         deviceID = id
         self.model = model
+        refreshSharedFolderState()
     }
 
     func cancel() {
@@ -184,14 +220,15 @@ private final class MediaTransferController: ObservableObject {
 
     func refresh() {
         guard !busy else { return }
+        guard let id = deviceID, model?.phase(id) == .running else { return }
+        busy = true
+        operationTitle = "Reading guest files…"
+        progress = 0
+        total = 0
+        error = nil
+        permissionHint = nil
         operation = Task { @MainActor [weak self] in
             guard let self else { return }
-            busy = true
-            operationTitle = "Reading guest files…"
-            progress = 0
-            total = 0
-            error = nil
-            permissionHint = nil
             defer {
                 busy = false
                 operation = nil
@@ -215,44 +252,60 @@ private final class MediaTransferController: ObservableObject {
 
     func chooseAndImport() {
         guard !busy else { return }
-        guard model?.phase(deviceID ?? UUID()) == .running else {
+        guard let id = deviceID, model?.phase(id) == .running else {
             present(MediaTransferError.deviceNotRunning)
             return
         }
 
+        let folderAccess = acquireSharedFolderAccess()
         let panel = NSOpenPanel()
-        panel.title = "Import files into Android"
-        panel.message = "Choose files to copy to the guest media folder."
-        panel.prompt = "Import"
+        panel.title = "Copy files to Android"
+        panel.message = "Choose files to copy into the Android media folder."
+        panel.prompt = "Copy to Android"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.resolvesAliases = true
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        importFiles(panel.urls)
+        panel.directoryURL = folderAccess?.url
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else {
+            folderAccess?.stop()
+            return
+        }
+        importFiles(panel.urls, retaining: folderAccess)
     }
 
     func importFiles(_ urls: [URL]) {
+        importFiles(urls, retaining: nil)
+    }
+
+    private func importFiles(_ urls: [URL], retaining folderAccess: ScopedSharedFolderAccess?) {
         guard !busy, !urls.isEmpty else { return }
-        guard let id = deviceID, let model, model.phase(id) == .running else {
+        guard let id = deviceID, let model, model.phase(id) == .running,
+              let expectedEpoch = model.sessions[id]?.epoch,
+              model.client(id) != nil else {
+            folderAccess?.stop()
             present(MediaTransferError.deviceNotRunning)
             return
         }
 
         let sources = Array(urls.prefix(MediaTransferPath.maximumFiles))
         if sources.count < urls.count {
+            folderAccess?.stop()
             present(MediaTransferError.listingLimit)
             return
         }
 
+        // Reserve the one transfer slot before yielding to the task scheduler.
+        // A dropped-file import can be followed immediately by the sheet's
+        // on-appear refresh; that refresh must see this reservation.
+        busy = true
+        operationTitle = "Copying files to Android…"
+        progress = 0
+        total = sources.count
+        error = nil
+        permissionHint = nil
         operation = Task { @MainActor [weak self] in
             guard let self else { return }
-            busy = true
-            operationTitle = "Importing files…"
-            progress = 0
-            total = sources.count
-            error = nil
-            permissionHint = nil
             defer {
                 busy = false
                 operation = nil
@@ -260,21 +313,31 @@ private final class MediaTransferController: ObservableObject {
 
             var scopedURLs: [URL] = []
             defer { scopedURLs.forEach { $0.stopAccessingSecurityScopedResource() } }
+            defer { folderAccess?.stop() }
 
             do {
-                let (client, fence) = try await beginFence()
-                _ = try await client.shell(["mkdir", "-p", MediaTransferPath.guestRoot], maxOutputBytes: 32 * 1_024)
                 for source in sources {
                     try Task.checkCancellation()
                     guard source.isFileURL else { throw ADBClientError.invalidArgument(name: "import URL") }
-                    guard let resourceValues = try? source.resourceValues(forKeys: [.isRegularFileKey]), resourceValues.isRegularFile == true else {
+
+                    // File-provider/drop URLs can require a security scope even
+                    // for resource-value reads. Acquire it before inspecting the
+                    // file and retain it until the entire transfer completes.
+                    if source.startAccessingSecurityScopedResource() { scopedURLs.append(source) }
+                    let resourceValues = try source.resourceValues(forKeys: [.isRegularFileKey])
+                    guard resourceValues.isRegularFile == true else {
                         throw OrbitError.message("Choose regular files only: \(source.lastPathComponent)")
                     }
+                }
 
-                    if source.startAccessingSecurityScopedResource() { scopedURLs.append(source) }
+                let (client, fence) = try await beginFence(expectedEpoch: expectedEpoch)
+                _ = try await client.shell(["mkdir", "-p", MediaTransferPath.guestRoot], maxOutputBytes: 32 * 1_024)
+                for source in sources {
+                    try Task.checkCancellation()
+
                     let filename = MediaTransferPath.sanitizedFilename(source.lastPathComponent)
                     let remotePath = try await uniqueRemotePath(filename: filename, client: client)
-                    operationTitle = "Importing \(source.lastPathComponent)"
+                    operationTitle = "Copying \(source.lastPathComponent) to Android…"
                     _ = try await client.push(local: source, to: remotePath)
                     _ = try await client.shell([
                         "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
@@ -298,18 +361,31 @@ private final class MediaTransferController: ObservableObject {
     func chooseAndExportSelected() {
         guard let selected = selectedFile else { return }
         guard !busy else { return }
+        guard let id = deviceID, model?.phase(id) == .running else {
+            present(MediaTransferError.deviceNotRunning)
+            return
+        }
+        let folderAccess = acquireSharedFolderAccess()
         let panel = NSSavePanel()
-        panel.title = "Export \(selected.name)"
-        panel.message = "Save a copy from the running Android guest."
-        panel.prompt = "Export"
+        panel.title = "Copy \(selected.name) to this Mac"
+        panel.message = "Choose where to save a copy from Android."
+        panel.prompt = "Copy to Mac"
         panel.nameFieldStringValue = selected.name
         panel.canCreateDirectories = true
         panel.allowedContentTypes = UTType(filenameExtension: URL(fileURLWithPath: selected.name).pathExtension).map { [$0] } ?? [.data]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        export(selected, to: url)
+        panel.directoryURL = folderAccess?.url
+        guard panel.runModal() == .OK, let url = panel.url else {
+            folderAccess?.stop()
+            return
+        }
+        export(selected, to: url, retaining: folderAccess)
     }
 
     func export(_ file: MediaRemoteFile, to destination: URL) {
+        export(file, to: destination, retaining: nil)
+    }
+
+    private func export(_ file: MediaRemoteFile, to destination: URL, retaining folderAccess: ScopedSharedFolderAccess?) {
         guard !busy else { return }
         guard destination.isFileURL else {
             present(ADBClientError.invalidArgument(name: "export URL"))
@@ -320,18 +396,19 @@ private final class MediaTransferController: ObservableObject {
             return
         }
 
+        busy = true
+        operationTitle = "Copying \(file.name) to this Mac…"
+        progress = 0
+        total = 1
+        error = nil
+        permissionHint = nil
         operation = Task { @MainActor [weak self] in
             guard let self else { return }
-            busy = true
-            operationTitle = "Exporting \(file.name)…"
-            progress = 0
-            total = 1
-            error = nil
-            permissionHint = nil
             defer {
                 busy = false
                 operation = nil
             }
+            defer { folderAccess?.stop() }
 
             let temporary = destination.deletingLastPathComponent()
                 .appendingPathComponent(".\(destination.lastPathComponent).meomeoplayer-part-\(UUID().uuidString)")
@@ -350,10 +427,10 @@ private final class MediaTransferController: ObservableObject {
                     throw MediaTransferError.staleSession
                 }
                 progress = 1
-                status = "Exported \(file.name)"
+                status = "Copied \(file.name) to this Mac"
             } catch is CancellationError {
                 removeTemporary(temporary)
-            status = "Export canceled"
+                status = "Copy to Mac canceled"
             } catch {
                 removeTemporary(temporary)
                 present(error)
@@ -361,14 +438,211 @@ private final class MediaTransferController: ObservableObject {
         }
     }
 
+    func handleSharedFolderSelection(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let folder = urls.first else { return }
+            chooseSharedFolder(folder)
+        case .failure(let error):
+            let value = error as NSError
+            guard !(value.domain == NSCocoaErrorDomain && value.code == NSUserCancelledError) else { return }
+            present(error)
+        }
+    }
+
+    func retrySharedFolder() {
+        guard sharedFolderEnabled else { return }
+        guard let access = acquireSharedFolderAccess() else { return }
+        access.stop()
+        status = "Shared folder is ready"
+    }
+
+    func setSharedFolderEnabled(_ enabled: Bool) {
+        guard !busy, sharedFolderEnabled != enabled else { return }
+        let previous = sharedFolderEnabled
+        sharedFolderEnabled = enabled
+        do {
+            try persistSharedFolderPreference()
+            if enabled {
+                refreshSharedFolderState()
+            } else {
+                sharedFolderUnavailable = false
+                status = ""
+            }
+        } catch {
+            sharedFolderEnabled = previous
+            present(error)
+        }
+    }
+
+    private func chooseSharedFolder(_ folder: URL) {
+        guard folder.isFileURL else {
+            present(ADBClientError.invalidArgument(name: "shared folder URL"))
+            return
+        }
+
+        let access = ScopedSharedFolderAccess(
+            url: folder,
+            isAccessing: folder.startAccessingSecurityScopedResource()
+        )
+        defer { access.stop() }
+
+        do {
+            let values = try folder.resourceValues(forKeys: [.isDirectoryKey])
+            guard values.isDirectory == true else { throw MediaTransferError.sharedFolderNotDirectory }
+            try persistSharedFolderBookmark(for: folder)
+            sharedFolderPath = folder.standardizedFileURL.path
+            hasSharedFolderBookmark = true
+            sharedFolderUnavailable = false
+            status = "Shared folder selected"
+            error = nil
+        } catch {
+            present(error)
+        }
+    }
+
+    private func acquireSharedFolderAccess() -> ScopedSharedFolderAccess? {
+        guard sharedFolderEnabled,
+              let record = readSharedFolderPreference(),
+              let bookmarkData = record.bookmarkData else {
+            sharedFolderUnavailable = false
+            return nil
+        }
+
+        hasSharedFolderBookmark = true
+        sharedFolderPath = record.path
+        do {
+            let (folder, isStale) = try resolveSharedFolderBookmark(bookmarkData)
+            let access = ScopedSharedFolderAccess(
+                url: folder,
+                isAccessing: folder.startAccessingSecurityScopedResource()
+            )
+            do {
+                let values = try folder.resourceValues(forKeys: [.isDirectoryKey])
+                guard values.isDirectory == true else { throw MediaTransferError.sharedFolderNotDirectory }
+                if isStale { try persistSharedFolderBookmark(for: folder) }
+                sharedFolderPath = folder.standardizedFileURL.path
+                sharedFolderUnavailable = false
+                return access
+            } catch {
+                access.stop()
+                throw error
+            }
+        } catch {
+            sharedFolderUnavailable = true
+            return nil
+        }
+    }
+
+    private func resolveSharedFolderBookmark(_ data: Data) throws -> (URL, Bool) {
+        var isStale = false
+        do {
+            let folder = try URL(
+                resolvingBookmarkData: data,
+                options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            return (folder, isStale)
+        } catch {
+            isStale = false
+            let folder = try URL(
+                resolvingBookmarkData: data,
+                options: [.withoutUI, .withoutMounting],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            return (folder, isStale)
+        }
+    }
+
+    private func persistSharedFolderBookmark(for folder: URL) throws {
+        let bookmarkData: Data
+        do {
+            bookmarkData = try folder.bookmarkData(
+                options: .withSecurityScope,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        } catch {
+            // This app is unsandboxed. Security-scoped bookmarks are retained
+            // when the provider supports them; a regular bookmark remains a
+            // useful path record on filesystems that do not.
+            bookmarkData = try folder.bookmarkData(
+                options: [],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+        }
+
+        let record = SharedFolderBookmarkRecord(
+            bookmarkData: bookmarkData,
+            path: folder.standardizedFileURL.path,
+            isEnabled: sharedFolderEnabled
+        )
+        try writeSharedFolderPreference(record)
+    }
+
+    private func persistSharedFolderPreference() throws {
+        let existing = readSharedFolderPreference()
+        try writeSharedFolderPreference(SharedFolderBookmarkRecord(
+            bookmarkData: existing?.bookmarkData,
+            path: existing?.path,
+            isEnabled: sharedFolderEnabled
+        ))
+    }
+
+    private func readSharedFolderPreference() -> SharedFolderBookmarkRecord? {
+        guard let url = sharedFolderBookmarkURL,
+              let contents = try? Data(contentsOf: url) else { return nil }
+        return try? PropertyListDecoder().decode(SharedFolderBookmarkRecord.self, from: contents)
+    }
+
+    private func writeSharedFolderPreference(_ record: SharedFolderBookmarkRecord) throws {
+        guard let bookmarkURL = sharedFolderBookmarkURL else {
+            throw OrbitError.message("The shared folder preference could not be saved for this device.")
+        }
+        let directory = bookmarkURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        let contents = try PropertyListEncoder().encode(record)
+        try contents.write(to: bookmarkURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bookmarkURL.path)
+    }
+
+    private func refreshSharedFolderState() {
+        let record = readSharedFolderPreference()
+        sharedFolderEnabled = record?.isEnabled ?? false
+        hasSharedFolderBookmark = record?.bookmarkData != nil
+        sharedFolderPath = record?.path
+        sharedFolderUnavailable = false
+        guard sharedFolderEnabled, hasSharedFolderBookmark,
+              let access = acquireSharedFolderAccess() else { return }
+        access.stop()
+    }
+
+    private var sharedFolderBookmarkURL: URL? {
+        guard let deviceID, let model else { return nil }
+        return model.store.baseURL
+            .appendingPathComponent("SharedFolders", isDirectory: true)
+            .appendingPathComponent("\(deviceID.uuidString).plist", isDirectory: false)
+    }
+
     var selectedFile: MediaRemoteFile? {
         guard let selectedID else { return nil }
         return files.first { $0.id == selectedID }
     }
 
-    private func beginFence() async throws -> (ADBClient, MediaTransferFence) {
+    private func beginFence(expectedEpoch: UUID? = nil) async throws -> (ADBClient, MediaTransferFence) {
         guard let id = deviceID, let model, model.phase(id) == .running, let session = model.sessions[id], let client = model.client(id) else {
             throw MediaTransferError.deviceNotRunning
+        }
+        guard expectedEpoch == nil || session.epoch == expectedEpoch else {
+            throw MediaTransferError.staleSession
         }
         guard let expectedBootID = model.observations[id]?.bootID, !expectedBootID.isEmpty else {
             throw MediaTransferError.missingBootID
@@ -493,7 +767,8 @@ private final class MediaTransferController: ObservableObject {
 struct MediaTransferView: View {
     let id: UUID
     @EnvironmentObject private var model: AppModel
-    @StateObject private var state = MediaTransferController()
+    @ObservedObject var state: MediaTransferController
+    @State private var isChoosingSharedFolder = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -504,8 +779,9 @@ struct MediaTransferView: View {
             if let permissionHint = state.permissionHint {
                 SectionCaption(text: permissionHint)
             }
+            sharedFolderControls
             if model.phase(id) != .running {
-                EmptyState(symbol: "folder-open", title: "Start this device first", message: "Files & Media uses the running Android session's private ADB connection on localhost.")
+                EmptyState(symbol: "folder-open", title: "Start this device first", message: "You can choose a Mac folder now. Start Android to copy files between devices.")
             } else if state.files.isEmpty && !state.busy {
                 EmptyState(symbol: "folder.open", title: "No guest files yet", message: "Import an image, video, or other file. MeoMeoPlayer stores files in a dedicated guest folder.")
             } else {
@@ -514,12 +790,17 @@ struct MediaTransferView: View {
             footer
         }
         .padding(20)
-        .frame(minWidth: 720, idealWidth: 820, minHeight: 500, idealHeight: 580)
+        .frame(minWidth: 620, idealWidth: 760, minHeight: 460, idealHeight: 540)
         .onAppear {
-            state.configure(id: id, model: model)
             state.refresh()
         }
         .onDisappear { state.cancel() }
+        .fileImporter(
+            isPresented: $isChoosingSharedFolder,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false,
+            onCompletion: { result in state.handleSharedFolderSelection(result) }
+        )
         .navigationTitle("Files & Media")
     }
 
@@ -528,17 +809,55 @@ struct MediaTransferView: View {
             MeoIcon("folder.open", size: 24).foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Files & Media").font(.title2.weight(.semibold))
-                Text("Move files between this Mac and the running Android guest.")
+                Text("Copy files between this Mac and Android.")
                     .font(.callout).foregroundStyle(.secondary)
-                if let session = model.sessions[id] {
-                    Text("ADB \(session.adbSerial) · localhost:\(session.adbServerPort)")
-                        .font(.caption.monospaced()).foregroundStyle(.tertiary)
-                        .textSelection(.enabled)
-                }
             }
             Spacer()
             Button { state.refresh() } label: { MeoLabel("Refresh", icon: "arrow.clockwise") }
                 .disabled(state.busy || model.phase(id) != .running)
+        }
+    }
+
+    private var sharedFolderControls: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 12) {
+                Toggle(
+                    "Use Shared Folder",
+                    isOn: Binding(
+                        get: { state.sharedFolderEnabled },
+                        set: { state.setSharedFolderEnabled($0) }
+                    )
+                )
+                .disabled(state.busy)
+                Spacer(minLength: 8)
+                if state.sharedFolderEnabled {
+                    Button {
+                        isChoosingSharedFolder = true
+                    } label: {
+                        MeoLabel(state.hasSharedFolderBookmark ? "Change Folder…" : "Choose Folder…", icon: "folder.open")
+                    }
+                }
+            }
+            if state.sharedFolderEnabled {
+                if state.sharedFolderUnavailable {
+                    HStack(spacing: 10) {
+                        Text(state.sharedFolderPath.map { "Unavailable · \($0)" } ?? "The saved Mac folder is unavailable.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                            .textSelection(.enabled)
+                        Button("Try Again") { state.retrySharedFolder() }
+                    }
+                } else if let path = state.sharedFolderPath {
+                    Text(path)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .textSelection(.enabled)
+                } else {
+                    Text("Choose a Mac folder for file copies.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                SectionCaption(text: "Files copy when you choose them. Android does not mount or sync this folder.")
+            }
         }
     }
 
@@ -557,7 +876,7 @@ struct MediaTransferView: View {
                 .padding(.vertical, 4)
                 .tag(file.id)
                 .contextMenu {
-                    Button("Export…") { state.chooseAndExportSelected() }
+                    Button("Copy to Mac…") { state.chooseAndExportSelected() }
                 }
             }
         }
@@ -588,13 +907,15 @@ struct MediaTransferView: View {
             }
 
             HStack {
-                Button { state.chooseAndImport() } label: { MeoLabel("Import…", icon: "download-simple") }
+                Button { state.chooseAndImport() } label: {
+                    MeoLabel(state.canCopyFromSharedFolder ? "Copy from Shared Folder…" : "Copy from Mac…", icon: "download-simple")
+                }
                     .disabled(state.busy || model.phase(id) != .running)
                 Spacer()
-                Button { state.chooseAndExportSelected() } label: { MeoLabel("Export…", icon: "file-arrow-up") }
+                Button { state.chooseAndExportSelected() } label: { MeoLabel("Copy to Mac…", icon: "file-arrow-up") }
                     .disabled(state.busy || state.selectedFile == nil || model.phase(id) != .running)
             }
-            SectionCaption(text: "Imported files are copied to /sdcard/Download/MeoMeoPlayer. Existing guest files are preserved. MeoMeoPlayer adds a unique name when a file already exists.")
+            SectionCaption(text: "Files copied to Android go to /sdcard/Download/MeoMeoPlayer. Existing guest files stay in place; duplicate names receive a number.")
         }
     }
 }

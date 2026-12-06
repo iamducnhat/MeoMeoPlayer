@@ -16,7 +16,10 @@ MeoMeoPlayer là ứng dụng macOS native để chạy Android 16 ARM64 trên M
 - Menu More chứa cài APK, xoay màn hình, Files & Media, Macros và cài đặt player. Có thể hiện hoặc ẩn status bar.
 - Cấu hình CPU, bộ nhớ, kích thước màn hình, mật độ điểm ảnh và tần số quét cho từng thiết bị.
 - Gán bàn phím và chuột vào touch control, lưu profile theo game, ghi, sửa và phát lại macro.
-- Cài APK, chuyển tệp giữa Mac và Android, chụp ảnh/quay màn hình, lưu hoặc khôi phục snapshot của thiết bị.
+- Khi có, hiển thị ảnh màn hình đã lưu gần nhất trong dòng hoặc ô thiết bị.
+- Thả APK lên player đang chạy để cài. Thả tệp khác để sao chép vào thư mục `Downloads/MeoMeoPlayer` trên Android.
+- Bật Shared Folder tùy chọn trong Files & Media, rồi chọn thư mục trên Mac để chủ động sao chép tệp.
+- Chụp ảnh/quay màn hình và lưu hoặc khôi phục snapshot của thiết bị.
 - Mở ADB và công cụ chẩn đoán runtime cho từng thiết bị.
 
 ## Yêu cầu

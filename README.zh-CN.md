@@ -16,7 +16,10 @@ MeoMeoPlayer 是一款原生 macOS 应用，可在 Apple Silicon Mac 上运行 A
 - 在 More 菜单中使用安装 APK、旋转屏幕、Files & Media、Macros 和播放器设置。可以显示或隐藏状态栏。
 - 分别配置各设备的 CPU、内存、显示尺寸、像素密度和刷新率。
 - 将键盘和鼠标映射到触控操作，按游戏保存配置，并录制、编辑和重放宏。
-- 安装 APK，在 Mac 与 Android 之间传输文件，截屏、录制视频，以及保存或恢复设备快照。
+- 有已保存的最近屏幕画面时，在设备列表行或网格卡片中显示预览。
+- 将 APK 拖到正在运行的播放器中即可安装。拖入其他文件可将其复制到 Android 的 `Downloads/MeoMeoPlayer` 文件夹。
+- 在 Files & Media 中启用可选的 Shared Folder，然后选择 Mac 文件夹进行手动文件复制。
+- 截屏、录制视频，以及保存或恢复设备快照。
 - 使用 ADB 和运行时诊断工具查看设备状态。
 
 ## 系统要求
